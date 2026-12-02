@@ -1,6 +1,7 @@
 """Real HTTPS fixture and browser with simulated native Telegram window events."""
 import argparse
 from dataclasses import replace
+from html import escape
 import os
 from urllib.parse import parse_qs, urlsplit
 from unittest.mock import patch
@@ -71,6 +72,15 @@ def main():
         page.get_by_role('button',name='Войти через Google в браузере',exact=True).click()
         assert events('web_app_open_link')[-1]['url']==origin+'/app?lang=ru'
         assert '/account/api/google/start' not in posts
+        page.locator('.focus-login-links').get_by_role('button',name='Создать аккаунт',exact=True).click()
+        registration=page.locator('.registration-dialog')
+        registration.locator('input[name=invitation]').fill('SYNTHETIC-INVITE-CODE')
+        registration.locator('.registration-secondary').click()
+        signup_url=events('web_app_open_link')[-1]['url']
+        assert signup_url==origin+'/app?action=signup&lang=ru'
+        assert 'SYNTHETIC-INVITE-CODE' not in signup_url and '/account/api/google/start' not in posts
+        native_event('back_button_pressed')
+        expect(registration).to_have_count(0)
         page.locator('input[name=email]').fill(actor['email'])
         page.locator('input[name=password]').fill(PASSWORD)
         page.get_by_role('button',name='Войти',exact=True).click()
@@ -227,8 +237,36 @@ def main():
                 external=page.get_by_role('link',name=label,exact=True)
                 expect(external).to_have_attribute('href',origin+'/app?lang='+language)
                 expect(page.locator('html')).to_have_attribute('lang',language)
+        with browser.new_context(ignore_https_errors=True,service_workers='block') as isolated:
+            page=isolated.new_page()
+            page.goto(origin+'/app?telegram=1&lang=ru')
+            expect(page.get_by_role('button',name='Войти',exact=True)).to_be_visible()
+            page.locator('select[name=language]').select_option('en',force=True)
+            expect(page.get_by_role('link',name='Open in browser',exact=True)).to_be_visible()
+            page.goto(origin+'/app?telegram=1&lang=ru')
+            expect(page.get_by_role('link',name='Open in browser',exact=True)).to_be_visible()
+            expect(page.locator('html')).to_have_attribute('lang','en')
+
+        with browser.new_context(ignore_https_errors=True,service_workers='block') as external:
+            page=external.new_page()
+            def cancel_at_provider(route):
+                state=parse_qs(urlsplit(route.request.url).query)['state'][0]
+                callback=origin+'/account/api/google/callback?error=access_denied&state='+state
+                route.fulfill(content_type='text/html',
+                              body=f'<meta http-equiv="refresh" content="0;url={escape(callback, quote=True)}">')
+            page.route('https://accounts.google.com/**',cancel_at_provider)
+            page.goto(signup_url)
+            registration=page.locator('.registration-dialog')
+            expect(registration).to_be_visible()
+            expect(registration.locator('input[name=invitation]')).to_have_value('')
+            registration.locator('input[name=invitation]').fill('SYNTHETIC-EXTERNAL-INVITE')
+            registration.get_by_role('button',name='Продолжить с Google',exact=True).click()
+            page.wait_for_url(origin+'/app?action=signup')
+            expect(registration).to_be_visible()
+            expect(registration.locator('input[name=invitation]')).to_have_value('')
+            assert urlsplit(page.url).query=='action=signup'
         print('TELEGRAM_MINI_BROWSER_PASS',args.engine,browser.version,
-              'login, locale, viewport, Back/Close, real sync, Web sections, files, Google handoff')
+              'login, saved locale, viewport, Back/Close, real sync, Web sections, files, Google signup return')
         browser.close()
 
 

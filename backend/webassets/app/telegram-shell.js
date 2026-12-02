@@ -14,7 +14,7 @@
   try{proxy.postEvent(name,JSON.stringify(data));return true;}catch{return false;}
  }
  const routes={
-  app:'',profile:'?view=account&section=profile',import:'?view=account&section=personal-import',
+  app:'',signup:'?action=signup',profile:'?view=account&section=profile',import:'?view=account&section=personal-import',
   statements:'?view=money&section=ledger',security:'?settings=security',deletion:'?settings=deletion'
  };
  function url(target,language){

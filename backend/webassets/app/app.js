@@ -17,7 +17,7 @@ function telegramBrowser(target,fileHint=false){
  row.append(link);return row;
 }
 const state={session:null,csrf:'',spaces:[],space:null,roster:null,records:[],financeFilters:{},financeReportFilters:{},taskQuery:'',taskStatus:'all',calendarDay:localDate(),lastRead:0,syncState:'idle',syncSpace:null,syncCursor:0,syncEpoch:'',tab:'today',settingsTab:'',lang:'ru',theme:'system',palette:'violet',chart:'bar',appearanceIntensity:50,generation:0,busy:false,googleEnabled:false};
-let calendarMode='month';
+let calendarMode='month',savedLanguage='';
 let packs={},alertTimer,navObserver,privateEpoch=0,redrawFinance=null,backgroundDirty=false;
 const personalLayoutCache=new Map(),personalLayoutMounts=new Set();
 const sessionEvents=typeof BroadcastChannel==='function'?new BroadcastChannel('uladim-session'):null;
@@ -25,7 +25,7 @@ sessionEvents?.addEventListener('message',event=>{if(event.data==='signed-out'){
 const pendingDeletes=new Map();
 const quickTasks=new Map();
 const taskChanges=new Map();
-try{const saved=JSON.parse(localStorage.getItem('uladim-interface')||'{}');for(const key of ['lang','theme','palette','chart'])if(typeof saved[key]==='string')state[key]=saved[key];if(Number.isFinite(saved.appearanceIntensity))state.appearanceIntensity=saved.appearanceIntensity;}catch{}
+try{const saved=JSON.parse(localStorage.getItem('uladim-interface')||'{}');for(const key of ['lang','theme','palette','chart'])if(typeof saved[key]==='string')state[key]=saved[key];savedLanguage=typeof saved.lang==='string'?saved.lang:'';if(Number.isFinite(saved.appearanceIntensity))state.appearanceIntensity=saved.appearanceIntensity;}catch{}
 // Persist only interface preferences. Accounts, spaces, records and tokens stay in memory.
 function preferences(){try{localStorage.setItem('uladim-interface',JSON.stringify({lang:state.lang,theme:state.theme,palette:state.palette,chart:state.chart,appearanceIntensity:state.appearanceIntensity}));}catch{}applyTheme();}
 function applyTheme(){document.body.dataset.design=new URLSearchParams(location.search).get('design')==='legacy'?'':'clarity';document.body.dataset.theme=state.theme;document.body.dataset.palette=state.palette;document.documentElement.lang=state.lang;window.UladimAppearance?.applyIntensity({state});}
@@ -692,21 +692,39 @@ function focusLoginStory(create,lang){
 }
 
 
-const STAFF_SETUP_KEY='uladim-staff-setup';
+const STAFF_SETUP_KEY='uladim-staff-setup',GOOGLE_SIGNUP_KEY='uladim-google-signup';
 function staffSetupIntent(){const setup=new URLSearchParams(location.search).get('setup');return ['owner','staff'].includes(setup)?setup:'';}
-async function beginGoogle(invitation){
- if(telegramShell){telegramShell.open('app',state.lang);return;}
+async function beginGoogle(invitation,{fromSignup=false}={}){
+ if(telegramShell){telegramShell.open(fromSignup?'signup':'app',state.lang);return;}
  const result=await call('google/start',invitation?{invitation}:{});
  // Only a UI enum survives the external sign-in; credentials stay in memory.
- try{const setup=staffSetupIntent();if(setup)sessionStorage.setItem(STAFF_SETUP_KEY,setup);else sessionStorage.removeItem(STAFF_SETUP_KEY);}catch{}
+ try{const setup=staffSetupIntent();if(setup)sessionStorage.setItem(STAFF_SETUP_KEY,setup);else sessionStorage.removeItem(STAFF_SETUP_KEY);if(fromSignup)sessionStorage.setItem(GOOGLE_SIGNUP_KEY,'signup');else sessionStorage.removeItem(GOOGLE_SIGNUP_KEY);}catch{}
  location.assign(result.authorization_url);
 }
 async function googleReturn(){
- let setup=staffSetupIntent();
- try{const saved=sessionStorage.getItem(STAFF_SETUP_KEY);if(!setup&&['owner','staff'].includes(saved))setup=saved;sessionStorage.removeItem(STAFF_SETUP_KEY);}catch{}
- const deletionIntent=window.UladimDeletion?.takeIntent();history.replaceState(null,'','/app'+(setup?'?setup='+setup:''));
+ let setup=staffSetupIntent(),fromSignup=false;
+ try{
+  const saved=sessionStorage.getItem(STAFF_SETUP_KEY);if(!setup&&['owner','staff'].includes(saved))setup=saved;
+  fromSignup=sessionStorage.getItem(GOOGLE_SIGNUP_KEY)==='signup';
+  sessionStorage.removeItem(STAFF_SETUP_KEY);sessionStorage.removeItem(GOOGLE_SIGNUP_KEY);
+ }catch{}
+ const deletionIntent=window.UladimDeletion?.takeIntent();
+ const ordinary='/app'+(setup?'?setup='+setup:'');
+ history.replaceState(null,'',fromSignup?'/app?action=signup':ordinary);
  const result=await call('google/complete',{});
- if(result.error){try{state.tab='account';state.settingsTab=deletionIntent?'deletion':'security';await start();if(deletionIntent&&deletionCenter())deletionCenter().setMessage(result.error);else toast(errorText({code:result.error}));}catch(error){if(error.code==='unauthorized'){clearIdentity();login();}else report(error);}return;}
+ if(result.error){
+  try{
+   state.tab='account';state.settingsTab=deletionIntent?'deletion':'security';
+   await start();
+   if(deletionIntent&&deletionCenter())deletionCenter().setMessage(result.error);
+   else toast(errorText({code:result.error}));
+  }catch(error){
+   if(error.code==='unauthorized'){clearIdentity();login();if(fromSignup)await signup();}
+   else report(error);
+  }
+  return;
+ }
+ if(fromSignup)history.replaceState(null,'',ordinary);
  if(result.reauth_token){state.tab='account';state.settingsTab='deletion';await start();deletionCenter()?.setProof(result.reauth_token,result.expires_in);return;}
  if(result.mfa_required){mfaStep(result.challenge);return;}
  if(result.linked){state.tab='account';state.settingsTab='security';}
@@ -2494,7 +2512,7 @@ telegramShell?.start(()=>{
  if(state.session&&state.tab!=='today'){referenceNavigate('today');return;}
  if(!root.querySelector('input[name=quick-task]')?.value.trim())telegramShell.close();
 },()=>Boolean(document.querySelector('dialog[open]')||root.querySelector('input[name=quick-task]')?.value.trim()));
-(async()=>{try{packs=await (await fetch('/app/assets/locales.json',{cache:'no-store'})).json();if(!packs[state.lang])state.lang='ru';const launch=new URL(location.href),requested=launch.searchParams.getAll('lang');if(requested.length===1&&['ru','en','uz-Latn'].includes(requested[0])){state.lang=requested[0];launch.searchParams.delete('lang');history.replaceState(history.state,'',launch.pathname+launch.search+launch.hash);preferences();}await globalThis.UladimI18n.load(packs);globalThis.UladimI18n.setLanguage(state.lang);window.UladimReferrals?.configureCopies(packs);applyTheme();const config=await call('config');state.googleEnabled=Boolean(config.google_enabled);try{if(new URLSearchParams(location.search).get('google')==='return')await googleReturn();else await start();}catch(error){if(error.code==='unauthorized'){login();if(new URLSearchParams(location.search).get('action')==='signup')await signup();}else{login();report(error);}}if('serviceWorker'in navigator)navigator.serviceWorker.register('/app/sw.js',{scope:'/app'}).catch(()=>{});}catch{root.textContent='ULADIM · '+t('retry');}})();
+(async()=>{try{packs=await (await fetch('/app/assets/locales.json',{cache:'no-store'})).json();if(!packs[state.lang])state.lang='ru';const launch=new URL(location.href),requested=launch.searchParams.getAll('lang');if(requested.length===1&&['ru','en','uz-Latn'].includes(requested[0])){const useHint=!telegramShell||!Object.hasOwn(packs,savedLanguage);if(useHint)state.lang=requested[0];launch.searchParams.delete('lang');history.replaceState(history.state,'',launch.pathname+launch.search+launch.hash);if(useHint)preferences();}await globalThis.UladimI18n.load(packs);globalThis.UladimI18n.setLanguage(state.lang);window.UladimReferrals?.configureCopies(packs);applyTheme();const config=await call('config');state.googleEnabled=Boolean(config.google_enabled);try{if(new URLSearchParams(location.search).get('google')==='return')await googleReturn();else await start();}catch(error){if(error.code==='unauthorized'){login();if(new URLSearchParams(location.search).get('action')==='signup')await signup();}else{login();report(error);}}if('serviceWorker'in navigator)navigator.serviceWorker.register('/app/sw.js',{scope:'/app'}).catch(()=>{});}catch{root.textContent='ULADIM · '+t('retry');}})();
 
 const SIGNUP_COPY = globalThis.UladimI18n.copy("grp_9637d353b44e",{
  ru: {intro: 'Введите почту и придумайте пароль.', or: 'или', privacy: 'Конфиденциальность'},
@@ -2545,7 +2563,7 @@ async function signup() {
   if(config.google_enabled){
    const divider=E('div',copy.or,'registration-divider');
    divider.setAttribute('aria-hidden','true');
-   const google=button(t('account_google_sign_in'),()=>beginGoogle(container.querySelector('[name=invitation]')?.value),'registration-secondary');
+   const google=button(telegramShell?miniCopy().google:t('account_google_sign_in'),()=>beginGoogle(container.querySelector('[name=invitation]')?.value,{fromSignup:true}),'registration-secondary');
    append(container,divider,google);
   }
   const privacy=E('a',copy.privacy);
