@@ -28,16 +28,29 @@
  }
  const sides=['top','right','bottom','left'];
  let safe={},content={},viewport=0,back;
+ let restingHeight=0,layoutWidth,layoutAngle,keyboardWasOpen=false;
  const size=value=>typeof value==='number'&&Number.isFinite(value)?Math.max(0,Math.min(160,value)):0;
  function update(){
   for(const side of sides){
    html.style.setProperty('--telegram-'+side,Math.min(160,size(safe[side])+size(content[side]))+'px');
   }
   const visual=root.visualViewport?.height||root.innerHeight;
-  const height=Math.min(root.innerHeight,visual,viewport||root.innerHeight);
+  const browserHeight=Math.min(root.innerHeight,visual);
+  const height=Math.min(browserHeight,viewport||browserHeight);
   if(height>0)html.style.setProperty('--telegram-visible-height',Math.floor(height)+'px');
-  const field=document.activeElement;
-  html.dataset.telegramKeyboard=String(root.innerHeight-visual>110&&Boolean(field?.matches('input,textarea,[contenteditable=true]')));
+  const editing=Boolean(document.activeElement?.matches('input,textarea,[contenteditable=true]'));
+  const angle=root.screen?.orientation?.angle??root.orientation;
+  const geometryChanged=root.innerWidth!==layoutWidth||angle!==layoutAngle;
+  const shrunk=restingHeight-browserHeight>110||root.innerHeight-visual>110;
+  // Some WebViews shrink both browser viewports together. Keep the resting
+  // height until the keyboard closes, and start fresh for a different layout.
+  if(geometryChanged||browserHeight>restingHeight||(!editing&&!(keyboardWasOpen&&shrunk))){
+   restingHeight=browserHeight;
+   layoutWidth=root.innerWidth;
+   layoutAngle=angle;
+  }
+  keyboardWasOpen=!geometryChanged&&shrunk&&(editing||keyboardWasOpen);
+  html.dataset.telegramKeyboard=String(editing&&keyboardWasOpen);
  }
  function receive(name,data){
   if(typeof data==='string'){try{data=JSON.parse(data);}catch{return;}}
