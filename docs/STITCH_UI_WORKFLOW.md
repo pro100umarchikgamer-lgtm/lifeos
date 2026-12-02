@@ -1,10 +1,10 @@
 # ULADIM design and implementation with Stitch
 
-## Current session
+## Pilot checkpoint
 
 The pilot starts from the existing web app at `5713c056c54155d6ae42bd837cb38c8359cc30e6`. The visual brief and the Playwright capture command are in this branch. The connected executor is Codex Cloud. The GitHub integration returned `403 Resource not accessible by integration` for the previously documented `shiny-meme-966jrwrrx677hx49j` Codespace.
 
-Codex Cloud has the Stitch MCP entry and all three official plugins installed and enabled. Stitch `initialize` and `tools/list` returned HTTP 200. An actual `list_projects` request returned HTTP 401. `STITCH_API_KEY` is absent from this execution environment. Generation and publication depend on the authenticated project lookup. [Design brief](../DESIGN.md)
+Codex Cloud has the Stitch MCP entry and all three official plugins installed and enabled. Work confirmed that `list_projects` returned HTTP 200 after the Codespace restart. The connected Codex Cloud executor has no `STITCH_API_KEY` binding. Retrieve the authenticated exports in Work and attach a single ZIP with `today-mobile.html`, `today-mobile.png` (390 × 844), `today-desktop.html`, and `today-desktop.png` (1440 × 1000). Include the Stitch screen IDs or URLs and any files referenced locally by the HTML. Use synthetic data for both layouts. [Design brief](../DESIGN.md)
 
 ## Codespace setup
 
@@ -45,4 +45,4 @@ Run from the repository root with Playwright and Chromium installed. `ULADIM_CHR
 ULADIM_WEB_TEST_DATABASE_URL= python3 -m tool.capture_today_visual --output /tmp/uladim-today
 ```
 
-The capture logs in through `/app`, freezes the same date in both viewports, and saves two PNGs with the commit and browser version. The existing fixture renders a real task, a scheduled event, and a RUB expense. It uses a disposable SQLite database and real ULADIM code. [Fixture](../tool/check_web_platform.py) · [Focused mobile browser check](../tool/check_mobile_today_browser.py)
+The capture logs in through `/app`, freezes the same date in both viewports, and saves four viewport PNGs with the commit and browser version. It checks the layout in both themes, workspace menu, event and note dialogs, finance navigation, and persistence of a quick task after completion and reload. The fixture uses a disposable SQLite database and synthetic records. [Fixture](../tool/check_web_platform.py) · [Focused mobile browser check](../tool/check_mobile_today_browser.py)

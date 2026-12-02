@@ -289,7 +289,9 @@ body[data-design=clarity][data-reference-layout=b12][data-palette][data-theme][d
 body[data-design=clarity][data-reference-layout=b12] #root :is(input:not([type=checkbox]):not([type=range]),textarea,select),body[data-design=clarity] dialog :is(input:not([type=checkbox]):not([type=range]),textarea,select){background:var(--appearance-input-color,var(--ux-surface))}
 body[data-design=clarity][data-reference-layout=b12] #root .field-menu-trigger,body[data-design=clarity] dialog .field-menu-trigger{background:var(--appearance-input-color,var(--ux-surface));color:var(--ux-ink);border:1px solid var(--ux-border);min-height:46px}
 body[data-design=clarity] .reference-workspace .field-menu{flex:1;min-width:0}
-body[data-design=clarity] .reference-workspace .field-menu-trigger{font-size:13px;min-height:42px;padding:8px 9px}
+body[data-design=clarity] #root .reference-workspace .field-menu-trigger{display:block;position:relative;min-height:44px;padding:8px 9px;padding-inline-end:28px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body[data-design=clarity] #root .reference-workspace .field-menu-trigger::after{position:absolute;inset-inline-end:12px;top:50%;margin:0;transform:translateY(-65%) rotate(45deg)}
+body[data-design=clarity] #root .reference-workspace .field-menu-trigger[aria-expanded=true]::after{transform:translateY(-25%) rotate(225deg)}
 body[data-design=clarity] .account-identity-editor{padding-block:14px;border-block-start:1px solid var(--ux-border)}
 body[data-design=clarity] .account-identity-editor form{max-width:480px}
 body[data-design=clarity] .header-support{font-size:12px;padding:8px;min-width:44px;min-height:44px}

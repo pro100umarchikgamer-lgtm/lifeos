@@ -2654,7 +2654,7 @@ body[data-reference-layout=b12] #alerts{z-index:100}
  body[data-reference-layout=b12][data-theme=system][data-palette=pistachio]{--ux-green:#c7dfa9;--ux-soft:#343d2d}
 }
 @media(max-width:759px){
- body[data-design=clarity][data-reference-layout=b12] #root .reference-sidebar .reference-workspace{display:flex;position:fixed;top:8px;left:14px;margin:0;padding:4px 6px;width:calc(100% - 112px);max-width:290px;min-height:38px;border:0;background:var(--ux-surface);box-sizing:border-box}
+ body[data-design=clarity][data-reference-layout=b12] #root .reference-sidebar .reference-workspace{display:flex;position:fixed;top:4px;left:14px;margin:0;padding:4px 6px;width:calc(100% - 112px);max-width:290px;min-height:38px;border:0;background:var(--ux-surface);box-sizing:border-box}
  body[data-design=clarity][data-reference-layout=b12] #root .reference-workspace .reference-avatar{width:28px;height:28px;font-size:12px}
  body[data-design=clarity][data-reference-layout=b12] #root .reference-workspace select.workspace{font-size:12px}
  body[data-design=clarity][data-reference-layout=b12] #root .reference-breadcrumb{visibility:hidden;min-width:0;flex:1}
@@ -2811,6 +2811,7 @@ body[data-design=clarity][data-reference-layout=b12] #root .finance-page .ledger
 }
 
 /* Mobile Today starts with an actionable brief; desktop keeps its four summaries. */
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .quick-capture input::placeholder{color:var(--ux-muted);opacity:1}
 body[data-design=clarity][data-reference-layout=b12] #root .reference-tile-currencies{display:grid;gap:5px;width:100%;min-width:0}
 body[data-design=clarity][data-reference-layout=b12] #root .summary-currency-row{display:grid;grid-template-columns:auto minmax(0,1fr);align-items:baseline;gap:8px;width:100%;min-width:0}
 body[data-design=clarity][data-reference-layout=b12] #root .summary-currency-code{color:var(--ux-muted);font-size:10px;font-weight:550;letter-spacing:.025em}
@@ -2823,7 +2824,7 @@ body[data-design=clarity][data-reference-layout=b12] #root .finance-page .ledger
 body[data-design=clarity][data-reference-layout=b12] #root .finance-page .ledger-pagination>button[hidden]{display:none}
 @media(max-width:759px){
  body[data-design=clarity][data-reference-layout=b12] #root .today-page .intro{margin-bottom:16px;align-items:center}
- body[data-design=clarity][data-reference-layout=b12] #root .today-page .intro>button{font-size:12px;padding:9px 11px;min-height:42px}
+ body[data-design=clarity][data-reference-layout=b12] #root .today-page .intro>button{font-size:12px;padding:9px 11px;min-height:44px}
  body[data-design=clarity][data-reference-layout=b12] #root .today-page .reference-summary{display:flex;flex-direction:column;gap:8px;margin-bottom:14px}
  body[data-design=clarity][data-reference-layout=b12] #root .today-page .reference-summary-tile{display:grid;grid-template-columns:minmax(0,1fr) auto;min-height:0;gap:3px 10px;padding:12px 14px;border-radius:12px}
  body[data-design=clarity][data-reference-layout=b12] #root .today-page .reference-summary-tile>.ui-icon{display:none}
@@ -2911,8 +2912,8 @@ body[data-design=clarity][data-reference-layout=b12] #root .finance-page .financ
  body[data-design=clarity][data-reference-layout=b12] #root .today-page>.intro{order:0;margin:0}
  body[data-design=clarity][data-reference-layout=b12] #root .today-page>.context-help{order:1;margin:0}
  body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-grid{display:contents}
- body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-tasks{order:2;margin:0}
- body[data-design=clarity][data-reference-layout=b12] #root .today-page>.reference-summary{order:3;margin:0}
+ body[data-design=clarity][data-reference-layout=b12] #root .today-page>.reference-summary{order:2;margin:0}
+ body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-tasks{order:3;margin:0}
  body[data-design=clarity][data-reference-layout=b12] #root .today-page .reference-summary-tile[data-summary=tasks]{display:none}
  body[data-design=clarity][data-reference-layout=b12] #root .today-page .reference-summary-tile[data-summary=expenses]{padding:12px 14px}
  body[data-design=clarity][data-reference-layout=b12] #root .today-page .summary-currency-row{min-height:24px}
@@ -3717,7 +3718,9 @@ body[data-design=clarity][data-reference-layout=b12][data-palette][data-theme][d
 body[data-design=clarity][data-reference-layout=b12] #root :is(input:not([type=checkbox]):not([type=range]),textarea,select),body[data-design=clarity] dialog :is(input:not([type=checkbox]):not([type=range]),textarea,select){background:var(--appearance-input-color,var(--ux-surface))}
 body[data-design=clarity][data-reference-layout=b12] #root .field-menu-trigger,body[data-design=clarity] dialog .field-menu-trigger{background:var(--appearance-input-color,var(--ux-surface));color:var(--ux-ink);border:1px solid var(--ux-border);min-height:46px}
 body[data-design=clarity] .reference-workspace .field-menu{flex:1;min-width:0}
-body[data-design=clarity] .reference-workspace .field-menu-trigger{font-size:13px;min-height:42px;padding:8px 9px}
+body[data-design=clarity] #root .reference-workspace .field-menu-trigger{display:block;position:relative;min-height:44px;padding:8px 9px;padding-inline-end:28px;font-size:13px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+body[data-design=clarity] #root .reference-workspace .field-menu-trigger::after{position:absolute;inset-inline-end:12px;top:50%;margin:0;transform:translateY(-65%) rotate(45deg)}
+body[data-design=clarity] #root .reference-workspace .field-menu-trigger[aria-expanded=true]::after{transform:translateY(-25%) rotate(225deg)}
 body[data-design=clarity] .account-identity-editor{padding-block:14px;border-block-start:1px solid var(--ux-border)}
 body[data-design=clarity] .account-identity-editor form{max-width:480px}
 body[data-design=clarity] .header-support{font-size:12px;padding:8px;min-width:44px;min-height:44px}

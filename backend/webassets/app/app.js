@@ -740,6 +740,7 @@ function shell(){
  const brand=E('a','ULADIM','brand');brand.href='/app';nav.append(brand);
  const spaces=select(E('div'),'workspace','',state.spaces.map(s=>[s.id,s.name]),state.space);spaces.setAttribute('aria-label',t('family_account'));spaces.classList.add('workspace');spaces.choiceField?.querySelector('button').setAttribute('aria-label',t('family_account'));spaces.title=currentSpace()?.name||t('family_account');spaces.addEventListener('change',async()=>{document.querySelectorAll('dialog').forEach(d=>d.close());state.generation++;state.lastRead=0;state.syncState='loading';state.space=spaces.value;state.records=[];state.syncSpace=null;state.syncCursor=0;state.syncEpoch='';state.roster=null;render();try{await refresh();render();}catch(e){report(e);}});
  const workspaceCard=E('div',undefined,'reference-workspace');
+ if(spaces.choiceField)spaces.choiceField.querySelector('button').title=spaces.title;
  append(workspaceCard,E('span',(currentSpace()?.name||'U').slice(0,1).toLocaleUpperCase(state.lang),'reference-avatar'),spaces.choiceField||spaces);nav.append(workspaceCard);
  const secondary=E('details',undefined,'nav-more');secondary.dataset.tab=state.tab;secondary.open=Boolean(keepMenu);
  const summary=E('summary');append(summary,icon('more'),E('span',t('web_more')));secondary.append(summary);

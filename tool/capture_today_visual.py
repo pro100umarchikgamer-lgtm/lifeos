@@ -9,7 +9,78 @@ import subprocess
 
 from playwright.sync_api import expect, sync_playwright
 
+from tool.check_web_feedback_browser import contrast
 from tool.check_web_platform import fixture, login
+from tool.web_browser_navigation import open_tab
+
+
+def check_layout(page, variant, width):
+    workspace = page.locator('.reference-workspace .field-menu-trigger')
+    expect(workspace).to_have_text('Личное пространство')
+    assert workspace.evaluate("element => getComputedStyle(element).whiteSpace") == 'nowrap', (
+        variant, 'Workspace name wraps inside its selector')
+    expenses = page.locator('[data-summary=expenses]')
+    expect(workspace).to_have_attribute('title', 'Личное пространство')
+    expect(expenses).to_contain_text('3 520,00')
+    expect(expenses).to_contain_text('RUB')
+    expect(page.locator('.today-tasks progress')).to_have_js_property('value', 1)
+    expect(page.locator('.today-timeline time')).to_have_text('18:30')
+    expect(page.locator('.today-notes .note-link')).to_contain_text('Планы на выходные')
+    quick_input = page.locator('input[name=quick-task]')
+    placeholder, background, opacity = quick_input.evaluate('''element => {
+        const placeholder = getComputedStyle(element, '::placeholder');
+        return [placeholder.color, getComputedStyle(element).backgroundColor, placeholder.opacity];
+    }''')
+    assert opacity == '1' and contrast(placeholder, background) >= 4.5, (
+        variant, 'Quick task placeholder contrast', placeholder, background, opacity)
+    if variant == 'mobile':
+        assert workspace.bounding_box()['height'] <= 46
+        controls = page.locator('.header-tools').bounding_box()
+        picker = workspace.bounding_box()
+        sync = page.locator('.workspace-sync').bounding_box()
+        assert picker['x'] + picker['width'] < controls['x']
+        assert picker['y'] + picker['height'] <= sync['y'], (picker, sync)
+        tasks = page.locator('.today-tasks').bounding_box()
+        summary = expenses.bounding_box()
+        assert summary['y'] + summary['height'] <= tasks['y'], (summary, tasks)
+        bottom_navigation = page.locator('.reference-sidebar').bounding_box()
+        quick = quick_input.bounding_box()
+        assert quick['y'] + quick['height'] < bottom_navigation['y'], quick
+    else:
+        tasks = page.locator('.today-tasks').bounding_box()
+        finance = page.locator('.today-finance').bounding_box()
+        assert tasks['x'] + tasks['width'] <= finance['x'], (tasks, finance)
+    viewport = page.evaluate('() => [document.documentElement.scrollWidth, innerWidth]')
+    assert viewport == [width, width], (variant, viewport)
+
+
+def check_actions(page):
+    workspace = page.locator('.reference-workspace')
+    workspace.locator('.field-menu-trigger').click()
+    expect(workspace.get_by_role('option', name='Личное пространство', exact=True)).to_be_visible()
+    page.keyboard.press('Escape')
+    expect(workspace.locator('.field-menu-trigger')).to_be_focused()
+
+    for selector in ('.today-timeline li button', '.today-notes .note-link'):
+        page.locator(selector).first.click()
+        expect(page.get_by_role('dialog')).to_be_visible()
+        page.keyboard.press('Escape')
+        expect(page.get_by_role('dialog')).to_be_hidden()
+
+    page.locator('[data-summary=expenses]').click()
+    expect(page.locator('.finance-page')).to_be_visible()
+    open_tab(page, 'Сегодня')
+
+    title = 'Забронировать билеты'
+    quick = page.locator('input[name=quick-task]')
+    quick.fill(title)
+    quick.press('Enter')
+    task = page.get_by_role('checkbox', name=title, exact=True)
+    expect(task).to_be_visible()
+    task.click()
+    expect(page.locator('.today-tasks progress')).to_have_js_property('value', 2)
+    page.reload()
+    expect(page.locator('.today-tasks progress')).to_have_js_property('value', 2)
 
 
 def main():
@@ -24,7 +95,8 @@ def main():
             executable_path=os.environ.get('ULADIM_CHROMIUM'),
             args=['--disk-cache-size=1048576'],
         )
-        for variant, width, height in (('mobile', 390, 844), ('desktop', 1440, 1000)):
+        viewports = (('desktop', 1440, 1000), ('mobile', 390, 844))
+        for variant, width, height in viewports:
             context = browser.new_context(
                 locale='ru-RU',
                 timezone_id='Europe/Moscow',
@@ -40,16 +112,19 @@ def main():
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.clock.set_fixed_time(datetime(2026, 11, 17, 12, tzinfo=timezone.utc))
             login(page, origin)
-            expect(page.locator('.today-tasks')).to_be_visible()
-            expect(page.locator('input[name=quick-task]')).to_be_visible()
-            expect(page.locator('[data-summary=expenses]')).to_contain_text('RUB')
             page.evaluate('document.fonts.ready')
-            viewport = page.evaluate('() => [document.documentElement.scrollWidth, innerWidth]')
-            assert viewport == [width, width], (variant, viewport)
-            name = f'today-{variant}.png'
-            page.screenshot(path=output / name, animations='disabled')
+            for theme in ('light', 'dark'):
+                if theme == 'dark':
+                    page.locator('.header-theme').click()
+                    page.mouse.move(0, 0)
+                expect(page.locator('html')).to_have_attribute('data-boot-theme', theme)
+                check_layout(page, variant, width)
+                name = f'today-{variant}-{theme}.png'
+                page.screenshot(path=output / name, animations='disabled')
+                captures.append({'viewport': [width, height], 'theme': theme, 'file': name})
+            if variant == 'mobile':
+                check_actions(page)
             assert not errors, (variant, errors)
-            captures.append({'viewport': [width, height], 'file': name})
             context.close()
         version = browser.version
         browser.close()
@@ -59,8 +134,14 @@ def main():
         'browser': f'Chromium {version}',
         'path': '/app',
         'data': 'existing synthetic web fixture',
-        'checks': ['today and quick task entry visible', 'RUB expenses visible',
-                   'no horizontal overflow', 'no uncaught page errors'],
+        'checks': ['workspace selector and status have separate space',
+                   'mobile expenses and quick capture above the bottom navigation',
+                   'desktop tasks and finance in separate columns',
+                   'task progress, expense, timeline and note visible in both themes',
+                   'quick task placeholder contrast at least 4.5:1',
+                   'workspace selector, event and note editors, finance navigation work',
+                   'new task and completion persist through reload',
+                   'no horizontal overflow or uncaught page errors'],
         'captures': captures,
     }
     (output / 'today-captures.json').write_text(json.dumps(receipt, indent=2) + '\n')
