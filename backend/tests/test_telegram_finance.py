@@ -1,0 +1,151 @@
+"""Financial capture uses disposable accounts and the same Web sync."""
+from concurrent.futures import ThreadPoolExecutor
+from uuid import uuid4
+
+from backend.service import Failure
+from backend.tests import test_telegram_pilot as pilot_tests
+
+SENDER = pilot_tests.SENDER
+
+
+class FinanceScenarios:
+    def put_account(self, name, space=None, actor=None, currency='RUB'):
+        record = str(uuid4())
+        result, = self.backend.batch(actor or self.owner, space or self.personal, [{
+            'id':str(uuid4()), 'action':'record.put', 'record_id':record, 'revision':0,
+            'kind':'account', 'visibility':'private', 'audience':[],
+            'data':{'name':name, 'currency':currency, 'opening_minor':0},
+        }])['results']
+        self.assertEqual(result['status'],'accepted')
+        return record
+
+    def test_finance_settings_require_link_and_validate_owned_personal_accounts(self):
+        from backend.telegram_finance import TelegramFinance
+        account = self.put_account('Fixture cash')
+        family = self.workspace(self.owner, 'family')
+        family_account = self.put_account('Fixture family', family)
+        peer = self.put_account('Fixture peer', self.other_personal, self.other)
+        finance = TelegramFinance(self.pilot)
+        actor = self.authorized_actor(self.owner)
+        body = {'enabled':True, 'mode':'quick', 'automatic':True, 'default_account':account,
+                'payment_accounts':{account:'cash'}}
+        with self.assertRaises(Failure):
+            finance.settings(actor, body)
+        self.link()
+        self.assertFalse(finance.settings(actor)['enabled'])
+        for foreign in (family_account, peer):
+            with self.assertRaises(Failure):
+                finance.settings(actor, {**body,'default_account':foreign})
+            with self.assertRaises(Failure):
+                finance.settings(actor, {**body,'payment_accounts':{foreign:'card'}})
+        preferences = finance.settings(actor, body)
+        self.assertTrue(preferences['automatic'])
+        self.assertEqual({value['id'] for value in preferences['accounts']},{account})
+        self.pilot.disconnect(actor)
+        self.link(number=3)
+        self.assertFalse(finance.settings(actor)['enabled'])
+
+    def test_finance_sync_autowrite_requires_explicit_currency_and_valid_account(self):
+        from backend.telegram_finance import TelegramFinance
+        account = self.put_account('Fixture cash')
+        self.link()
+        actor = self.authorized_actor(self.owner)
+        finance = TelegramFinance(self.pilot)
+        finance.settings(actor, {'enabled':True,'mode':'quick','automatic':True,
+                                 'default_account':account,'payment_accounts':{account:'cash'}})
+        update = self.update(2,'Кофе 300,01 ₽')
+        self.assertEqual(self.pilot.process(update).kind,'finance_saved')
+        self.assertEqual(self.pilot.process({**update,'update_id':45}).kind,'finance_saved')
+        records = self.request(self.owner,'sync',query='workspace='+self.personal)[1]['records']
+        entries = [r for r in records if r['kind']=='transaction' and not r['deleted']]
+        self.assertEqual(len(entries),1)
+        self.assertEqual(entries[0]['data']['amount_minor'],30001)
+        self.assertEqual(entries[0]['data']['account_id'],account)
+        self.assertEqual(entries[0]['visibility'],'private')
+
+    def callback(self, number, data, sender=SENDER, chat_type='private'):
+        return {'update_id':number, 'callback_query':{
+            'id':str(number), 'data':data, 'from':{'id':sender,'is_bot':False,'language_code':'en'},
+            'message':{'chat':{'id':sender,'type':chat_type},
+                       'from':{'id':pilot_tests.BOT_ID,'is_bot':True}},
+        }}
+
+    def entries(self):
+        records = self.request(self.owner,'sync',query='workspace='+self.personal)[1]['records']
+        return [record for record in records if record['kind']=='transaction' and not record['deleted']]
+
+    def test_detailed_buttons_are_actor_bound_single_use_and_write_through_sync(self):
+        account = self.put_account('Fixture card')
+        self.link()
+        actor = self.authorized_actor(self.owner)
+        body = {'enabled':True,'mode':'detailed','automatic':False,
+                'default_account':account,'payment_accounts':{account:'card'}}
+        self.assertEqual(self.request(self.owner,'telegram/finance','POST',body,csrf=False)[0],403)
+        self.assertEqual(self.request(self.owner,'telegram/finance','POST',body)[0],200)
+        reply = self.pilot.process(self.update(2,'подарок 500 ₽'))
+        self.assertEqual(reply.kind,'finance_draft')
+        direction = dict(reply.buttons)['Расход']
+        self.assertEqual(self.entries(),[])
+        self.assertIsNone(self.pilot.process(self.callback(3,direction,chat_type='group')))
+        self.assertEqual(self.pilot.process(self.callback(4,direction,pilot_tests.OTHER_SENDER)).kind,'unlinked')
+        category = self.pilot.process(self.callback(5,direction))
+        self.assertEqual(self.pilot.process(self.callback(6,direction)).kind,'finance_expired')
+        payment = self.pilot.process(self.callback(7,dict(category.buttons)['Другое']))
+        pick = self.pilot.process(self.callback(8,dict(payment.buttons)['Карта']))
+        confirmation = self.pilot.process(self.callback(9,dict(pick.buttons)['Fixture card']))
+        self.assertIn('500,00 RUB',confirmation.description)
+        self.assertEqual(self.entries(),[])
+        save = dict(confirmation.buttons)['Сохранить']
+        with ThreadPoolExecutor(2) as pool:
+            kinds = list(pool.map(lambda n:self.pilot.process(self.callback(n,save)).kind,(10,11)))
+        self.assertCountEqual(kinds,['finance_saved','finance_expired'])
+        self.assertEqual(len(self.entries()),1)
+        self.assertEqual(self.entries()[0]['data'],{
+            'category':'other','kind':'expense','amount_minor':50000,'account_id':account,
+            'currency':'RUB','date':'2027-01-15','label':'подарок',
+        })
+        self.assertEqual(self.pilot.finance.settings(actor)['mode'],'detailed')
+
+    def test_extra_consent_no_record_and_revocation_cancel_pending_draft(self):
+        account = self.put_account('Fixture wallet')
+        self.link()
+        self.assertEqual(self.pilot.process(self.update(2,'/finance 350')).kind,'finance_disabled')
+        actor = self.authorized_actor(self.owner)
+        self.pilot.finance.settings(actor,{'enabled':True,'mode':'quick','automatic':True,'default_account':account})
+        self.assertEqual(self.pilot.process(self.update(3,'Не записывай расход 500 ₽')).kind,'finance_format')
+        self.assertEqual(self.tasks(),[])
+        unsigned = self.pilot.process(self.update(4,'350'))
+        self.assertEqual(unsigned.kind,'finance_draft')
+        self.assertIn('Доход',dict(unsigned.buttons))
+        self.assertIn('Расход',dict(unsigned.buttons))
+        reply = self.pilot.process(self.update(5,'−350'))
+        self.assertEqual(reply.kind,'finance_draft')
+        self.assertIn('Расход · 350,00 RUB',reply.description)
+        save = dict(reply.buttons)['Сохранить']
+        self.pilot.finance.settings(actor,{'enabled':False})
+        self.assertEqual(self.pilot.process(self.callback(6,save)).kind,'finance_expired')
+        self.assertEqual(self.entries(),[])
+
+    def test_signed_direction_currency_precision_and_existing_account_recheck(self):
+        account = self.put_account('Fixture yen',currency='JPY')
+        self.link()
+        actor = self.authorized_actor(self.owner)
+        self.pilot.finance.settings(actor,{'enabled':True,'mode':'quick','automatic':True,'default_account':account})
+        scenario=self.pilot.process(self.update(2,'зарплата −350 JPY'))
+        self.assertEqual(scenario.kind,'finance_draft')
+        self.assertIn('Расход · 350 JPY',scenario.description)
+        self.assertNotIn('350,00',scenario.description)
+        wrong=self.pilot.process(self.update(3,'зарплата +50 000 ₽'))
+        self.assertEqual(wrong.kind,'finance_draft')
+        self.assertEqual(len(wrong.buttons),1)
+        self.assertEqual(self.entries(),[])
+        self.assertEqual(self.pilot.process(self.update(4,'salary +350 JPY')).kind,'finance_saved')
+        self.assertEqual(self.entries()[0]['data']['amount_minor'],350)
+
+
+class TelegramFinanceTests(FinanceScenarios,pilot_tests.TelegramSQLiteTests):
+    pass
+
+
+class TelegramFinancePostgresTests(FinanceScenarios,pilot_tests.TelegramPostgresTests):
+    pass

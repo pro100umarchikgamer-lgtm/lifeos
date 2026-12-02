@@ -108,3 +108,22 @@ Run `python3 -m unittest backend.tests.test_telegram_login -v` with synthetic
 provider responses. Complete a live provider check only after entering approved
 credentials and redirect allowlists. See the [official Telegram Login
 documentation](https://core.telegram.org/bots/telegram-login).
+
+## Financial capture in the private chat
+
+After linking the chat, open **Profile → Notifications → Telegram → Finances in
+Telegram** and grant separate consent. Select **Quick** with an owned personal
+account, or **Detailed** with accounts marked as cash or card. Dates use the
+timezone from the browser that saved these settings. The chat accepts Russian,
+Uzbek and English input. Prefix a task with `/task` while finance capture is on.
+
+A missing direction opens **Expense / Income**. Explicit signs define the
+suggested direction. An unclear or contradictory entry requires review. An
+ambiguous amount or currency is never rounded or guessed. Quick save requires an
+explicit option and an existing, owned account matching the explicitly stated
+currency. The amount is represented in exact minor units. Detailed capture
+continues through category, payment type, account and review. A draft expires
+after ten minutes. Resolving a button advances the draft once. Turning off
+capture or unlinking the chat discards it. The integration uses the regular
+private financial operation and Web sync. Telegram processes the messages the
+user sends and the draft preview shown to that same user.

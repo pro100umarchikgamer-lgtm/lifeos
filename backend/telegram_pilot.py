@@ -13,6 +13,7 @@ INVITE_SECONDS = 600
 MAX_ATTEMPTS = 5
 INVITE_TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
 CONFIRMATION = re.compile(r'[0-9]{8}')
+FINANCE_ACTION = re.compile(r'f_[A-Za-z0-9_-]{43}')
 TASK_NAMESPACE = uuid.UUID('67a6ea57-80fc-41a2-8b26-8165bfac3e4c')
 
 
@@ -66,11 +67,40 @@ class PrivateMessage:
 
 
 @dataclass(frozen=True)
+class PrivateCallback:
+    query_id: str
+    sender: int
+    token: str
+    locale: str
+
+    @classmethod
+    def parse(cls, update, bot_id):
+        query = update.get('callback_query')
+        if not isinstance(query, dict):
+            return None
+        sender, message = query.get('from'), query.get('message')
+        if not isinstance(sender, dict) or not isinstance(message, dict):
+            return None
+        chat, author = message.get('chat'), message.get('from')
+        uid, raw, qid = sender.get('id'), query.get('data'), query.get('id')
+        if (not isinstance(chat,dict) or not isinstance(author,dict) or chat.get('type')!='private'
+                or not positive_id(uid) or not positive_id(chat.get('id')) or chat['id']!=uid or sender.get('is_bot') is not False
+                or author.get('id')!=bot_id or author.get('is_bot') is not True
+                or not isinstance(qid,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',qid)
+                or not isinstance(raw,str) or not FINANCE_ACTION.fullmatch(raw)):
+            return None
+        return cls(qid, uid, raw, locale_for(sender.get('language_code')))
+
+
+@dataclass(frozen=True)
 class Reply:
     chat_id: int
     kind: str
     locale: str
     code: str = ''
+    callback_id: str = ''
+    description: str = ''
+    buttons: tuple = ()
 
 
 class TelegramPilot:
@@ -79,10 +109,16 @@ class TelegramPilot:
         self.settings = settings
         self.bot = settings.telegram_pilot_bot
         self.bot_id = settings.telegram_pilot_bot_id
+        from .telegram_finance import TelegramFinance
+
+        self.finance = TelegramFinance(self)
 
     def _mac(self, purpose, *parts):
         material = ':'.join(('telegram-pilot-v1', purpose, str(self.bot_id), *map(str, parts)))
         return hmac.new(self.settings.rate_limit_key.encode(), material.encode(), hashlib.sha256).digest()
+
+    def _origin_key(self, message):
+        return f'{self.bot_id}:{message.sender}:{message.message_id}:{message.sent_at}'
 
     def _message_digest(self, message):
         return self._mac('message', message.sender, message.message_id, message.sent_at).hex()
@@ -170,14 +206,16 @@ class TelegramPilot:
         return {'state': 'linked'}
 
     def disconnect(self, actor):
-        with self.backend.transaction() as db:
+        with self.backend.transaction(account_id=actor['id']) as db:
             self._authorize_web(db, actor, int(self.backend.clock()))
             forget_in(db, actor['id'])
         return {'state': 'disconnected'}
 
     def sweep(self):
         with self.backend.transaction() as db:
-            db.execute('DELETE FROM telegram_pilot_invites WHERE expires_at<=?', (int(self.backend.clock()),))
+            now = int(self.backend.clock())
+            db.execute('DELETE FROM telegram_pilot_invites WHERE expires_at<=?', (now,))
+            self.finance.sweep_in(db, now)
 
     def _link_for_sender(self, db, sender):
         return db.execute('SELECT * FROM telegram_pilot_links WHERE bot_id=? AND sender_id=?',
@@ -218,32 +256,47 @@ class TelegramPilot:
             return ''
         return self._code(invite)
 
+    def active_chat_actor(self, db, link):
+        uid = link['user_id']
+        if not self.settings.telegram_available(uid):
+            return None
+        actor = db.execute(
+            'SELECT u.id,u.verified FROM users u JOIN devices d ON d.user_id=u.id '
+            'WHERE d.id=? AND d.revoked_at=0 AND u.id=? AND u.verified=1',
+            (link['device_id'], uid)).fetchone()
+        if not actor:
+            return None
+        try:
+            self.backend._account_available(db, uid)
+        except Failure:
+            return None
+        return actor
+
+    @staticmethod
+    def owned_personal_workspace(db, uid):
+        spaces = db.execute(
+            "SELECT w.id FROM workspaces w JOIN memberships m ON m.workspace_id=w.id "
+            "WHERE w.creator_id=? AND w.kind='personal' AND w.dissolved=0 AND m.user_id=? "
+            "AND m.role='owner' AND m.active=1 ORDER BY w.id LIMIT 2", (uid, uid)).fetchall()
+        return spaces[0]['id'] if len(spaces) == 1 else None
+
+
     def _capture(self, db, message, link, title):
         uid = link['user_id']
         if not self.settings.telegram_available(uid):
             return 'unlinked'
         if reason := self._before_link(message, link):
             return reason
-        actor = db.execute(
-            'SELECT u.id,u.verified FROM users u JOIN devices d ON d.user_id=u.id '
-            'WHERE d.id=? AND d.revoked_at=0 AND u.id=? AND u.verified=1',
-            (link['device_id'], uid)).fetchone()
-        if not actor:
-            return 'unlinked'
-        try:
-            self.backend._account_available(db, uid)
-        except Failure:
+        actor = self.active_chat_actor(db, link)
+        if actor is None:
             return 'unlinked'
         if not 0 < len(title) <= 2000 or '\x00' in title or any(0xd800 <= ord(c) <= 0xdfff for c in title):
             return 'invalid_task'
-        spaces = db.execute(
-            "SELECT w.id FROM workspaces w JOIN memberships m ON m.workspace_id=w.id "
-            "WHERE w.creator_id=? AND w.kind='personal' AND w.dissolved=0 AND m.user_id=? "
-            "AND m.role='owner' AND m.active=1 ORDER BY w.id LIMIT 2", (uid, uid)).fetchall()
-        if len(spaces) != 1:
+        workspace = self.owned_personal_workspace(db, uid)
+        if workspace is None:
             return 'workspace_required'
 
-        key = f'{self.bot_id}:{message.sender}:{message.message_id}:{message.sent_at}'
+        key = self._origin_key(message)
         operation = {
             'id': str(uuid.uuid5(TASK_NAMESPACE, 'operation:'+key)),
             'record_id': str(uuid.uuid5(TASK_NAMESPACE, 'task:'+key)),
@@ -253,7 +306,7 @@ class TelegramPilot:
         }
         db.execute('SAVEPOINT telegram_capture')
         try:
-            receipt = self.backend._record_operation(actor, spaces[0]['id'], operation, connection=db)
+            receipt = self.backend._record_operation(actor, workspace, operation, connection=db)
             require(receipt['status'] == 'accepted' and receipt['id'] == operation['id']
                     and receipt['record_id'] == operation['record_id'] and receipt['revision'] == 1,
                     'telegram_task_not_accepted')
@@ -265,7 +318,7 @@ class TelegramPilot:
         db.execute('RELEASE SAVEPOINT telegram_capture')
         return result
 
-    def _reply_for(self, db, message, now):
+    def _reply_for(self, db, message, now, receipt_digest):
         parts = message.text.split(maxsplit=1)
         command = parts[0] if parts else ''
         argument = parts[1] if len(parts) == 2 else ''
@@ -281,31 +334,59 @@ class TelegramPilot:
             db.execute('DELETE FROM telegram_pilot_invites WHERE bot_id=? AND sender_id=?',
                        (self.bot_id, message.sender))
             return 'disconnected', locale
-        if command in ('/start', '/help') or command.startswith('/') and command != '/task':
-            return 'help', locale
+        if command in ('/start', '/help'):
+            return ('finance_help' if link and self.finance.enabled_in(db,link) else 'help'), locale
         if not link:
             return 'unlinked', locale
+        if command != '/task' and self.finance.enabled_in(db,link) and (
+                command == '/finance' or not command.startswith('/')):
+            if reason := self._before_link(message, link):
+                return reason, locale
+            text = argument if command == '/finance' else message.text
+            return self.finance.capture(db,link,receipt_digest,self._origin_key(message),text,message.sent_at), locale
+        if command == '/finance':
+            return 'finance_disabled', locale
+        if command.startswith('/') and command != '/task':
+            return 'help', locale
         return self._capture(db, message, link, argument if command == '/task' else message.text), locale
 
     def process(self, update):
         if not self.settings.telegram_pilot_ready():
             return None
-        message = PrivateMessage.parse(update)
-        if not message:
+        if not isinstance(update,dict) or not positive_id(update.get('update_id')):
             return None
-        receipt_digest = self._message_digest(message)
-        # The same transaction serializes revocation, unlink, domain write and
-        # receipt. Neither provider I/O nor retries are performed in this lock.
+        message = PrivateMessage.parse(update)
+        callback = PrivateCallback.parse(update,self.bot_id) if not message else None
+        if not (message or callback):
+            return None
+        sender = (message or callback).sender
+        receipt_digest = (self._message_digest(message) if message
+                          else self._mac('callback',sender,callback.query_id).hex())
+        # One lock covers permission checks, changing steps, and canonical write.
+        # Telegram I/O is done by the worker after this transaction has committed.
         with self.backend.transaction() as db:
             now = int(self.backend.clock())
             previous = db.execute('SELECT reply,locale FROM telegram_pilot_receipts WHERE digest=?',
                                   (receipt_digest,)).fetchone()
             if previous:
                 kind, locale = previous['reply'], previous['locale']
+            elif message:
+                kind, locale = self._reply_for(db,message,now,receipt_digest)
             else:
-                kind, locale = self._reply_for(db, message, now)
-                db.execute('INSERT INTO telegram_pilot_receipts VALUES(?,?,?)', (receipt_digest, kind, locale))
-            code = self._replay_code(db, message, now) if kind == 'code' else ''
-            if kind == 'code' and not code:
+                link = self._link_for_sender(db,sender)
+                locale = link['locale'] if link else callback.locale
+                kind = self.finance.choose(db,link,callback.token) if link else 'unlinked'
+            if not previous:
+                db.execute('INSERT INTO telegram_pilot_receipts VALUES(?,?,?)', (receipt_digest,kind,locale))
+            code = self._replay_code(db, message, now) if kind=='code' and message else ''
+            if kind=='code' and not code:
                 kind = 'invite_invalid'
-            return Reply(message.sender, kind, locale, code)
+            presentation = None
+            if kind=='finance_draft':
+                link = self._link_for_sender(db,sender)
+                if link:
+                    presentation = self.finance.present(db,link,receipt_digest,locale,callback=bool(callback))
+                if not presentation:
+                    kind = 'finance_expired'
+            description, buttons = presentation or ('', ())
+            return Reply(sender,kind,locale,code,callback.query_id if callback else '',description,buttons)

@@ -12,7 +12,7 @@ from backend.production import Application
 from backend.telegram_pilot import TelegramPilot
 from tool.check_web_platform import fixture, PASSWORD
 from tool.check_web_personal_import import upload
-from tool.web_browser_navigation import open_settings, open_tab
+from tool.web_browser_navigation import choose_field, open_finance_section, open_settings, open_tab
 
 BOT = 'uladim_fixture_bot'
 SENDER = 1_334_441_222
@@ -139,7 +139,23 @@ def main():
         receipt=pilot.process(update(2,title))
         assert receipt.kind=='created' and task_count(title)==1
         assert TelegramPilot(backend,configuration['value']).process(update(2,title))==receipt
+
+        finance_settings=panel.locator('.telegram-finance-settings')
+        capture_opt_in=finance_settings.get_by_role('checkbox',name='Разрешить запись финансов из чата')
+        expect(capture_opt_in).not_to_be_checked()
+        capture_opt_in.check()
+        choose_field(finance_settings.get_by_label('Режим записи',exact=True),'quick')
+        choose_field(finance_settings.get_by_label('Основной личный счёт',exact=True),label='Основной счёт · RUB')
+        finance_settings.get_by_role('checkbox',name='Сохранять однозначные операции сразу').check()
+        finance_settings.get_by_role('button',name='Сохранить',exact=True).click()
+        expect(page.get_by_text('Настройки записи финансов сохранены.',exact=True)).to_be_visible()
+        capture=update(3,'кофе 302,01 ₽')
+        assert pilot.process(capture).kind=='finance_saved'
+        assert pilot.process({**capture,'update_id':33}).kind=='finance_saved'
         page.reload()
+        open_tab(page,'Финансы')
+        open_finance_section(page,'ledger')
+        expect(page.get_by_text('кофе',exact=True)).to_have_count(1)
         open_tab(page,'Задачи')
         expect(page.get_by_text(title,exact=True)).to_be_visible()
         for label,css in [('Календарь','.calendar-layout'),('Заметки','.notes-page'),('Финансы','.finance-page')]:
@@ -281,7 +297,7 @@ def main():
             expect(consent).not_to_be_checked()
             expect(page.get_by_role('button',name='Подключить вход',exact=True)).to_be_visible()
         print('TELEGRAM_MINI_BROWSER_PASS',args.engine,browser.version,
-              'login, saved locale, viewport, Back/Close, real sync, Web sections, files, Google signup return')
+              'login, saved locale, viewport, Back/Close, real task and finance sync, files, Google signup return')
         browser.close()
 
 

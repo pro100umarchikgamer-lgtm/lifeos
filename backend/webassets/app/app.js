@@ -2257,6 +2257,56 @@ const TELEGRAM_SETTINGS_COPY={
  en:{intro:'Send text to the Telegram bot to create a task in your personal workspace.',privacy:'Telegram processes messages to the bot. ULADIM uses your chat ID and message to save the task.',connect:'Create link',open:'Open Telegram',hint:'Open the bot and enter the 8-digit code here. The link expires in 10 minutes.',confirm:'Confirm connection',linked:'Telegram is connected. Send text or /task. Use /disconnect to unlink from the chat.',disconnect:'Disconnect Telegram',invalid:'The code is incorrect or expired. Check it or create a new link.'},
  'uz-Latn':{intro:'Shaxsiy makonda vazifa yaratish uchun Telegram botiga matn yuboring.',privacy:'Telegram botga yuborilgan xabarlarni qayta ishlaydi. ULADIM chat identifikatori va matndan vazifa yaratishda foydalanadi.',connect:'Havola yaratish',open:'Telegramni ochish',hint:'Botni oching va olingan 8 xonali kodni shu yerga kiriting. Havola 10 daqiqa amal qiladi.',confirm:'Ulanishni tasdiqlash',linked:'Telegram ulandi. Matn yoki /task yuboring. Chatdan uzish uchun /disconnect yuboring.',disconnect:'Telegramni uzish',invalid:'Kod xato yoki muddati tugagan. Kodni tekshiring yoki yangi havola yarating.'}
 };
+const TELEGRAM_FINANCE_COPY={
+ ru:{title:'Финансы в Telegram',enable:'Разрешить запись финансов из чата',mode:'Режим записи',quick:'Быстрый',detailed:'Подробный',primary:'Основной личный счёт',auto:'Сохранять однозначные операции сразу',payment:'Варианты оплаты',skip:'Не предлагать',cash:'Наличные',card:'Карта',hint:'Telegram обрабатывает введённые суммы и описания. Чтобы создать задачу после включения финансов, начните сообщение с /task.',empty:'Создайте личный счёт или проверьте настройки личного пространства.',saved:'Настройки записи финансов сохранены.'},
+ en:{title:'Finances in Telegram',enable:'Allow finance capture from chat',mode:'Capture mode',quick:'Quick',detailed:'Detailed',primary:'Default personal account',auto:'Save unambiguous entries immediately',payment:'Payment options',skip:'Do not offer',cash:'Cash',card:'Card',hint:'Telegram processes amounts and memos you send in chat. Once enabled, start task messages with /task.',empty:'Create a personal account or check your personal workspace.',saved:'Finance capture settings saved.'},
+ 'uz-Latn':{title:'Telegramda moliya',enable:'Chatdan moliyaviy yozuvga ruxsat berish',mode:'Yozuv rejimi',quick:'Tezkor',detailed:'Batafsil',primary:'Asosiy shaxsiy hisob',auto:'Aniq amallarni darhol saqlash',payment:'To‘lov usullari',skip:'Taklif qilinmasin',cash:'Naqd pul',card:'Karta',hint:'Telegram chatdagi summa va izohlarni qayta ishlaydi. Moliyani yoqqach, vazifa yozish uchun /task bilan boshlang.',empty:'Shaxsiy hisob yarating yoki shaxsiy makon sozlamalarini tekshiring.',saved:'Moliyaviy yozuv sozlamalari saqlandi.'}
+};
+async function telegramFinanceSettings(parent){
+ const copy=TELEGRAM_FINANCE_COPY[state.lang]||TELEGRAM_FINANCE_COPY.en;
+ const panel=E('section',undefined,'telegram-finance-settings');
+ panel.append(E('h3',copy.title),E('p',copy.hint,'small'));
+ const fields=E('div');panel.append(fields);parent.append(panel);
+ try{
+  const value=await call('telegram/finance');
+  if(!panel.isConnected)return;
+  if(!value.accounts.length){
+   fields.append(E('p',copy.empty,'small'));
+   if(value.enabled)fields.append(button(t('disable'),async()=>{
+    await call('telegram/finance',{enabled:false});panel.remove();return telegramFinanceSettings(parent);
+   },'secondary'));
+   return;
+  }
+  form(fields,'',host=>{
+   const enable=input(host,'telegram-finance-enabled',copy.enable,'checkbox');enable.checked=value.enabled;
+   const options=E('fieldset');host.append(options);
+   const mode=select(options,'telegram-finance-mode',copy.mode,[['detailed',copy.detailed],['quick',copy.quick]],value.mode);
+   const primary=select(options,'telegram-finance-account',copy.primary,[['',t('family_none')],
+    ...value.accounts.map(account=>[account.id,account.name+' · '+account.currency])],value.default_account||'');
+   const auto=input(options,'telegram-finance-auto',copy.auto,'checkbox');auto.checked=value.automatic;
+   options.append(E('h4',copy.payment));
+   const methods=value.accounts.map(account=>[account.id,select(options,'telegram-finance-payment',account.name+' · '+account.currency,
+    [['',copy.skip],['cash',copy.cash],['card',copy.card]],value.payment_accounts[account.id]||'')]);
+   const synchronize=()=>{
+    options.hidden=!enable.checked;
+    auto.disabled=mode.value!=='quick'||!primary.value;
+    if(auto.disabled)auto.checked=false;
+   };
+   for(const field of [enable,mode,primary])field.addEventListener('change',synchronize);
+   synchronize();
+   return {enable,mode,primary,auto,methods};
+  },async controls=>{
+   const body={enabled:controls.enable.checked};
+   if(body.enabled)Object.assign(body,{mode:controls.mode.value,automatic:controls.auto.checked,
+    default_account:controls.primary.value||null,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',
+    payment_accounts:Object.fromEntries(controls.methods.filter(([,choice])=>choice.value).map(([id,choice])=>[id,choice.value]))});
+   await call('telegram/finance',body);toast(copy.saved);
+  },t('save'));
+ }catch(error){
+  if(panel.isConnected)fields.append(E('p',errorText(error),'small'));
+ }
+}
+
 async function telegramPanel(content){
  const copy=TELEGRAM_SETTINGS_COPY[state.lang]||TELEGRAM_SETTINGS_COPY.en,epoch=privateEpoch;
  const panel=card('Telegram');panel.classList.add('notification-panel','telegram-settings');
@@ -2271,6 +2321,7 @@ async function telegramPanel(content){
   if(value.state==='linked'){
    const disconnect=button(copy.disconnect,async()=>draw(await call('telegram/disconnect',{}),true),'secondary');
    actions.append(disconnect);controls.append(actions);
+   telegramFinanceSettings(controls);
    if(focus)disconnect.focus();
    return;
   }

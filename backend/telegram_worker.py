@@ -23,6 +23,14 @@ OPEN_ULADIM = {'ru': 'Открыть ULADIM', 'en': 'Open ULADIM', 'uz-Latn': 'U
 
 COPY = {
     'ru': {
+        'finance_help': 'Для финансов отправьте сумму и валюту, например «кофе 300 ₽». Чтобы создать задачу, начните сообщение с /task.',
+        'finance_saved': 'Операция сохранена в личных финансах.',
+        'finance_cancelled': 'Черновик отменён.',
+        'finance_expired': 'Эта кнопка или черновик больше не действуют. Отправьте новую запись.',
+        'finance_disabled': 'Включите запись финансов в настройках ULADIM.',
+        'finance_format': 'Отправьте сумму и валюту, например «−350 ₽». Для задачи используйте /task.',
+        'finance_accounts': 'Подходящий личный счёт недоступен. Проверьте настройки в ULADIM.',
+        'finance_rejected': 'Операцию не удалось сохранить. Проверьте счёт в ULADIM.',
         'code': 'Код ULADIM: {code}. Введите его в той же вкладке ULADIM. Никому не пересылайте код.',
         'help': 'Подключите Telegram в настройках ULADIM. Затем отправьте текст или /task Текст. /disconnect отключает связь.',
         'unlinked': 'Подключите этот чат в настройках ULADIM.',
@@ -36,6 +44,14 @@ COPY = {
         'capture_rejected': 'Задачу не удалось добавить. Откройте ULADIM и проверьте личное пространство.',
     },
     'en': {
+        'finance_help': 'Send an amount and currency, such as “coffee 300 RUB”. To add a task, start with /task.',
+        'finance_saved': 'Saved to your personal finances.',
+        'finance_cancelled': 'Draft cancelled.',
+        'finance_expired': 'This button or draft has expired. Send a new entry.',
+        'finance_disabled': 'Turn on finance capture in ULADIM settings.',
+        'finance_format': 'Send an amount and currency, such as “−350 RUB”. Use /task for a task.',
+        'finance_accounts': 'A matching personal account is unavailable. Check ULADIM settings.',
+        'finance_rejected': 'Could not save the transaction. Check the account in ULADIM.',
         'code': 'ULADIM code: {code}. Enter it in the same ULADIM tab. Do not share this code.',
         'help': 'Connect Telegram in ULADIM settings. Then send text or /task Text. Use /disconnect to unlink.',
         'unlinked': 'Connect this chat in ULADIM settings.',
@@ -49,6 +65,14 @@ COPY = {
         'capture_rejected': 'The task could not be added. Open ULADIM and check your personal workspace.',
     },
     'uz-Latn': {
+        'finance_help': '«Kofe 300 UZS» kabi summa va valyutani yuboring. Vazifa qo‘shish uchun /task bilan boshlang.',
+        'finance_saved': 'Shaxsiy moliyaga saqlandi.',
+        'finance_cancelled': 'Qoralama bekor qilindi.',
+        'finance_expired': 'Tugma yoki qoralama muddati tugadi. Yangi yozuv yuboring.',
+        'finance_disabled': 'ULADIM sozlamalarida moliyaviy yozuvlarni yoqing.',
+        'finance_format': '«−350 UZS» kabi summa va valyutani yuboring. Vazifa uchun /task ishlating.',
+        'finance_accounts': 'Mos shaxsiy hisob topilmadi. ULADIM sozlamalarini tekshiring.',
+        'finance_rejected': 'Amalni saqlab bo‘lmadi. ULADIMda hisobni tekshiring.',
         'code': 'ULADIM kodi: {code}. Uni ULADIMning o‘sha varag‘ida kiriting. Kodni hech kimga yubormang.',
         'help': 'ULADIM sozlamalarida Telegramni ulang. So‘ng matn yoki /task Matn yuboring. Uzish uchun /disconnect yuboring.',
         'unlinked': 'Bu chatni ULADIM sozlamalarida ulang.',
@@ -123,14 +147,14 @@ class TelegramAPI:
             if wait > MAX_PROVIDER_WAIT:
                 raise TransportError('rate_limit_pause', terminal=True)
             raise TransportError('rate_limited', wait=wait)
-        if method in ('sendMessage', 'setChatMenuButton') and status in (400, 403):
+        if method in ('sendMessage', 'setChatMenuButton', 'answerCallbackQuery') and status in (400, 403):
             raise TransportError('reply_unavailable')
         if 300 <= status < 500:
             raise TransportError('provider_rejected', terminal=True)
         raise TransportError('provider_unavailable')
 
     def call(self, method, body):
-        if method not in ('getMe', 'getUpdates', 'sendMessage', 'setChatMenuButton'):
+        if method not in ('getMe', 'getUpdates', 'sendMessage', 'setChatMenuButton', 'answerCallbackQuery'):
             raise TransportError('invalid_method', terminal=True)
         request = Request(
             f'https://api.telegram.org/bot{self.token}/{method}',
@@ -181,7 +205,7 @@ class Poller:
         if now >= self.sweep_at:
             self.pilot.sweep()
             self.sweep_at = now + 600
-        params = {'timeout': POLL_SECONDS, 'limit': BATCH_SIZE, 'allowed_updates': ['message']}
+        params = {'timeout': POLL_SECONDS, 'limit': BATCH_SIZE, 'allowed_updates': ['message','callback_query']}
         if self.offset is not None:
             params['offset'] = self.offset
         batch = self.api.call('getUpdates', params)
@@ -202,13 +226,24 @@ class Poller:
             self.offset = update['update_id'] + 1
 
     def _send(self, reply):
-        text = COPY[reply.locale][reply.kind].format(code=reply.code)
-        if reply.kind in ('created', 'help', 'unlinked', 'workspace_required', 'capture_rejected'):
+        if reply.callback_id:
+            try:
+                self.api.call('answerCallbackQuery', {'callback_query_id':reply.callback_id})
+            except TransportError as error:
+                if error.category!='reply_unavailable':
+                    raise
+        text = reply.description or COPY[reply.locale][reply.kind].format(code=reply.code)
+        if reply.kind in ('created', 'help', 'unlinked', 'workspace_required', 'capture_rejected',
+                          'finance_saved', 'finance_accounts', 'finance_rejected'):
             text += '\n' + self.pilot.settings.site_origin + '/app'
         web_app = {'url': self.pilot.settings.site_origin + '/app?telegram=1&lang=' + reply.locale}
         launcher = {'text': OPEN_ULADIM[reply.locale], 'web_app': web_app}
         body = {'chat_id': reply.chat_id, 'text': text, 'link_preview_options': {'is_disabled': True}}
-        if reply.kind in ('help', 'code', 'created'):
+        if reply.buttons:
+            body['reply_markup'] = {'inline_keyboard': [
+                [{'text':label,'callback_data':value}] for label,value in reply.buttons
+            ]}
+        elif reply.kind in ('help', 'code', 'created'):
             body['reply_markup'] = {'inline_keyboard': [[launcher]]}
         try:
             self.api.call('sendMessage', body)
