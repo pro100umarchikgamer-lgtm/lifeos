@@ -29,6 +29,7 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from .service import Failure, canonical, identifier, require, token_hash
+from .notification_routes import BUDGET_ALERT, allows, main_category, queue_telegram
 from .task_reminders import TaskReminders
 
 PROVIDERS = frozenset({'fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com'})
@@ -138,7 +139,8 @@ class WebPush:
     def __init__(self, backend, site='https://getuladim.space', transport=None):
         self.backend, self.site = backend, site.rstrip('/')
         self.transport = transport or send_request
-        self.next_scan, self.scan_cursor = 0, ''
+        self.next_scan, self.scan_cursor, self.route_cursor = 0, '', ''
+        self.next_route_cleanup = 0
         self.event_cursors, self.scan_windows = {}, {}
 
     def _encrypt(self, value):
@@ -231,6 +233,9 @@ class WebPush:
     def _enqueue(self, db, sub, now, event=None, occurrence=None, day=None):
         from .notification_copy import message,subscription_locale
         task = event is not None and event['kind'] == 'task'
+        budget = event is not None and event['kind'] == 'budget'
+        if event and not allows(db,sub['user_id'],main_category(event),'web'):
+            return None
         previous = db.execute('SELECT * FROM web_push_deliveries WHERE subscription_id=? AND event_id=? AND occurrence_at=?', (sub['id'], event['id'], occurrence)).fetchone() if event else None
         if previous:
             refresh = (previous['state'] == 'cancelled' and previous['error_code'] == 'settings_changed' or
@@ -238,24 +243,35 @@ class WebPush:
                        (previous['state'] == 'queued' or previous['state'] == 'cancelled' and previous['error_code'] == 'event_changed'))
             if not refresh: return {'delivery_id':previous['id'], 'state':previous['state']}
         did, receipt = previous['id'] if previous else str(uuid.uuid4()), secrets.token_urlsafe(32)
+        locale = subscription_locale(self.backend,sub)
+        summary = (BUDGET_ALERT.get(locale,BUDGET_ALERT['en']) if budget else message(
+            'system_task_reminder' if task else 'system_calendar_reminder' if event else 'system_test_notification',locale))
+        link = (TaskReminders.link(event) if task else '/app?view=money&section=budgets' if budget
+                else '/app?notification=calendar&workspace=' + event['workspace_id'] + '&day=' + day if event else '/app')
         payload = {'v':1, 'delivery_id':did, 'subscription_id':sub['id'], 'receipt_token':receipt, 'recipient_user_id':sub['user_id'],
-                   'title':'ULADIM', 'body':message('system_task_reminder' if task else 'system_calendar_reminder' if event else 'system_test_notification',subscription_locale(self.backend,sub)),
-                   'url':TaskReminders.link(event) if task else '/app?notification=calendar&workspace=' + event['workspace_id'] + '&day=' + day if event else '/app',
+                   'title':'ULADIM', 'body':summary, 'url':link,
                    'tag':'uladim-' + did, 'priority':sub['priority'], 'sent_at':now * 1000}
         encrypted = self._encrypt(canonical(payload).encode())
-        expiry = min(now + 3600, occurrence - (0 if task or json.loads(event['schedule'])['allDay'] else sub['lead_minutes'] * 60) + 3600) if event else now + 3600
+        expiry = (min(now + 3600, occurrence - (0 if task or json.loads(event['schedule'])['allDay']
+                                                else sub['lead_minutes'] * 60) + 3600)
+                  if event and not budget else now + 3600)
         if previous:
             # Recheck a changed event without losing its occurrence. An accepted
             # or displayed occurrence is never replayed after an ordinary edit.
             db.execute("UPDATE web_push_deliveries SET event_revision=?,created_at=?,state='queued',attempts=0,next_attempt=?,leased_until=0,expires_at=?,payload=?,receipt_hash=?,error_code=NULL WHERE id=?", (event['revision'], now, now, expiry, encrypted, token_hash(receipt), did))
         else:
             db.execute("INSERT INTO web_push_deliveries(id,subscription_id,event_id,event_revision,occurrence_at,created_at,state,attempts,next_attempt,leased_until,expires_at,payload,receipt_hash) VALUES(?,?,?,?,?,?,'queued',0,?,0,?,?,?) ON CONFLICT(subscription_id,event_id,occurrence_at) DO NOTHING", (did, sub['id'], event['id'] if event else None, event['revision'] if event else None, occurrence, now, now, expiry, encrypted, token_hash(receipt)))
-        from .inbox import Inbox
-        if task:
-            TaskReminders(self.backend).append_delivery(db, sub, now, event, occurrence)
-        else:
-            Inbox(self.backend).append_delivery(db, sub, now, did, event, occurrence, day)
+        if not budget:
+            self._append_history(db,sub,now,did,event,occurrence,day)
         return {'delivery_id':did, 'state':'queued'}
+
+    def _append_history(self, db, sub, now, delivery_id, record, occurrence, day):
+        if record and record['kind']=='task':
+            TaskReminders(self.backend).append_delivery(db,sub,now,record,occurrence)
+        else:
+            from .inbox import Inbox
+
+            Inbox(self.backend).append_delivery(db,sub,now,delivery_id,record,occurrence,day)
 
     def test(self, actor):
         now = int(self.backend.clock())
@@ -292,41 +308,85 @@ class WebPush:
                 except Failure:
                     self._disable(db, sub['id'], 'session_unavailable')
                     continue
-                # Query only calendar rows, never the first page of a mixed sync
-                # history. Reuse the original workspace and record authority.
-                window = self.scan_windows.get(sub['id'])
-                signature = (sub['updated_at'], sub['lead_minutes'], sub['timezone'], sub['priority'])
-                if not window or window[1] != signature:
-                    # A live preference change restarts this bounded scan with
-                    # its new due times instead of continuing an old page.
-                    self.event_cursors.pop(sub['id'], None)
-                    self.scan_windows[sub['id']] = window = (now, signature)
-                rows = db.execute("SELECT r.*,COALESCE(e.schedule,tr.schedule) AS schedule,tr.revision AS task_reminder_revision FROM records r LEFT JOIN events e ON e.id=r.id AND r.kind='event' LEFT JOIN task_reminders tr ON tr.task_id=r.id AND r.kind='task' AND tr.reminder=1 LEFT JOIN tasks t ON t.id=r.id JOIN memberships m ON m.workspace_id=r.workspace_id AND m.user_id=? AND m.active=1 JOIN workspaces w ON w.id=r.workspace_id AND w.dissolved=0 WHERE (r.kind='event' OR (r.kind='task' AND tr.schedule IS NOT NULL AND t.completed=0)) AND r.deleted=0 AND r.id>? ORDER BY r.id LIMIT 501", (sub['user_id'], self.event_cursors.get(sub['id'], ''))).fetchall()
-                through = window[0]
-                lower = max(now - 3600, min(sub['scanned_until'], now - 300), sub['enabled_at'])
-                if len(rows) > 500: self.event_cursors[sub['id']] = rows[499]['id']
-                else: self.event_cursors.pop(sub['id'], None)
-                spaces = {}
-                for row in rows[:500]:
-                    try:
-                        wid = row['workspace_id']
-                        if wid not in spaces: spaces[wid] = self.backend._workspace(db, actor, wid)
-                        if not self.backend._readable(db, actor, spaces[wid], row): continue
-                        schedule = json.loads(row['schedule'])
-                        task = row['kind'] == 'task'
-                        lead = 0 if task or schedule['allDay'] else sub['lead_minutes'] * 60
-                        if task:
-                            row = dict(row, revision=row['task_reminder_revision'])
-                        for at, day in occurrences(schedule, sub['timezone'], lower + lead, through + lead):
-                            # Enabling notifications never triggers old reminders.
-                            if at - lead < sub['enabled_at']: continue
-                            self._enqueue(db, sub, now, row, at, day)
-                    except (Failure, ValueError, TypeError, KeyError, ZoneInfoNotFoundError):
-                        continue
-                if len(rows) <= 500:
-                    db.execute('UPDATE web_push_subscriptions SET scanned_until=? WHERE id=?', (through, sub['id']))
-                    self.scan_windows.pop(sub['id'], None)
-        return bool(self.scan_cursor or any(sub['id'] in self.event_cursors for sub in subs))
+                if seen := self._scan_due(db,actor,sub,now):
+                    db.execute('UPDATE web_push_subscriptions SET scanned_until=? WHERE id=?',(seen,sub['id']))
+        routed = self._scan_routed(now)
+        return bool(routed or self.scan_cursor or any(sub['id'] in self.event_cursors for sub in subs))
+
+    def _scan_due(self, db, actor, sub, now, *, inbox_only=False):
+        # Query only calendar rows, never the first page of a mixed sync
+        # history. Reuse the original workspace and record authority.
+        window = self.scan_windows.get(sub['id'])
+        signature = (sub['updated_at'], sub['lead_minutes'], sub['timezone'], sub['priority'])
+        if not window or window[1] != signature:
+            # A live preference change restarts this bounded scan with
+            # its new due times instead of continuing an old page.
+            self.event_cursors.pop(sub['id'], None)
+            self.scan_windows[sub['id']] = window = (now, signature)
+        rows = db.execute("SELECT r.*,COALESCE(e.schedule,tr.schedule) AS schedule,tr.revision AS task_reminder_revision FROM records r LEFT JOIN events e ON e.id=r.id AND r.kind='event' LEFT JOIN task_reminders tr ON tr.task_id=r.id AND r.kind='task' AND tr.reminder=1 LEFT JOIN tasks t ON t.id=r.id JOIN memberships m ON m.workspace_id=r.workspace_id AND m.user_id=? AND m.active=1 JOIN workspaces w ON w.id=r.workspace_id AND w.dissolved=0 WHERE (r.kind='event' OR (r.kind='task' AND tr.schedule IS NOT NULL AND t.completed=0)) AND r.deleted=0 AND r.id>? ORDER BY r.id LIMIT 501", (sub['user_id'], self.event_cursors.get(sub['id'], ''))).fetchall()
+        through = window[0]
+        lower = max(now - 3600, min(sub['scanned_until'], now - 300), sub['enabled_at'])
+        if len(rows) > 500: self.event_cursors[sub['id']] = rows[499]['id']
+        else: self.event_cursors.pop(sub['id'], None)
+        spaces = {}
+        for row in rows[:500]:
+            try:
+                wid = row['workspace_id']
+                if wid not in spaces: spaces[wid] = self.backend._workspace(db, actor, wid)
+                if not self.backend._readable(db, actor, spaces[wid], row): continue
+                schedule = json.loads(row['schedule'])
+                task = row['kind'] == 'task'
+                lead = 0 if task or schedule['allDay'] else sub['lead_minutes'] * 60
+                if task:
+                    row = dict(row, revision=row['task_reminder_revision'])
+                for at, day in occurrences(schedule, sub['timezone'], lower + lead, through + lead):
+                    # Enabling notifications never triggers old reminders.
+                    if at - lead < sub['enabled_at']: continue
+                    if inbox_only:
+                        self._append_history(db,sub,now,None,row,at,day)
+                        queue_telegram(db,sub['user_id'],main_category(row),row['id'],row['revision'],at,now)
+                    else:
+                        self._enqueue(db,sub,now,row,at,day)
+            except (Failure, ValueError, TypeError, KeyError, ZoneInfoNotFoundError):
+                continue
+        if len(rows) <= 500:
+            self.scan_windows.pop(sub['id'],None)
+            return through
+        return None
+
+    def _scan_routed(self, now):
+        from .budget_inbox import BudgetInbox
+
+        if now >= self.next_route_cleanup:
+            with self.backend.transaction() as db:
+                db.execute('DELETE FROM telegram_alert_queue WHERE expires_at<=?', (now-86400,))
+            self.next_route_cleanup = now+600
+        with self.backend.connect() as db:
+            batch = db.execute('SELECT user_id FROM notification_channel_routes WHERE user_id>? ORDER BY user_id LIMIT 20',
+                               (self.route_cursor,)).fetchall()
+        self.route_cursor = batch[-1]['user_id'] if len(batch)==20 else ''
+        pending = False
+        for entry in batch:
+            uid = entry['user_id']
+            with self.backend.transaction() as db:
+                routes = db.execute('SELECT r.*,s.timezone FROM notification_channel_routes r '
+                                    'JOIN inbox_settings s ON s.user_id=r.user_id WHERE r.user_id=?',(uid,)).fetchone()
+                actor = db.execute('SELECT id,email,verified FROM users WHERE id=? AND verified=1',(uid,)).fetchone()
+                if not routes or not actor:
+                    continue
+                try:
+                    self.backend._account_available(db,uid)
+                except Failure:
+                    continue
+                virtual = dict(routes,id='routes:'+uid,updated_at=routes['enabled_at'],lead_minutes=0,priority='normal')
+                if seen := self._scan_due(db,actor,virtual,now,inbox_only=True):
+                    db.execute('UPDATE notification_channel_routes SET scanned_until=? WHERE user_id=?',(seen,uid))
+                else:
+                    pending = True
+                if routes['budget_scanned_at'] <= now-300:
+                    BudgetInbox(self.backend).evaluate(db,actor,now)
+                    db.execute('UPDATE notification_channel_routes SET budget_scanned_at=? WHERE user_id=?',(now,uid))
+        return bool(pending or self.route_cursor)
 
     def _disable(self, db, sid, reason):
         self.event_cursors.pop(sid, None)
@@ -340,6 +400,15 @@ class WebPush:
         if job['event_id']:
             row = db.execute('SELECT * FROM records WHERE id=?', (job['event_id'],)).fetchone()
             require(row and not row['deleted'], 'event_changed', 403)
+            require(allows(db,sub['user_id'],main_category(row),'web'),'route_off',403)
+            if row['kind']=='budget':
+                from .budget_inbox import BudgetInbox
+
+                require(BudgetInbox(self.backend).settings(db,actor['id'])['budget_enabled'],'route_off',403)
+                space = self.backend._workspace(db,actor,row['workspace_id'])
+                require(row['revision']==job['event_revision'] and self.backend._readable(db,actor,space,row),
+                        'event_changed',403)
+                return
             if row['kind'] == 'task':
                 TaskReminders(self.backend).authorize_delivery(db, actor, row, job)
                 return

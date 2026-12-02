@@ -14,8 +14,17 @@ window.UladimInbox={create({state,epoch,request,E,append,button,icon,navigate,he
   'uz-Cyrl':{title:'Билдиришномалар марказидаги бюджетлар',intro:'Бюджет чегараси ҳақидаги хабарлар тарих янгиланганда пайдо бўлади. Булар тизим push-билдиришномалари эмас.',enabled:'Бюджет чегаралари ҳақида хабар бериш',thresholds:'Қачон хабар бериш',presets:'50%, 80% ва 100%',every:'Ҳар {n}% ва 100%',custom:'Жорий чегаралар',save:'Сақлаш',saved:'Созламалар сақланди',sync:'Синхронланган бюджетлар учун мавжуд. Фақат қурилмадаги ёзувларни аввал синхронланг.',failed:'Бюджет созламаларини юклаб бўлмади. Такрорланг.',limit:'Маълумот ҳажми чегарадан ошгани учун бюджет текшируви бажарилмади. Янги бюджет хабарлари йўқ.'}
  });
  const budgetCopy=()=>BUDGET_COPY[state.lang]||BUDGET_COPY.en;
+ const routedBudgetIntro={
+  ru:'Пороги бюджета появляются в истории. Канал доставки можно выбрать в настройках уведомлений.',
+  en:'Budget thresholds appear in history. Choose a delivery channel in notification settings.',
+  'uz-Latn':'Budjet chegaralari tarixda ko‘rinadi. Yetkazish kanalini bildirishnoma sozlamalaridan tanlang.'
+ };
  async function settings(target){
-  if(!state.session)return;const token=epoch(),c=budgetCopy(),panel=E('section',undefined,'card inbox-budget-settings');append(panel,E('h2',c.title),E('p',c.intro),E('p',c.sync,'small'));target.append(panel);const feedback=E('p',copy().loading,'inbox-feedback');feedback.setAttribute('role','status');panel.append(feedback);
+  if(!state.session)return;
+  const token=epoch(),c=budgetCopy(),panel=E('section',undefined,'card inbox-budget-settings');
+  const intro=state.session.telegram_pilot_available?(routedBudgetIntro[state.lang]||routedBudgetIntro.en):c.intro;
+  append(panel,E('h2',c.title),E('p',intro),E('p',c.sync,'small'));target.append(panel);
+  const feedback=E('p',copy().loading,'inbox-feedback');feedback.setAttribute('role','status');panel.append(feedback);
   try{const preferences=await request('inbox/settings');if(!active(token)||!panel.isConnected)return;feedback.textContent='';const label=E('label',undefined,'inbox-budget-toggle'),enabled=E('input');enabled.type='checkbox';enabled.checked=Boolean(preferences.budget_enabled);enabled.setAttribute('aria-label',c.enabled);append(label,enabled,E('span',c.enabled));panel.insertBefore(label,feedback);
    const options=E('div',undefined,'inbox-budget-options'),name=E('label',c.thresholds),thresholds=E('select');thresholds.id='inbox-budget-thresholds';name.htmlFor=thresholds.id;
    const values={preset:[50,80,100],...Object.fromEntries([5,10,15].map(step=>[String(step),[...Array.from({length:Math.floor(99/step)},(_,index)=>(index+1)*step),100]]))};

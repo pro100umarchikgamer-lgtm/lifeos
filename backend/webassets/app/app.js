@@ -2307,16 +2307,48 @@ async function telegramFinanceSettings(parent){
  }
 }
 
+const CHANNEL_COPY={
+ ru:{title:'Куда отправлять уведомления',intro:'История сохраняется в центре уведомлений. Telegram получает короткие напоминания без названий и сумм.',tasks:'Задачи',calendar:'Календарь',finances:'Финансы',web:'В браузер',telegram:'В Telegram',both:'В браузер и Telegram',off:'Только в историю',consent:'Разрешить уведомления в этом чате Telegram',link:'Для отправки в чат сначала подключите Telegram.',saved:'Каналы уведомлений сохранены.'},
+ en:{title:'Where to send notifications',intro:'The notification center keeps the history. Telegram gets short reminders without names or amounts.',tasks:'Tasks',calendar:'Calendar',finances:'Finances',web:'Browser',telegram:'Telegram',both:'Browser and Telegram',off:'History only',consent:'Allow alerts in this Telegram chat',link:'Connect Telegram to receive chat alerts.',saved:'Notification channels saved.'},
+ 'uz-Latn':{title:'Bildirishnomalarni qayerga yuborish',intro:'Tarix bildirishnomalar markazida saqlanadi. Telegramga nomsiz va summasiz qisqa eslatmalar yuboriladi.',tasks:'Vazifalar',calendar:'Taqvim',finances:'Moliya',web:'Brauzerga',telegram:'Telegramga',both:'Brauzer va Telegramga',off:'Faqat tarixga',consent:'Shu Telegram chatida bildirishnomalarga ruxsat berish',link:'Chatdagi bildirishnomalar uchun Telegramni ulang.',saved:'Bildirishnoma kanallari saqlandi.'}
+};
+async function telegramAlertSettings(parent){
+ const copy=CHANNEL_COPY[state.lang]||CHANNEL_COPY.en;
+ const panel=E('section',undefined,'telegram-alert-settings');
+ panel.append(E('h3',copy.title),E('p',copy.intro,'small'));
+ parent.append(panel);
+ try{
+  const value=await call('telegram/alert-routes');
+  if(!panel.isConnected)return;
+  if(!value.telegram_linked)panel.append(E('p',copy.link,'small'));
+  form(panel,'',host=>{
+   const options=['off','web','telegram','both'].map(key=>[key,copy[key]]);
+   const routes=Object.fromEntries(Object.keys(value.routes).map(key=>
+    [key,select(host,'alert-route-'+key,copy[key],options,value.routes[key])]));
+   const consent=input(host,'telegram-alert-consent',copy.consent,'checkbox');
+   consent.checked=value.telegram_opt_in;consent.disabled=!value.telegram_linked;
+   return {routes,consent};
+  },async controls=>{
+   await call('telegram/alert-routes',{telegram_opt_in:controls.consent.checked,
+    routes:Object.fromEntries(Object.entries(controls.routes).map(([key,field])=>[key,field.value]))});
+   toast(copy.saved);
+  },t('save'));
+ }catch(error){
+  if(panel.isConnected)panel.append(E('p',errorText(error),'small'));
+ }
+}
+
 async function telegramPanel(content){
  const copy=TELEGRAM_SETTINGS_COPY[state.lang]||TELEGRAM_SETTINGS_COPY.en,epoch=privateEpoch;
  const panel=card('Telegram');panel.classList.add('notification-panel','telegram-settings');
- const controls=E('div'),status=E('p',t('web_loading'),'small');status.setAttribute('role','status');
- append(panel,E('p',copy.intro),E('p',copy.privacy,'small'),status,controls);
+ const controls=E('div'),channels=E('div'),status=E('p',t('web_loading'),'small');status.setAttribute('role','status');
+ append(panel,E('p',copy.intro),E('p',copy.privacy,'small'),status,controls,channels);
  content.append(panel);
  const active=()=>epoch===privateEpoch&&panel.isConnected&&state.tab==='account'&&state.settingsTab==='notifications';
  function draw(value,focus=false){
   if(!active())return;
-  controls.replaceChildren();status.textContent=value.state==='linked'?copy.linked:'';
+  controls.replaceChildren();channels.replaceChildren();telegramAlertSettings(channels);
+  status.textContent=value.state==='linked'?copy.linked:'';
   const actions=E('div',undefined,'notification-actions');
   if(value.state==='linked'){
    const disconnect=button(copy.disconnect,async()=>draw(await call('telegram/disconnect',{}),true),'secondary');

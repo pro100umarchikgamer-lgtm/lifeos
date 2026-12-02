@@ -136,9 +136,20 @@ def main():
         panel.get_by_role('button',name='Подтвердить подключение',exact=True).click()
         expect(panel.get_by_role('button',name='Отключить Telegram',exact=True)).to_be_visible()
         title='Веб-задача из чата · O‘zbekcha'
-        receipt=pilot.process(update(2,title))
+        task_update=update(2,title)
+        receipt=pilot.process(task_update)
         assert receipt.kind=='created' and task_count(title)==1
-        assert TelegramPilot(backend,configuration['value']).process(update(2,title))==receipt
+        assert TelegramPilot(backend,configuration['value']).process(task_update)==receipt
+        assert task_count(title)==1
+
+        channels=panel.locator('.telegram-alert-settings')
+        alerts_opt_in=channels.get_by_role('checkbox',name='Разрешить уведомления в этом чате Telegram')
+        expect(alerts_opt_in).not_to_be_checked()
+        alerts_opt_in.check()
+        choose_field(channels.get_by_label('Финансы',exact=True),'telegram')
+        channels.get_by_role('button',name='Сохранить',exact=True).click()
+        expect(page.get_by_text('Каналы уведомлений сохранены.',exact=True)).to_be_visible()
+        assert page.request.get(origin+'/account/api/telegram/alert-routes').json()['routes']['finances']=='telegram'
 
         finance_settings=panel.locator('.telegram-finance-settings')
         capture_opt_in=finance_settings.get_by_role('checkbox',name='Разрешить запись финансов из чата')
@@ -157,7 +168,10 @@ def main():
         open_finance_section(page,'ledger')
         expect(page.get_by_text('кофе',exact=True)).to_have_count(1)
         open_tab(page,'Задачи')
-        expect(page.get_by_text(title,exact=True)).to_be_visible()
+        task=page.locator('.tasks-page .task-list').get_by_role('checkbox',name=title,exact=True)
+        expect(task).to_have_count(1)
+        expect(task).to_be_visible()
+        assert task_count(title)==1
         for label,css in [('Календарь','.calendar-layout'),('Заметки','.notes-page'),('Финансы','.finance-page')]:
             open_tab(page,label)
             expect(page.locator(css)).to_be_visible()
@@ -251,42 +265,48 @@ def main():
         context.close()
 
         for language,label in [('en','Open in browser'),('uz-Latn','Brauzerda ochish')]:
-            with browser.new_context(ignore_https_errors=True,service_workers='block') as isolated:
+            # Independent visitors should not inherit the earlier scenario's
+            # real per-IP request quota from its single loopback server.
+            with fixture(https=True) as (locale_origin, _, _, _), browser.new_context(
+                    ignore_https_errors=True,service_workers='block') as isolated:
                 page=isolated.new_page()
-                page.goto(origin+'/app?telegram=1&lang='+language)
+                assert page.goto(locale_origin+'/app?telegram=1&lang='+language).status==200
                 external=page.get_by_role('link',name=label,exact=True)
-                expect(external).to_have_attribute('href',origin+'/app?lang='+language)
+                expect(external).to_have_attribute('href',locale_origin+'/app?lang='+language)
                 expect(page.locator('html')).to_have_attribute('lang',language)
-        with browser.new_context(ignore_https_errors=True,service_workers='block') as isolated:
+        with fixture(https=True) as (locale_origin, _, _, _), browser.new_context(
+                ignore_https_errors=True,service_workers='block') as isolated:
             page=isolated.new_page()
-            page.goto(origin+'/app?telegram=1&lang=ru')
+            assert page.goto(locale_origin+'/app?telegram=1&lang=ru').status==200
             expect(page.get_by_role('button',name='Войти',exact=True)).to_be_visible()
             page.locator('select[name=language]').select_option('en',force=True)
             expect(page.get_by_role('link',name='Open in browser',exact=True)).to_be_visible()
-            page.goto(origin+'/app?telegram=1&lang=ru')
+            assert page.goto(locale_origin+'/app?telegram=1&lang=ru').status==200
             expect(page.get_by_role('link',name='Open in browser',exact=True)).to_be_visible()
             expect(page.locator('html')).to_have_attribute('lang','en')
 
-        with browser.new_context(ignore_https_errors=True,service_workers='block') as external:
+        with fixture(https=True) as (external_origin, _, external_actor, _), browser.new_context(
+                ignore_https_errors=True,service_workers='block') as external:
             page=external.new_page()
             def cancel_at_provider(route):
                 state=parse_qs(urlsplit(route.request.url).query)['state'][0]
-                callback=origin+'/account/api/google/callback?error=access_denied&state='+state
+                callback=external_origin+'/account/api/google/callback?error=access_denied&state='+state
                 route.fulfill(content_type='text/html',
                               body=f'<meta http-equiv="refresh" content="0;url={escape(callback, quote=True)}">')
             page.route('https://accounts.google.com/**',cancel_at_provider)
-            page.goto(signup_url)
+            signup_destination=urlsplit(signup_url)
+            page.goto(external_origin+signup_destination.path+'?'+signup_destination.query)
             registration=page.locator('.registration-dialog')
             expect(registration).to_be_visible()
             expect(registration.locator('input[name=invitation]')).to_have_value('')
             registration.locator('input[name=invitation]').fill('SYNTHETIC-EXTERNAL-INVITE')
             registration.get_by_role('button',name='Продолжить с Google',exact=True).click()
-            page.wait_for_url(origin+'/app?action=signup')
+            page.wait_for_url(external_origin+'/app?action=signup')
             expect(registration).to_be_visible()
             expect(registration.locator('input[name=invitation]')).to_have_value('')
             assert urlsplit(page.url).query=='action=signup'
-            page.goto(origin+'/app?lang=ru')
-            page.locator('input[name=email]').fill(actor['email'])
+            page.goto(external_origin+'/app?lang=ru')
+            page.locator('input[name=email]').fill(external_actor['email'])
             page.locator('input[name=password]').fill(PASSWORD)
             page.get_by_role('button',name='Войти',exact=True).click()
             expect(page.get_by_role('heading',name='Сегодня',exact=True)).to_be_visible()
@@ -297,7 +317,7 @@ def main():
             expect(consent).not_to_be_checked()
             expect(page.get_by_role('button',name='Подключить вход',exact=True)).to_be_visible()
         print('TELEGRAM_MINI_BROWSER_PASS',args.engine,browser.version,
-              'login, saved locale, viewport, Back/Close, real task and finance sync, files, Google signup return')
+              'login, saved locale, viewport, Back/Close, real task and finance sync, alert settings, files, Google signup return')
         browser.close()
 
 

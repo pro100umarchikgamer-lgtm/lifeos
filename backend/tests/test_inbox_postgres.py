@@ -54,13 +54,17 @@ class BudgetInboxPostgresTests(BudgetInboxScenarios, InboxPostgresTests):
     def test_budget_migration_is_additive_repeatable_and_preserves_history(self):
         item = self.publish(self.draft())
         with self.backend.transaction() as db:
-            db.execute('DROP TABLE budget_inbox_notifications')
-            db.execute('DROP TABLE inbox_settings')
-            db.execute("DELETE FROM schema_migrations WHERE version='016_budget_inbox.sql'")
+            # The old budget fixture predates its notification-routing child.
+            for name in ('telegram_alert_queue','telegram_alert_consents','notification_channel_routes',
+                         'budget_inbox_notifications','inbox_settings'):
+                db.execute('DROP TABLE '+name)
+            db.execute("DELETE FROM schema_migrations WHERE version IN ('016_budget_inbox.sql','031_telegram_alert_routing.sql')")
         self.backend.migrate()
         self.backend.migrate()
         self.assertEqual(self.customer()[1]['notifications'][0]['id'], item['id'])
         self.assertEqual(self.settings()[1]['budget_enabled'], False)
+        with self.backend.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) AS n FROM notification_channel_routes').fetchone()['n'],0)
 
 
 class InboxRetentionPostgresTests(retention_tests.InboxRetentionTests, InboxPostgresTests):

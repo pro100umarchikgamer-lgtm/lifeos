@@ -183,6 +183,22 @@ class BudgetInbox:
         # A refresh can cross many thresholds at once. Store source tombstones
         # for all of them, and at most one full history page-cap of generic text.
         from .inbox_retention import HISTORY_LIMIT
-        for values, expiry in pending[-HISTORY_LIMIT:]:
+        relevant = pending[-HISTORY_LIMIT:]
+        for values, expiry in relevant:
             db.execute('INSERT INTO budget_inbox_notifications(id,user_id,source_key,title,body,link,created_at,starts_at,expires_at) VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id,source_key) DO NOTHING', values)
+        if relevant:
+            from .notification_routes import allows, queue_telegram
+            from .web_push import WebPush
+
+            ids = {values[2].split(':',1)[0] for values,expiry in relevant}
+            web = allows(db,actor['id'],'finances','web')
+            subs = db.execute('SELECT * FROM web_push_subscriptions WHERE user_id=? AND enabled=1',
+                              (actor['id'],)).fetchall() if web else ()
+            push = WebPush(self.backend)
+            for budget in budgets:
+                if budget['id'] not in ids:
+                    continue
+                queue_telegram(db,actor['id'],'finances',budget['id'],budget['revision'],now,now)
+                for sub in subs:
+                    push._enqueue(db,sub,now,budget,now)
         return {'state': 'evaluated'}

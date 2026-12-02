@@ -1,0 +1,138 @@
+"""Account alert channels with separately revocable access to a private Telegram chat."""
+from .budget_inbox import BudgetInbox
+from .service import Failure, require
+
+CATEGORIES = ('tasks','calendar','finances')
+ROUTES = ('web','telegram','both','off')
+DEFAULTS = {'tasks':'web','calendar':'web','finances':'off'}
+
+
+def route_for(db, uid, category):
+    row = db.execute('SELECT * FROM notification_channel_routes WHERE user_id=?',(uid,)).fetchone()
+    return row[category] if row else DEFAULTS[category]
+
+
+def allows(db, uid, category, channel):
+    return route_for(db,uid,category) in (channel,'both')
+
+
+def main_category(record):
+    return {'task':'tasks','event':'calendar','budget':'finances'}[record['kind']]
+
+
+def queue_telegram(db, uid, category, source_id, revision, occurrence, now):
+    if not allows(db,uid,category,'telegram'):
+        return
+    consent = db.execute('SELECT since_at FROM telegram_alert_consents WHERE user_id=?',(uid,)).fetchone()
+    if consent is None or occurrence < consent['since_at']:
+        return
+    db.execute("""INSERT INTO telegram_alert_queue(user_id,category,source_id,revision,occurrence,expires_at,next_attempt,state)
+        VALUES(?,?,?,?,?,?,?,'queued') ON CONFLICT(user_id,category,source_id,occurrence)
+        DO UPDATE SET revision=excluded.revision WHERE telegram_alert_queue.state='queued'""",
+        (uid,category,source_id,revision,occurrence,now+3600,now))
+
+
+class NotificationRoutes:
+    def __init__(self, pilot):
+        self.pilot = pilot
+        self.backend = pilot.backend
+
+    def settings(self, actor, body=None):
+        uid = actor['id']
+        with self.backend.transaction(account_id=uid) as db:
+            now = int(self.backend.clock())
+            self.pilot._authorize_web(db,actor,now)
+            row = db.execute('SELECT * FROM notification_channel_routes WHERE user_id=?',(uid,)).fetchone()
+            routes = {key:row[key] for key in CATEGORIES} if row else DEFAULTS.copy()
+            linked = db.execute('SELECT 1 FROM telegram_pilot_links WHERE bot_id=? AND user_id=?',
+                                (self.pilot.bot_id,uid)).fetchone() is not None
+            opted_in = linked and db.execute('SELECT 1 FROM telegram_alert_consents WHERE user_id=?',
+                                              (uid,)).fetchone() is not None
+            if body is not None:
+                candidate, consent = body.get('routes'), body.get('telegram_opt_in')
+                require(set(body)=={'routes','telegram_opt_in'} and type(consent) is bool
+                        and isinstance(candidate,dict) and set(candidate)==set(CATEGORIES)
+                        and all(value in ROUTES for value in candidate.values()), 'notification_routing_invalid')
+                require(not consent or linked, 'telegram_not_linked',403)
+                BudgetInbox(self.backend).settings(db,uid,{})
+                db.execute("""INSERT INTO notification_channel_routes(user_id,tasks,calendar,finances,enabled_at,scanned_until) VALUES(?,?,?,?,?,?)
+                    ON CONFLICT(user_id) DO UPDATE SET tasks=excluded.tasks,calendar=excluded.calendar,
+                    finances=excluded.finances""",
+                    (uid,*(candidate[key] for key in CATEGORIES),now,now))
+                if consent:
+                    db.execute('INSERT INTO telegram_alert_consents VALUES(?,?) ON CONFLICT(user_id) DO NOTHING',(uid,now))
+                    for category in CATEGORIES:
+                        if candidate[category] not in ('telegram','both'):
+                            db.execute("UPDATE telegram_alert_queue SET state='cancelled' WHERE user_id=? AND category=? AND state='queued'",
+                                       (uid,category))
+                else:
+                    db.execute('DELETE FROM telegram_alert_consents WHERE user_id=?',(uid,))
+                routes,opted_in = candidate,consent
+            return {'routes':routes,'telegram_opt_in':opted_in,'telegram_linked':linked}
+
+    def deliver(self, send):
+        if not self.pilot.settings.telegram_pilot_ready():
+            return False
+        with self.backend.connect() as db:
+            now = int(self.backend.clock())
+            row = db.execute("""SELECT q.* FROM telegram_alert_queue q JOIN telegram_pilot_links t ON t.user_id=q.user_id
+                WHERE q.state='queued' AND q.next_attempt<=? AND t.bot_id=? ORDER BY q.next_attempt,q.user_id,q.source_id LIMIT 1""",
+                (now,self.pilot.bot_id)).fetchone()
+        if row is None:
+            return False
+        key = tuple(row[field] for field in ('user_id','category','source_id','occurrence'))
+        clause = 'user_id=? AND category=? AND source_id=? AND occurrence=? AND state=\'queued\''
+        with self.backend.delivery_transaction(row['user_id']) as db:
+            current = db.execute('SELECT * FROM telegram_alert_queue WHERE '+clause,key).fetchone()
+            if current is None:
+                return True
+            link = db.execute('SELECT * FROM telegram_pilot_links WHERE bot_id=? AND user_id=?',
+                              (self.pilot.bot_id,row['user_id'])).fetchone()
+            actor = self.pilot.active_chat_actor(db,link) if link else None
+            now = int(self.backend.clock())
+            if (actor is None or current['expires_at']<=now or not allows(db,row['user_id'],row['category'],'telegram')
+                    or not self._source_available(db,actor,current)):
+                db.execute("UPDATE telegram_alert_queue SET state='cancelled' WHERE "+clause,key)
+                return True
+            from .telegram_worker import TransportError
+            try:
+                send(link['sender_id'],link['locale'],row['category'])
+            except TransportError as error:
+                if error.terminal:
+                    raise
+                if error.category=='reply_unavailable' or current['attempts']>=3:
+                    db.execute("UPDATE telegram_alert_queue SET state='failed',attempts=attempts+1 WHERE "+clause,key)
+                else:
+                    wait = error.wait or min(300,30*2**current['attempts'])
+                    db.execute('UPDATE telegram_alert_queue SET next_attempt=?,attempts=attempts+1 WHERE '+clause,(now+wait,*key))
+            else:
+                db.execute("UPDATE telegram_alert_queue SET state='sent',attempts=attempts+1 WHERE "+clause,key)
+        return True
+
+    def _source_available(self, db, actor, job):
+        expected = {'tasks':'task','calendar':'event','finances':'budget'}[job['category']]
+        row = db.execute('SELECT * FROM records WHERE id=? AND kind=? AND deleted=0',
+                         (job['source_id'],expected)).fetchone()
+        if row is None:
+            return False
+        try:
+            if expected=='task':
+                from .task_reminders import TaskReminders
+                TaskReminders(self.backend).authorize_delivery(db,actor,row,{'event_revision':job['revision']})
+            else:
+                space = self.backend._workspace(db,actor,row['workspace_id'])
+                if not self.backend._readable(db,actor,space,row):
+                    return False
+                if row['revision']!=job['revision']:
+                    return False
+                if expected=='budget' and not BudgetInbox(self.backend).settings(db,actor['id'])['budget_enabled']:
+                    return False
+        except Failure:
+            return False
+        return True
+
+BUDGET_ALERT = {
+    'ru':'Проверьте состояние бюджетов в ULADIM.',
+    'en':'Check your budgets in ULADIM.',
+    'uz-Latn':'ULADIMda budjetlaringizni tekshiring.',
+}

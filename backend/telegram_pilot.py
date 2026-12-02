@@ -110,8 +110,10 @@ class TelegramPilot:
         self.bot = settings.telegram_pilot_bot
         self.bot_id = settings.telegram_pilot_bot_id
         from .telegram_finance import TelegramFinance
+        from .notification_routes import NotificationRoutes
 
         self.finance = TelegramFinance(self)
+        self.alerts = NotificationRoutes(self)
 
     def _mac(self, purpose, *parts):
         material = ':'.join(('telegram-pilot-v1', purpose, str(self.bot_id), *map(str, parts)))

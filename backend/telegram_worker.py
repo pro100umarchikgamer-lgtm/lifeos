@@ -208,6 +208,8 @@ class Poller:
         params = {'timeout': POLL_SECONDS, 'limit': BATCH_SIZE, 'allowed_updates': ['message','callback_query']}
         if self.offset is not None:
             params['offset'] = self.offset
+        if self.pilot.alerts.deliver(self._send_alert):
+            params['timeout'] = 0
         batch = self.api.call('getUpdates', params)
         if (not isinstance(batch, list) or len(batch) > BATCH_SIZE
                 or any(not isinstance(item, dict) or not positive_id(item.get('update_id')) for item in batch)):
@@ -224,6 +226,18 @@ class Poller:
             # Telegram confirms this only on the next poll. After restart an
             # unconfirmed update replays its already-committed receipt.
             self.offset = update['update_id'] + 1
+
+    def _send_alert(self, chat_id, locale, category):
+        from .notification_copy import message
+        from .notification_routes import BUDGET_ALERT
+
+        keys = {'tasks':'system_task_reminder','calendar':'system_calendar_reminder'}
+        body = BUDGET_ALERT.get(locale,BUDGET_ALERT['en']) if category=='finances' else message(keys[category],locale)
+        self.api.call('sendMessage', {
+            'chat_id':chat_id,
+            'text':'ULADIM · '+body+'\n'+self.pilot.settings.site_origin+'/app',
+            'link_preview_options':{'is_disabled':True},
+        })
 
     def _send(self, reply):
         if reply.callback_id:

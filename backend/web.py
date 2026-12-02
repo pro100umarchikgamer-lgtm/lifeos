@@ -523,6 +523,11 @@ class Web:
                 if action == 'telegram/disconnect':
                     return pilot.disconnect(actor)
             raise Failure('not_found', 404)
+        if action == 'telegram/alert-routes' and method in ('GET','POST'):
+            from .telegram_pilot import TelegramPilot
+
+            require(not q, 'invalid_fields')
+            return TelegramPilot(self.backend,self.settings).alerts.settings(actor,b if method=='POST' else None)
         if action == 'telegram/finance' and method in ('GET','POST'):
             from .telegram_pilot import TelegramPilot
 

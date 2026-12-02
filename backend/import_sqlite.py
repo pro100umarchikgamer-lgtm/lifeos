@@ -21,7 +21,8 @@ OPTIONAL_TABLES |= {'public_page_revisions', 'public_page_states', 'public_page_
                    'public_page_revision_media', 'android_releases', 'android_release_current', 'android_release_cleanup'}
 
 TELEGRAM_TABLES={'telegram_pilot_links','telegram_pilot_invites','telegram_pilot_receipts','telegram_login_identities',
-                 'telegram_finance_settings','telegram_finance_drafts'}
+                 'telegram_finance_settings','telegram_finance_drafts',
+                 'notification_channel_routes','telegram_alert_consents','telegram_alert_queue'}
 OPTIONAL_TABLES |= TELEGRAM_TABLES
 
 def import_server(backend,source,apply=False):

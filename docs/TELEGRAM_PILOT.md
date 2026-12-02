@@ -127,3 +127,24 @@ after ten minutes. Resolving a button advances the draft once. Turning off
 capture or unlinking the chat discards it. The integration uses the regular
 private financial operation and Web sync. Telegram processes the messages the
 user sends and the draft preview shown to that same user.
+
+## Notification delivery channels
+
+**Profile → Notifications → Telegram → Where to send notifications** routes
+tasks, calendar and budget alerts separately. Choose browser, Telegram, both,
+or history only. Delivery to the chat requires a separate opt-in for that
+linked chat. A browser still needs its usual permission and subscription.
+Finance alerts also require the budget thresholds setting to be enabled.
+
+The existing scheduler creates one Inbox history entry per source. It can
+schedule a Telegram-only reminder without a browser subscription. The Telegram
+worker sends generic text and the ULADIM link, with no record names, amounts,
+dates or workspace IDs. Queued deliveries are rechecked against consent and
+record access. Failure retries are bounded by the original expiry. An unanswered
+provider request can yield one repeated notification if Telegram accepted the
+first request. Turning a category off cancels unsent Telegram alerts. Unlinking
+the chat removes any remaining queue and requires new consent for a new link.
+
+On the VPS, use the exact accepted backend image for the worker. If Docker's
+default pools are exhausted, set an explicitly allocated, non-overlapping
+egress subnet in the reviewed operational override before starting the service.
