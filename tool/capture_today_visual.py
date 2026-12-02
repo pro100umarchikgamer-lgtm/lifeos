@@ -119,16 +119,17 @@ def main():
                 is_mobile=variant == 'mobile',
                 has_touch=variant == 'mobile',
             )
-            context.add_init_script('''() => {
+            context.add_init_script('''(() => {
                 if (!localStorage.getItem('uladim-interface')) {
                     localStorage.setItem('uladim-interface', JSON.stringify({palette: 'forest'}));
                 }
-            }''')
+            })()''')
             page = context.new_page()
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
             page.clock.set_fixed_time(datetime(2026, 11, 17, 12, tzinfo=timezone.utc))
             login(page, origin)
+            expect(page.locator('body')).to_have_attribute('data-palette', 'forest')
             page.evaluate('document.fonts.ready')
             for theme in ('light', 'dark'):
                 if theme == 'dark':
