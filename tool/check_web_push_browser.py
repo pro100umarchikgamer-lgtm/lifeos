@@ -95,16 +95,20 @@ def check_budget_upgrade(browser,status,receipts,worker_settings):
   inject_push(old_worker,rejected)
   assert not any(r['delivery_id']==rejected['delivery_id'] for r in receipts)
   worker_settings['legacy']=False
-  page.evaluate('(async()=>{const registration=await navigator.serviceWorker.ready;await registration.update();})()')
+  with context.expect_event("serviceworker", predicate=lambda candidate: candidate.url==old_worker.url) as upgrade:
+   page.evaluate('(async()=>{const registration=await navigator.serviceWorker.ready;await registration.update();})()')
+  worker=upgrade.value
   page.wait_for_function("(async()=>Boolean((await navigator.serviceWorker.getRegistration('/app')).waiting))()")
   page.close()
   page=context.new_page()
   page.goto(origin+'/privacy',wait_until='domcontentloaded')
-  page.wait_for_function("(async(old)=>!(await caches.keys()).includes(old))",arg=OLD_CACHE)
-  page.goto(origin+'/app',wait_until='domcontentloaded')
-  page.wait_for_function('navigator.serviceWorker.controller!==null')
-  expect(page.get_by_role('heading',name='Сегодня',exact=True)).to_be_visible()
-  worker=next(item for item in reversed(context.service_workers) if item.url==origin+'/app/sw.js')
+  page.wait_for_function("""async old=>{
+   const registration=await navigator.serviceWorker.getRegistration('/app');
+   return registration?.active?.state==='activated' &&
+          !registration.waiting && !(await caches.keys()).includes(old);
+  }""",arg=OLD_CACHE)
+  assert context.pages==[page] and page.url==origin+'/privacy'
+  assert worker.evaluate("url=>notificationDestination(url)===url",BUDGET_URL)
   for invalid in (BUDGET_URL+'&section=budgets',BUDGET_URL+'&workspace='+workspace,BUDGET_URL+'#budget',
                   '/app?view=money&section=ledger','/app?view=money','/app/?view=money&section=budgets'):
    payload=push_payload(actor,url=invalid)
@@ -113,22 +117,22 @@ def check_budget_upgrade(browser,status,receipts,worker_settings):
   assert worker.evaluate('async()=> (await self.registration.getNotifications()).length')==0
   payload=push_payload(actor,url=BUDGET_URL)
   inject_push(worker,payload)
-  assert any(r['delivery_id']==payload['delivery_id'] and r['state']=='displayed' for r in receipts)
+  receipt_states=[r['state'] for r in receipts if r['delivery_id']==payload['delivery_id']]
+  assert 'displayed' in receipt_states, f'Budget push receipt states: {receipt_states!r}'
   actions=worker.evaluate("""async()=>{
    const [notification]=await self.registration.getNotifications();
-   const original=self.clients.matchAll.bind(self.clients),calls=[];
-   // Native focus requires trusted browser UI activation. Keep the actual
-   // notification and click handler, and observe its selected navigation.
-   self.clients.matchAll=async()=>[{url:self.location.origin+'/app',
-    navigate:async url=>calls.push(url),focus:async()=>calls.push('focus')}];
+   const original=self.clients.openWindow.bind(self.clients),calls=[];
+   // A synthetic click lacks native activation. Capture the handler's
+   // openWindow URL and follow it in the live browser.
+   self.clients.openWindow=async url=>calls.push(url);
    try{
     let action;
     const event=new Event('notificationclick');
     Object.defineProperties(event,{notification:{value:notification},waitUntil:{value:promise=>{action=promise;}}});
     self.dispatchEvent(event);await action;return calls;
-   }finally{self.clients.matchAll=original;}
+   }finally{self.clients.openWindow=original;}
   }""")
-  assert actions==[BUDGET_URL,'focus']
+  assert actions==[BUDGET_URL]
   page.goto(origin+actions[0],wait_until='domcontentloaded')
   expect(page.get_by_role('heading',name='Бюджеты',exact=True)).to_be_visible()
   assert worker.evaluate('async()=> (await self.registration.getNotifications()).length')==0
