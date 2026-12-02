@@ -2482,7 +2482,7 @@ body.product-site .workspace-preview.product-tour {
  display:block;position:relative;transform:none;width:100%;min-width:0;max-width:none;
  background:var(--tour-window);border:1px solid var(--tour-line);border-radius:19px;
  color:var(--tour-ink);box-shadow:var(--tour-shadow);overflow:hidden;
- scroll-margin-block-start:18px;
+ scroll-margin-block-start:18px;color-scheme:light;
 }
 body.product-site .workspace-preview.product-tour[data-demo-theme=dark] {
  --tour-bg:#16241e;--tour-window:#1c3025;--tour-ink:#f0f7ef;--tour-muted:#c0d0c4;
@@ -2554,6 +2554,27 @@ body.product-site .product-tour .tour-list li {
 body.product-site .product-tour .tour-list li+li {border-top:1px solid var(--tour-line)}
 body.product-site .product-tour .tour-list li>span:nth-last-child(2) {flex:1;min-width:52px;overflow-wrap:anywhere}
 body.product-site .product-tour .tour-row-detail {color:var(--tour-muted);font-size:10px;font-variant-numeric:tabular-nums}
+body.product-site .product-tour .tour-task-list li {padding:0}
+body.product-site .product-tour .tour-task-option {
+ display:grid;grid-template-columns:18px minmax(0,1fr);align-items:center;gap:8px;
+ width:100%;min-height:44px;margin:0;padding-block:4px;cursor:pointer;
+}
+body.product-site .product-tour .tour-task-option input {
+ appearance:auto;width:18px;height:18px;min-height:18px;margin:0;padding:0;accent-color:var(--tour-accent);
+}
+body.product-site .product-tour .tour-task-name {display:block;overflow-wrap:anywhere}
+body.product-site .product-tour .tour-task-actions {
+ grid-column:1/-1;display:flex;flex-wrap:wrap;align-items:center;justify-content:space-between;gap:4px 12px;
+}
+body.product-site .product-tour .tour-task-actions .tour-muted {margin:0}
+body.product-site .product-tour .tour-task-reset {
+ min-height:44px;max-width:100%;margin:0;padding:5px 9px;border:1px solid var(--tour-line);
+ border-radius:8px;background:var(--tour-window);color:var(--tour-accent);
+ font:650 12px/1.3 Inter,system-ui,sans-serif;overflow-wrap:anywhere;
+}
+body.product-site .product-tour :is(.tour-task-option input,.tour-task-reset):focus-visible {
+ outline:2px solid var(--tour-accent);outline-offset:2px;
+}
 body.product-site .product-tour .tour-check {
  align-self:center;width:12px;height:12px;flex:none;border:1px solid var(--tour-line);
  border-radius:3px;display:grid;place-items:center;line-height:1;font-size:9px;color:var(--tour-accent);
@@ -2628,6 +2649,7 @@ body.product-site .home-scenario a {grid-column:2;justify-self:start;margin:5px 
  body.product-site .workspace-preview.product-tour .tour-tabs {grid-template-columns:repeat(3,minmax(0,1fr))}
  body.product-site .product-tour .tour-tabs .preview-view {font-size:11px}
  body.product-site .product-tour .tour-top {padding-inline:8px}
+ body.product-site #product-tour-panel-tasks .tour-cards {grid-template-columns:minmax(0,1fr)}
  body.product-site.focus-home .welcome-overview {grid-template-columns:minmax(0,1fr)}
  body.product-site.focus-home .hero-entry > a {padding-inline:10px;font-size:12px}
  body.product-site.focus-home .hero-entry .hero-actions .button {padding-inline:14px;font-size:13px}

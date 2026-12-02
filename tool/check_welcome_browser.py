@@ -23,6 +23,49 @@ class Quiet(WSGIRequestHandler):
     def log_message(self,*args): pass
 
 
+def check_demo_tasks(page, tour):
+    requests = []
+    page.on('request', lambda request: requests.append(request.method) if request.method not in ('GET', 'HEAD', 'OPTIONS') else None)
+    today = tour.get_by_role('tab', name='Сегодня', exact=True)
+    tasks = tour.get_by_role('tab', name='Задачи', exact=True)
+    panel = tour.get_by_role('tabpanel')
+    paid_title, plan_title = 'Оплатить интернет', 'Подготовить план на неделю'
+    paid = panel.get_by_role('checkbox', name=paid_title, exact=True)
+    plan = panel.get_by_role('checkbox', name=plan_title, exact=True)
+
+    def summary(paid_status, plan_status):
+        today.click()
+        for title, status in ((paid_title, paid_status), (plan_title, plan_status)):
+            row = panel.get_by_role('listitem').filter(has_text=title)
+            expect(row.get_by_role('img', name=status, exact=True)).to_be_visible()
+
+    tasks.click()
+    expect(panel.get_by_role('checkbox')).to_have_count(3)
+    expect(panel.get_by_text('Отметки сохраняются только в этом браузере.', exact=True)).to_be_visible()
+    expect(paid).to_be_checked()
+    expect(plan).not_to_be_checked()
+    paid.uncheck()
+    plan.focus()
+    plan.press('Space')
+    expect(plan).to_be_checked()
+    expect(plan).to_be_focused()
+    assert panel.evaluate('(e)=>e.scrollWidth<=e.clientWidth')
+    summary('Открыто', 'Выполнено')
+
+    page.reload()
+    summary('Открыто', 'Выполнено')
+    tasks.click()
+    expect(paid).not_to_be_checked()
+    expect(plan).to_be_checked()
+    panel.get_by_role('button', name='Вернуть примеры', exact=True).press('Enter')
+    expect(paid).to_be_checked()
+    expect(plan).not_to_be_checked()
+    summary('Выполнено', 'Открыто')
+    page.reload()
+    summary('Выполнено', 'Открыто')
+    assert not requests, requests
+
+
 def main():
     parser=argparse.ArgumentParser()
     parser.add_argument('--source-styles',action='store_true',help='Assemble existing source layers in memory without editing the shared bundle')
@@ -111,10 +154,12 @@ def main():
                     expect(tour).to_have_attribute('data-demo-theme','dark')
                     page.locator('#product-tour-mode-light').click()
                     expect(tour).to_have_attribute('data-demo-theme','light')
+                    page.locator('#product-tour-mode-'+theme).click()
+                    check_demo_tasks(page, tour)
                     expect(page.locator('header .global-language')).to_have_count(0)
                     expect(page.locator('footer .global-language select')).to_be_visible()
                     assert not errors,errors
-                    checks.append({'case':'guest','width':width,'theme':theme,'overflow':False,'tourTabs':6,'errors':errors})
+                    checks.append({'case':'guest','width':width,'theme':theme,'overflow':False,'tourTabs':6,'demoTasks':'toggle, summary, reload, reset, no writes','errors':errors})
                     context.close()
                 # A real fixture login establishes a server session in the browser.
                 context=browser.new_context(viewport={'width':1440,'height':1000},service_workers='block')

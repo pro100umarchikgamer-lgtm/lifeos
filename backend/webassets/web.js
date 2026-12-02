@@ -720,23 +720,74 @@ const PUBLIC_TOUR_COPY = {
 };
 const publicTourCopy=()=>PUBLIC_TOUR_COPY[authLanguage]||PUBLIC_TOUR_COPY.en;
 let demoView='today', demoTheme=null;
+const DEMO_TASKS=[['paid','personalTag'],['plan','workTag'],['groceries','personalTag']];
+const DEMO_TASKS_STORAGE='uladim-public-demo-tasks';
+const defaultDemoTasks=()=>new Set(['paid']);
+let demoCompletedTasks;
 
 function demoCard(title,children,variant=''){
  return add(el('div',undefined,'tour-card'+(variant?' tour-card-'+variant:'')),el('h3',title),...children);
+}
+function updateDemoCheck(check,done){
+ check.textContent=done?'✓':'';
+ check.classList.toggle('is-done',done);
+ check.setAttribute('aria-label',done?tr('completed'):
+  globalThis.UladimI18n.text("literal_a26855d237c7",{},"Открыто"));
 }
 function demoList(items){
  return add(el('ul',undefined,'tour-list'),...items.map(([title,detail,mark])=>{
   const row=el('li');
   if(mark!==undefined){
-   const check=el('span',mark?'✓':'','tour-check'+(mark?' is-done':''));
-   check.setAttribute('role','img');check.setAttribute('aria-label',mark?tr('completed'):
-    globalThis.UladimI18n.text("literal_a26855d237c7",{},"Открыто"));
+   const check=el('span',undefined,'tour-check');
+   check.setAttribute('role','img');updateDemoCheck(check,mark);
    row.append(check);
   }
   row.append(el('span',title));
   if(detail)row.append(el('span',detail,'tour-row-detail'));
   return row;
  }));
+}
+function demoTaskCards(title,copy){
+ if(!demoCompletedTasks){
+  let saved;
+  try{saved=JSON.parse(localStorage.getItem(DEMO_TASKS_STORAGE));}catch{}
+  demoCompletedTasks=Array.isArray(saved)
+   ?new Set(DEMO_TASKS.map(([key])=>key).filter(key=>saved.includes(key)))
+   :defaultDemoTasks();
+ }
+ const summary=demoList(DEMO_TASKS.map(([key,tag])=>[copy[key],copy[tag],demoCompletedTasks.has(key)]));
+ const list=el('ul',undefined,'tour-list tour-task-list');
+ const controls=DEMO_TASKS.map(([key,tag],index)=>{
+  const input=el('input');input.type='checkbox';input.checked=demoCompletedTasks.has(key);
+  const detail=el('span',copy[tag],'tour-row-detail');detail.id='product-tour-task-tag-'+key;
+  input.setAttribute('aria-label',copy[key]);input.setAttribute('aria-describedby',detail.id);
+  const text=add(el('span'),el('span',copy[key],'tour-task-name'),detail);
+  list.append(add(el('li'),add(el('label',undefined,'tour-task-option'),input,text)));
+  const indicator=summary.children[index].firstElementChild;
+  input.addEventListener('change',()=>{
+   if(input.checked)demoCompletedTasks.add(key);
+   else demoCompletedTasks.delete(key);
+   updateDemoCheck(indicator,input.checked);
+   try{localStorage.setItem(DEMO_TASKS_STORAGE,JSON.stringify([...demoCompletedTasks]));}catch{}
+  });
+  return {key,input,indicator};
+ });
+ const hint=el('p',globalThis.UladimI18n.text("public_demo_task_local",{},"Отметки сохраняются только в этом браузере."),'tour-muted');
+ const reset=el('button',globalThis.UladimI18n.text("public_demo_task_reset",{},"Вернуть примеры"),'tour-task-reset');
+ reset.type='button';
+ reset.addEventListener('click',()=>{
+  demoCompletedTasks=defaultDemoTasks();
+  try{localStorage.removeItem(DEMO_TASKS_STORAGE);}catch{}
+  for(const {key,input,indicator} of controls){
+   input.checked=demoCompletedTasks.has(key);
+   updateDemoCheck(indicator,input.checked);
+  }
+ });
+ return {
+  summary:demoCard(title,[summary]),
+  editable:demoCard(title,[list]),
+  actions:add(el('div',undefined,'tour-task-actions'),hint,reset)
+ };
 }
 function demoAmount(value,currency='RUB'){
  return new Intl.NumberFormat(authLanguage,{
@@ -763,17 +814,17 @@ function demoWeek(){
 }
 function demoPanels(labels,copy){
  const events=[[copy.call,'10:00'],[copy.meet,'18:30']];
- const tasks=[[copy.paid,copy.personalTag,true],[copy.plan,copy.workTag,false],[copy.groceries,copy.personalTag,false]];
+ const tasks=demoTaskCards(labels.tasks,copy);
  const sampleDate=new Date(Date.UTC(2026,10,12)).toLocaleDateString(authLanguage,{
   weekday:'long',month:'long',day:'numeric',timeZone:'UTC'
  });
  return {
   today:[
-   demoCard(labels.tasks,[demoList(tasks)]),
+   tasks.summary,
    demoCard(copy.agenda,[demoList(events)],'agenda'),
    demoCard(copy.balance,[el('strong',demoAmount(27450),'tour-value')],'balance')
   ],
-  tasks:[demoCard(labels.tasks,[demoList(tasks)]),demoCard(copy.reminder,[demoList([[copy.plan,sampleDate]])],'agenda')],
+  tasks:[tasks.editable,demoCard(copy.reminder,[demoList([[copy.plan,sampleDate]])],'agenda'),tasks.actions],
   calendar:[demoCard(sampleDate,[demoWeek()],'calendar'),demoCard(copy.agenda,[demoList(events)],'agenda')],
   notes:[
    demoCard(copy.weekend,[el('p',copy.weekendNote,'tour-muted')],'note'),

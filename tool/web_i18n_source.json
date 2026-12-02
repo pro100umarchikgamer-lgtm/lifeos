@@ -19,6 +19,46 @@
     "uz-Latn"
   ],
   "source": {
+    "public_demo_task_local": {
+      "values": {
+        "az": "İşarələr yalnız bu brauzerdə saxlanılır.",
+        "de": "Die Häkchen werden nur in diesem Browser gespeichert.",
+        "en": "Task checks are saved only in this browser.",
+        "es": "Las marcas se guardan solo en este navegador.",
+        "fr": "Les coches sont enregistrées uniquement dans ce navigateur.",
+        "hy": "Նշումները պահվում են միայն այս դիտարկիչում։",
+        "it": "Le spunte vengono salvate solo in questo browser.",
+        "ka": "მონიშვნები მხოლოდ ამ ბრაუზერში ინახება.",
+        "kk": "Белгілер тек осы браузерде сақталады.",
+        "ky": "Белгилер ушул браузерде гана сакталат.",
+        "pt": "As marcações são guardadas apenas neste navegador.",
+        "ru": "Отметки сохраняются только в этом браузере.",
+        "tg": "Нишонаҳо танҳо дар ҳамин браузер нигоҳ дошта мешаванд.",
+        "uk": "Позначки зберігаються лише в цьому браузері.",
+        "uz-Cyrl": "Белгилар фақат шу браузерда сақланади.",
+        "uz-Latn": "Belgilar faqat shu brauzerda saqlanadi."
+      }
+    },
+    "public_demo_task_reset": {
+      "values": {
+        "az": "Nümunələri bərpa et",
+        "de": "Beispielaufgaben zurücksetzen",
+        "en": "Reset sample tasks",
+        "es": "Restablecer ejemplos",
+        "fr": "Rétablir les exemples",
+        "hy": "Վերականգնել օրինակները",
+        "it": "Ripristina gli esempi",
+        "ka": "მაგალითების აღდგენა",
+        "kk": "Үлгілерді қалпына келтіру",
+        "ky": "Үлгүлөрдү калыбына келтирүү",
+        "pt": "Repor exemplos",
+        "ru": "Вернуть примеры",
+        "tg": "Барқарор кардани намунаҳо",
+        "uk": "Відновити приклади",
+        "uz-Cyrl": "Намуналарни тиклаш",
+        "uz-Latn": "Namunalarni tiklash"
+      }
+    },
     "loc_6e8cd3aabfe0": {
       "values": {
         "ru": "или",
@@ -11576,6 +11616,8 @@
     }
   },
   "required": [
+    "public_demo_task_local",
+    "public_demo_task_reset",
     "loc_6e8cd3aabfe0",
     "loc_538588993363",
     "loc_99df1e920f4a",
