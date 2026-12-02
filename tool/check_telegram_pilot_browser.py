@@ -40,7 +40,8 @@ def main():
             uid = db.execute("SELECT id FROM users WHERE email='web@example.test'").fetchone()['id']
         configuration['value'] = replace(
             settings, telegram_pilot_enabled=True, telegram_pilot_bot=BOT, telegram_pilot_bot_id=1_101_011_001, telegram_pilot_allowlist=(uid,),
-            google_client_id='synthetic-fixture.apps.googleusercontent.com', google_client_secret='synthetic-unused')
+            google_client_id='synthetic-fixture.apps.googleusercontent.com', google_client_secret='synthetic-unused',
+            telegram_login_client_id='1234567890', telegram_login_client_secret='synthetic-oidc-unused')
         return Application(backend, configuration['value'])
 
     with patch('tool.check_web_platform.Application', side_effect=configured), fixture(https=True) as (origin, backend, actor, workspace), sync_playwright() as runtime:
@@ -72,6 +73,9 @@ def main():
         page.get_by_role('button',name='Войти через Google в браузере',exact=True).click()
         assert events('web_app_open_link')[-1]['url']==origin+'/app?lang=ru'
         assert '/account/api/google/start' not in posts
+        page.get_by_role('button',name='Войти через Telegram в браузере',exact=True).click()
+        assert events('web_app_open_link')[-1]['url']==origin+'/app?lang=ru'
+        assert '/account/api/telegram-login/start' not in posts
         page.locator('.focus-login-links').get_by_role('button',name='Создать аккаунт',exact=True).click()
         registration=page.locator('.registration-dialog')
         registration.locator('input[name=invitation]').fill('SYNTHETIC-INVITE-CODE')
@@ -265,6 +269,17 @@ def main():
             expect(registration).to_be_visible()
             expect(registration.locator('input[name=invitation]')).to_have_value('')
             assert urlsplit(page.url).query=='action=signup'
+            page.goto(origin+'/app?lang=ru')
+            page.locator('input[name=email]').fill(actor['email'])
+            page.locator('input[name=password]').fill(PASSWORD)
+            page.get_by_role('button',name='Войти',exact=True).click()
+            expect(page.get_by_role('heading',name='Сегодня',exact=True)).to_be_visible()
+            open_tab(page,'Профиль')
+            open_settings(page,'security')
+            consent=page.get_by_role('checkbox',name='Разрешить использовать этот Telegram-аккаунт для входа в ULADIM')
+            expect(consent).to_be_visible()
+            expect(consent).not_to_be_checked()
+            expect(page.get_by_role('button',name='Подключить вход',exact=True)).to_be_visible()
         print('TELEGRAM_MINI_BROWSER_PASS',args.engine,browser.version,
               'login, saved locale, viewport, Back/Close, real sync, Web sections, files, Google signup return')
         browser.close()

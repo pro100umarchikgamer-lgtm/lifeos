@@ -57,7 +57,7 @@ class Application:
             raise Failure('registration_closed',403)
     def limit(self,environ,path):
         now=int(self.backend.clock())
-        category='auth' if path.startswith(('/v1/auth/', '/control/api/login', '/account/api/login', '/account/api/signup', '/account/api/resend-signup', '/account/api/confirm-signup', '/account/api/recovery', '/account/api/reset', '/early-access/api/', '/account/api/google', '/v1/account/google')) else 'api'
+        category='auth' if path.startswith(('/v1/auth/', '/control/api/login', '/account/api/login', '/account/api/signup', '/account/api/resend-signup', '/account/api/confirm-signup', '/account/api/recovery', '/account/api/reset', '/early-access/api/', '/account/api/google', '/account/api/telegram-login', '/v1/account/google')) else 'api'
         maximum=30 if category=='auth' else 240
         key=hmac.new(self.settings.rate_limit_key.encode(),(category+'|'+self.client(environ)).encode(),hashlib.sha256).hexdigest()
         # A single autocommit UPSERT avoids repeatable-read serialization failures
@@ -87,7 +87,7 @@ class Application:
             control_redeem = self.web.is_control(environ) and path == '/admit' and method == 'POST'
             if self.web.is_control(environ) and not control_redeem:
                 environ['uladim.admitted'] = self.web.admitted(environ)
-            if head and path == '/account/api/google/callback':raise Failure('method_not_allowed',405)
+            if head and path in ('/account/api/google/callback','/account/api/telegram-login/callback'):raise Failure('method_not_allowed',405)
             if method not in ('GET','POST'):raise Failure('method_not_allowed',405)
             if path=='/health/live' and method=='GET':value={'status':'ok'}
             elif path=='/health/ready' and method=='GET':

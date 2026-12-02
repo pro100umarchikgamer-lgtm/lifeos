@@ -81,3 +81,30 @@ python -m tool.check_telegram_pilot_browser --engine webkit
 ```
 
 For PostgreSQL test coverage, set `LIFEOS_TEST_DATABASE_URL` to an isolated database named `lifeos_test`. No Telegram account or secret is used by these tests.
+
+## Optional Telegram Login for the Web
+
+Telegram Login is a separate opt-in under **Profile → Security**. It is available
+only to an existing verified ULADIM account with a working ULADIM password.
+Connecting requires the password and the second factor when enabled. Sign-in
+through Telegram still completes ULADIM's second factor on accounts that use it.
+Disconnecting Telegram Login requires reauthentication, removes the provider
+association, and signs out the existing sessions.
+
+The callback to register for this Web origin is
+`https://getuladim.space/account/api/telegram-login/callback`. Set the two
+`TELEGRAM_LOGIN_CLIENT_*` values only on the API. Use the OIDC pair issued for the
+approved redirect URL. Empty values keep Telegram Login disabled. The worker
+still receives its Bot API token through its separate file.
+
+The server requests only `openid`, verifies the signed provider subject,
+consumes one-use state with PKCE and nonce, and checks that the original Web
+session can still link an identity. ULADIM does not use names, addresses,
+nicknames, phone numbers or Mini App `initData` to look up accounts. The Mini App
+opens the ordinary browser sign-in or Security screen. A separate browser cookie
+jar may require signing in again.
+
+Run `python3 -m unittest backend.tests.test_telegram_login -v` with synthetic
+provider responses. Complete a live provider check only after entering approved
+credentials and redirect allowlists. See the [official Telegram Login
+documentation](https://core.telegram.org/bots/telegram-login).

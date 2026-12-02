@@ -1,5 +1,5 @@
 """Explicit configuration; no cloud SDK, metadata lookup or implicit credentials."""
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import ipaddress
 import os
 import re
@@ -37,6 +37,8 @@ class Settings:
     telegram_pilot_bot: str = ''
     telegram_pilot_bot_id: int = 0
     telegram_pilot_allowlist: tuple[str, ...] = ()
+    telegram_login_client_id: str = ''
+    telegram_login_client_secret: str = field(default='', repr=False)
 
     def telegram_available(self, user_id):
         return self.telegram_pilot_ready() and user_id in self.telegram_pilot_allowlist
@@ -82,6 +84,8 @@ class Settings:
             telegram_pilot_bot=e.get('TELEGRAM_PILOT_BOT','').strip().lower(),
             telegram_pilot_bot_id=int(bot_id or '0'),
             telegram_pilot_allowlist=tuple(v.strip() for v in e.get('TELEGRAM_PILOT_ALLOWLIST','').split(',') if v.strip()),
+            telegram_login_client_id=e.get('TELEGRAM_LOGIN_CLIENT_ID',''),
+            telegram_login_client_secret=e.get('TELEGRAM_LOGIN_CLIENT_SECRET',''),
             registration_allowlist=tuple(v.strip().casefold() for v in e.get('REGISTRATION_ALLOWLIST','').split(',') if v.strip()))
         from urllib.parse import urlsplit
         for origin in (value.site_origin,value.control_origin):
@@ -118,6 +122,10 @@ class Settings:
             raise ValueError('TELEGRAM_PILOT_BOT requires a Telegram bot username without @')
         if any(not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', uid) for uid in value.telegram_pilot_allowlist):
             raise ValueError('TELEGRAM_PILOT_ALLOWLIST requires exact account UUIDs')
+        if (bool(value.telegram_login_client_id) != bool(value.telegram_login_client_secret)
+                or value.telegram_login_client_id and not re.fullmatch(r'[0-9]{5,20}', value.telegram_login_client_id)
+                or value.telegram_login_client_secret and not re.fullmatch(r'[A-Za-z0-9_-]{16,256}',value.telegram_login_client_secret)):
+            raise ValueError('Telegram Login requires separate OIDC client credentials')
         if value.registration_mode not in ('closed','open'): raise ValueError('Invalid REGISTRATION_MODE')
         if any(len(v)>254 or not re.fullmatch(r'[^\s@,]+@[^\s@,]+\.[^\s@,]+',v) or '*' in v for v in value.registration_allowlist):
             raise ValueError('REGISTRATION_ALLOWLIST requires exact email addresses')

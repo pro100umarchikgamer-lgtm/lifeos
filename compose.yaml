@@ -67,6 +67,10 @@ services:
       db: {condition: service_healthy}
   api:
     <<: *api
+    environment:
+      <<: *environment
+      TELEGRAM_LOGIN_CLIENT_ID: ${TELEGRAM_LOGIN_CLIENT_ID:-}
+      TELEGRAM_LOGIN_CLIENT_SECRET: ${TELEGRAM_LOGIN_CLIENT_SECRET:-}
     mem_limit: 512m
     depends_on:
       migrate: {condition: service_completed_successfully}

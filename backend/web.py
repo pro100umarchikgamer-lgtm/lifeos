@@ -23,6 +23,8 @@ class Web:
         self.backend, self.settings = backend, settings
         from .google_identity import GoogleIdentity
         self.google = GoogleIdentity(backend, settings)
+        from .telegram_login import TelegramLogin
+        self.telegram_login = TelegramLogin(backend, settings)
         self.control = Control(backend)
         self.admission = ControlAdmission(backend)
         self.support = Support(backend, self.control)
@@ -169,6 +171,8 @@ class Web:
             raise Failure('not_found', 404)
         if not staff and path == '/account/api/google/callback' and method == 'GET':
             return self.google_callback(env, headers)
+        if not staff and path == '/account/api/telegram-login/callback' and method == 'GET':
+            return self.telegram_callback(env, headers)
         if method == 'GET' and not path.startswith(prefix):
             allowed = {'/'} if staff else {'/', '/account', '/plans', '/privacy', '/terms', '/support', '/delete-account', '/status', '/download', '/faq', '/early-access', '/docs'}
             require(path in allowed, 'not_found', 404)
@@ -181,7 +185,10 @@ class Web:
         if method == 'POST':
             require(env.get('HTTP_ORIGIN') == origin, 'origin_forbidden', 403)
         if not staff and action == 'config' and method == 'GET':
-            return {'registration_open': self.settings.registration_mode == 'open', 'payments_enabled': False, 'google_enabled': self.google.web_enabled}, headers
+            value={'registration_open': self.settings.registration_mode == 'open', 'payments_enabled': False, 'google_enabled': self.google.web_enabled}
+            if self.telegram_login.enabled:
+                value['telegram_login_enabled']=True
+            return value, headers
         if not staff and action in ('google/start', 'google/complete') and method == 'POST':
             if action == 'google/complete': return self.google_complete(env, headers)
             binding=secrets.token_urlsafe(32)
@@ -225,6 +232,11 @@ class Web:
             return {'verified': True, 'sign_in_required': True}, headers
         if not staff and action == 'plans' and method == 'GET':
             with self.backend.connect() as db: return entitlements.catalog(db), headers
+        if not staff and action in ('telegram-login/start','telegram-login/complete') and method == 'POST':
+            require(not body and not env.get('QUERY_STRING'),'invalid_fields')
+            if action.endswith('/complete'):
+                return self.telegram_complete(env, headers)
+            return self.telegram_start(env, headers)
         if not staff and action == 'notifications/receipt' and method == 'POST':
             # Exact same-origin POST above, authenticated by one expiring,
             # delivery-bound random token. The service worker has no CSRF token.
@@ -236,6 +248,15 @@ class Web:
         if method == 'POST': require(hmac.compare_digest(env.get('HTTP_X_CSRF_TOKEN', ''), self.csrf(token)), 'csrf_invalid', 403)
         if not staff and action == 'control/access' and method == 'POST':
             return {'ticket': self.admission.issue(token, env.get('HTTP_USER_AGENT', '')[:500]), 'control_url': self.staff + '/admit', 'expires_in': 60}, headers
+        if not staff and action == 'telegram-login' and method == 'GET':
+            require(not env.get('QUERY_STRING'),'invalid_fields')
+            return self.telegram_login.status(actor),headers
+        if not staff and action in ('telegram-login/link','telegram-login/unlink') and method == 'POST':
+            require(not env.get('QUERY_STRING') and set(body) <= {'password','code','allow_signin'},'invalid_fields')
+            if action.endswith('/link'):
+                return self.telegram_start(env,headers,actor,body)
+            require('allow_signin' not in body,'invalid_fields')
+            return self.telegram_login.unlink(actor,body),headers+[self.cookie('',clear=True)]
         if not staff and action == 'google' and method == 'GET':
             return self.google.status(actor), headers
         if not staff and action == 'google/link' and method == 'POST':
@@ -291,6 +312,65 @@ class Web:
         item=cookie.get('__Host-uladim_google_' + name)
         return item.value if item and len(item.value)==43 else ''
 
+    def telegram_cookie(self, name, value, clear=False):
+        # A Lax flow cookie reaches the top-level provider callback. The account
+        # session cookie stays Strict, and the callback proves no account itself.
+        return ('Set-Cookie', '__Host-uladim_tg_' + name + '=' + value
+                + '; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=' + ('0' if clear else '300'))
+
+    def telegram_cookie_value(self, env, name):
+        cookies=SimpleCookie()
+        try: cookies.load(env.get('HTTP_COOKIE',''))
+        except Exception: return ''
+        item=cookies.get('__Host-uladim_tg_'+name)
+        return item.value if item and len(item.value)==43 else ''
+
+    def telegram_start(self, env, headers, actor=None, body=None):
+        binding=secrets.token_urlsafe(32)
+        value=self.telegram_login.start(binding,env.get('HTTP_USER_AGENT','')[:500],actor,body)
+        return value,headers+[self.telegram_cookie('binding',binding)]
+
+    def telegram_callback(self, env, headers):
+        require(self.telegram_login.enabled,'not_found',404)
+        query=parse_qs(env.get('QUERY_STRING',''),keep_blank_values=True)
+        agent=env.get('HTTP_USER_AGENT','')[:500]
+        binding=self.telegram_cookie_value(env,'binding')
+        def single(key):
+            values=query.get(key,[])
+            return values[0] if len(values)==1 else None
+        try:
+            value=self.telegram_login.finish(single('state'),single('code'),agent,binding,bool(single('error')))
+        except Failure as error:
+            value={'error':error.code}
+        raw,now=secrets.token_urlsafe(32),int(self.backend.clock())
+        payload=self.backend.cipher.encrypt(json.dumps({**value, '_provider':'telegram'}).encode())
+        with self.backend.transaction() as db:
+            db.execute('DELETE FROM oauth_web_results WHERE expires_at<=?',(now,))
+            db.execute('INSERT INTO oauth_web_results VALUES(?,?,?,?,?)',
+                       (token_hash(raw),token_hash(agent),token_hash(binding),payload,now+120))
+        return b'',headers+[('X-ULADIM-Status','303'),('Location','/app?telegramLogin=return'),
+                            self.telegram_cookie('result',raw)]
+
+    def telegram_complete(self, env, headers):
+        require(self.telegram_login.enabled,'not_found',404)
+        raw=self.telegram_cookie_value(env,'result')
+        binding=self.telegram_cookie_value(env,'binding')
+        agent=env.get('HTTP_USER_AGENT','')[:500]
+        require(raw and binding,'telegram_login_invalid',401)
+        with self.backend.transaction() as db:
+            row=db.execute('SELECT * FROM oauth_web_results WHERE hash=?',(token_hash(raw),)).fetchone()
+            require(row and row['expires_at']>int(self.backend.clock())
+                    and hmac.compare_digest(row['agent_hash'],token_hash(agent))
+                    and hmac.compare_digest(row['binding_hash'],token_hash(binding)), 'telegram_login_invalid',401)
+            payload=json.loads(self.backend.cipher.decrypt(bytes(row['payload'])))
+            require(payload.pop('_provider',None)=='telegram','telegram_login_invalid',401)
+            db.execute('DELETE FROM oauth_web_results WHERE hash=?',(token_hash(raw),))
+            value=payload
+        headers=headers+[self.telegram_cookie('result','',True),self.telegram_cookie('binding','',True)]
+        if value.get('error') or value.get('mfa_required') or value.get('linked'):
+            return value,headers
+        return self.customer_session(value,agent,headers,env)
+
     def customer_session(self, result, agent, headers, env=None):
         # Recheck underlying session: a revoked intermediate result cannot create
         # a new browser session after a password change, deletion or device revoke.
@@ -337,6 +417,7 @@ class Web:
                 and hmac.compare_digest(row['agent_hash'],token_hash(agent))
                 and hmac.compare_digest(row['binding_hash'],token_hash(binding)), 'google_invalid',401)
             value=json.loads(self.backend.cipher.decrypt(bytes(row['payload'])))
+            require('_provider' not in value, 'google_invalid', 401)
             db.execute('DELETE FROM oauth_web_results WHERE hash=?',(token_hash(raw),))
         # Use one clear header to avoid duplicate Set-Cookie collapse in WSGI.
         headers=headers+[self.google_cookie('result','',True)]
