@@ -66,33 +66,34 @@ def main():
                     expect(page.locator('input[name=quick-task]')).to_be_visible()
                     page.evaluate('()=>new Promise(resolve=>requestAnimationFrame(()=>requestAnimationFrame(resolve)))')
                     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),(width,theme,'overflow')
-                    money_rows=page.locator('[data-summary=expenses] .summary-currency-row')
+                    summary=page.locator('.today-finance-brief')
+                    money_rows=summary.locator('.today-money-row')
                     assert money_rows.count()==3
                     for code,amount in expenses.items():
-                        row=page.locator('[data-summary=expenses] [data-currency="'+code+'"]')
-                        expect(row.locator('.summary-currency-code')).to_have_text(code)
-                        expect(row.locator('.summary-currency-amount')).to_have_text(formatted_ru(amount))
+                        row=summary.locator('[data-currency="'+code+'"] .expense')
+                        expect(summary.locator('[data-currency="'+code+'"] .today-money-currency')).to_have_text(code)
+                        expect(row.locator('.money-number')).to_have_text(('-' if amount else '')+formatted_ru(amount))
                         assert row.evaluate('(e)=>e.scrollWidth<=e.clientWidth'),(width,theme,code,'amount clipped')
                     if width<760:
                         for caption in page.locator('.header-tool-label').all():
                             expect(caption).to_be_visible()
                             assert caption.evaluate('(e)=>e.getBoundingClientRect().height<=parseFloat(getComputedStyle(e).lineHeight)+1'),(width,caption.inner_text(),'wrapped header label')
-                        assert page.locator('.reference-summary-tile:visible').count()==1
-                        expect(page.locator('.reference-summary-tile[data-summary=tasks]')).to_be_hidden()
+                        expect(summary).to_be_visible()
                         assert page.locator('.today-tasks>.task-row:visible').count()==3
                         assert page.locator('.today-timeline>li:visible').count()==3
                         quick=page.locator('input[name=quick-task]').bounding_box();assert quick and quick['y']+quick['height']<height-90,(width,theme,'quick capture below first screen',quick)
-                        assert page.locator('.reference-summary').bounding_box()['height']<210,(width,theme,'oversized summary')
+                        summary_height=summary.bounding_box()['height']
+                        assert summary_height<320,(width,theme,'oversized summary',summary_height)
                         assert page.locator('.today-schedule').bounding_box()['y']<page.locator('.today-finance').bounding_box()['y']
                         assert page.locator('.today-secondary-actions button:visible').count()==2
                         for text in page.locator('.today-tasks>.task-row:visible>.text').all():
                             assert text.evaluate('(e)=>e.getBoundingClientRect().height<=parseFloat(getComputedStyle(e).lineHeight)*2+1')
                     else:
-                        assert page.locator('.reference-summary-tile:visible').count()==4
+                        expect(summary).to_be_visible()
                         assert page.locator('.today-tasks>.task-row:visible').count()==6
                     page.screenshot(path=str(OUT/('today-'+str(width)+'-'+theme+'.png')),full_page=False)
             checks.append('populated Today fits 320/375/390/430/834 in both themes, with exact independent RUB/UZS/USD rows')
-            checks.append('phone first screen prioritizes quick entry and one expense summary; the duplicate task summary stays hidden and full destinations remain available')
+            checks.append('phone first screen prioritizes quick entry and a compact monthly summary; full destinations remain available')
             page.set_viewport_size({'width':390,'height':844})
             page.locator('.today-secondary-actions').get_by_role('button',name='Календарь',exact=True).click()
             expect(page.locator('.calendar-layout')).to_be_visible();open_tab(page,'Сегодня')
@@ -134,11 +135,12 @@ def main():
             empty=str(uuid.uuid4());backend.family(actor,{'id':str(uuid.uuid4()),'action':'workspace.create','workspace_id':empty,'kind':'personal','name':'Пустое пространство'})
             page.evaluate('async()=>{await refresh();render();}')
             page.locator('select[name=workspace]').select_option(empty);open_tab(page,'Сегодня')
-            expect(page.locator('[data-summary=expenses]')).to_contain_text('—')
-            assert page.locator('.summary-currency-row').count()==0
-            assert page.locator('.reference-summary').bounding_box()['height']<210
+            empty_summary=page.locator('.today-finance-brief')
+            expect(empty_summary.locator('.empty')).to_be_visible()
+            assert empty_summary.locator('.today-money-row').count()==0
+            assert empty_summary.bounding_box()['height']<210
             page.screenshot(path=str(OUT/'today-empty-phone.png'),full_page=False)
-            checks.append('empty workspace stays compact and shows an honest dash without invented money')
+            checks.append('empty workspace stays compact and shows an empty state without invented money')
             assert not errors,errors
             context.close();browser.close()
     (OUT/'checks.json').write_text(json.dumps({'status':'passed','environment':'real Chromium / production WSGI / synthetic populated records','checks':checks},ensure_ascii=False,indent=2)+'\n')

@@ -48,8 +48,8 @@ try{
  await wait(()=>w.document.querySelector('.nav'));
  const home=w.document.querySelector('.today-page');
  assert(home.querySelector('.today-grid > .today-notes'),'Today notes have their own grid area');
- assert.equal(home.querySelector('.today-side').firstElementChild.classList.contains('today-finance'),true,'Finance starts the Today side column');
- assert(home.querySelector('.today-side .today-agenda'),'Today schedule belongs in the side column');
+ assert(home.querySelector('.today-side .today-finance-brief'),'The monthly summary belongs in the Today side column');
+ assert(home.querySelector('.today-details .today-agenda'),'The seven-day agenda remains available below the overview');
  button('История операций',home).click();
  const initialLedger=w.document.querySelector('#finance-ledger');
  assert(initialLedger?.querySelector('h2').textContent==='История операций','Today opens the finance ledger');

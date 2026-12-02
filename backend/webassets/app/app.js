@@ -851,48 +851,28 @@ function onboarding(m){
  m.classList.add('onboarding');const c=card();c.classList.add('setup-panel');c.dataset.compact=String(interfaceFlag('compact_onboarding'));c.append(icon('today'),E('h1',t('welcome_title')));if(!interfaceFlag('compact_onboarding'))c.append(E('p',t('web_onboarding')));c.append(addButton(t('web_personal_create'),()=>createSpace('personal')));const alternative=E('div',undefined,'setup-alternative');alternative.append(button(t('family_accept'),acceptInvite,'text-button'));append(m,c,alternative);
  window.UladimInstall?.mount(m,{compact:true,placement:'onboarding'});
 }
-function referenceSummaryTile(container,kind,label,value,symbol,run,detail=''){
- const item=button('',run,'reference-summary-tile');item.dataset.summary=kind;
- append(item,icon(symbol),E('span',label,'reference-tile-label'));
- if(Array.isArray(value)){
-  const amounts=E('span',undefined,'reference-tile-currencies');
-  for(const entry of value){
-   const full=money(entry.amount,entry.currency),row=E('span',undefined,'summary-currency-row');row.dataset.currency=entry.currency;row.setAttribute('aria-label',full);
-   append(row,E('span',entry.currency,'summary-currency-code'),E('strong',full.slice(0,-entry.currency.length-1),'summary-currency-amount'));amounts.append(row);
-  }
-  item.append(amounts);
- }else item.append(E('strong',value));
- if(detail)item.append(E('span',detail,'reference-tile-detail'));
- container.append(item);return item;
-}
 function today(m){
- title(m,'today');m.classList.add('today-page');m.querySelector('.intro').append(addButton(t('web_add_task'),()=>editRecord('task')));
- const tasks=records('task'),open=tasks.filter(r=>!r.data.completed),done=tasks.length-open.length;
+ title(m,'today');m.classList.add('today-page');
+ const titleGroup=m.querySelector('.intro>div');titleGroup.prepend(titleGroup.lastElementChild);
+ const tasks=records('task'),open=tasks.filter(r=>!r.data.completed),completed=tasks.filter(r=>r.data.completed),done=completed.length;
  const day=localDate(),end=new Date(day+'T12:00:00');end.setDate(end.getDate()+8);
  const occurrences=ULADIMDomain.occurrences(records('event'),day,dateString(end));
  const dayEvents=occurrences.filter(o=>o.day===day),upcoming=occurrences.filter(o=>o.day!==day);
- const tiles=E('div',undefined,'reference-summary');
- const tile=(kind,label,value,symbol,run,detail='')=>referenceSummaryTile(tiles,kind,label,value,symbol,run,detail);
- tile('tasks',referenceCopy(6),String(open.length),'tasks',()=>referenceNavigate('tasks'),t('web_today_progress').replace('{done}',done).replace('{total}',tasks.length));
  const monthly=records('transaction').filter(r=>r.data.date.slice(0,7)===day.slice(0,7)),currencies=[...new Set([...monthly,...records('account')].map(r=>r.data.currency))];
- const expenses=currencies.map(currency=>({currency,amount:financeTotals(monthly,currency).expense}));
- tile('expenses',referenceCopy(7),expenses.length?expenses:'—','money',()=>referenceNavigate('money'),new Date(day+'T12:00:00').toLocaleDateString(state.lang,{month:'long'}));
- const next=occurrences.find(o=>o.day>day||o.allDay||o.at>=Date.now());
- tile('event',referenceCopy(8),next?.record.data.title||'—','calendar',()=>referenceNavigate('calendar'),next?next.day+' · '+(next.allDay?t('web_all_day'):next.time):t('web_no_events'));
- tile('workspace',referenceCopy(9),currentSpace()?.name||referenceCopy(9),'account',()=>referenceNavigate('account','family'),t(currentSpace()?.kind==='family'?'family_account':'family_private'));
- m.append(tiles);
  if(state.session?.verified&&window.UladimReferrals?.pending())window.UladimReferrals.invitation(m,{request:call,session:state.session,lang:state.lang});
  const grid=E('div',undefined,'today-grid');
  const side=E('div',undefined,'today-side');
+ const details=E('div',undefined,'today-details');
  m.append(grid);
- const a=card(t('open_tasks'));
+ const a=card(t('widget_tasks'));
  a.classList.add('today-tasks');
  const progress=E('progress');progress.max=tasks.length||1;progress.value=done;
  progress.setAttribute('aria-label',t('completed')+' '+done+' / '+tasks.length);
  const taskHead=E('div',undefined,'today-task-head');
  const count=t('web_today_progress').replace('{done}',done).replace('{total}',tasks.length);
  append(taskHead,a.firstElementChild,E('span',count,'small'));
- a.prepend(append(E('div',undefined,'today-progress'),taskHead,progress));
+ const taskTitle=append(E('div',undefined,'today-task-title'),taskHead,addButton(t('web_add_task'),()=>editRecord('task')));
+ a.prepend(append(E('div',undefined,'today-progress'),taskTitle,progress));
  const quick=E('form',undefined,'quick-capture'),field=E('input');
  field.name='quick-task';field.placeholder=t('web_quick_task');field.setAttribute('aria-label',t('web_quick_task'));
  field.maxLength=2000;field.required=true;field.enterKeyHint='done';
@@ -955,7 +935,7 @@ function today(m){
    }
   }
  });
- for(const [index,r]of open.slice(0,6).entries()){const row=taskRow(r);if(index>=3)row.classList.add('today-task-secondary');a.append(row);}if(!open.length)a.append(emptyPanel('tasks',t('empty_tasks')));
+ for(const [index,r]of [...open,...completed].slice(0,6).entries()){const row=taskRow(r);if(index>=3)row.classList.add('today-task-secondary');a.append(row);}if(!tasks.length)a.append(emptyPanel('tasks',t('empty_tasks')));
  const taskActions=E('div',undefined,'task-actions');
  taskActions.append(button(t('web_all_tasks'),()=>openTabSection('tasks','main h1'),'text-button'));
  if(!pendingCreate&&!draft.operation)taskActions.append(button(t('web_open_task_form'),()=>editRecord('task'),'text-button'));
@@ -968,10 +948,6 @@ function today(m){
 
  const finance=card(t('finances'));
  finance.classList.add('today-finance');
- const financeHead=E('div',undefined,'today-finance-head');
- const history=button(t('web_history'),()=>openTabSection('money','#finance-ledger'),'text-button');
- append(financeHead,finance.firstElementChild,history);
- finance.append(financeHead);
  const balanceBlock=E('div',undefined,'reference-balance');finance.append(balanceBlock);
  const reportCurrency=currencies[0];
  for(const currency of currencies){
@@ -991,7 +967,7 @@ function today(m){
  }else finance.append(E('p',t('empty_money'),'empty'));
 
  finance.append(button(t('web_add_operation'),()=>editRecord('transaction'),'text-button today-add-operation'));
- side.append(finance);
+ details.append(finance);
 
  if(dayEvents.length){
   const schedule=card(t('web_today_schedule'));
@@ -1008,6 +984,11 @@ function today(m){
   if(dayEvents.length>3){const more=button(t('web_calendar')+' · '+dayEvents.length,()=>{state.calendarDay=day;calendarMode='day';referenceNavigate('calendar');},'text-button today-schedule-more');schedule.append(more);}
   side.append(schedule);
  }
+ const brief=card(t('finances'));
+ brief.classList.add('today-finance-brief');
+ summaries(brief,day.slice(0,7),monthly,currencies);
+ brief.append(button(t('web_history'),()=>openTabSection('money','#finance-ledger'),'text-button today-finance-history'));
+ side.append(brief);
  const agenda=card(t('web_upcoming'));
  agenda.classList.add('today-agenda');
  const week=E('div',undefined,'today-week');
@@ -1031,7 +1012,7 @@ function today(m){
  append(agendaActions,button(t('web_calendar'),()=>{state.tab='calendar';render();},'text-button'),
   addButton(t('family_kind_event'),()=>editRecord('event')));
  agenda.append(agendaActions);
- side.append(agenda);
+ details.prepend(agenda);
 
  const latest=card(referenceCopy(10));latest.classList.add('today-transactions');
  for(const r of records('transaction').sort((a,b)=>b.data.date.localeCompare(a.data.date)||b.seq-a.seq).slice(0,4)){
@@ -1040,7 +1021,7 @@ function today(m){
   append(row,icon('money'),copy,moneyElement(BigInt(r.data.amount_minor),r.data.currency,r.data.kind,r.data.kind==='income'?'+':'−'));latest.append(row);
  }
  if(!records('transaction').length)latest.append(E('p',t('empty_money'),'empty'));
- latest.append(button(t('web_all_operations'),()=>openTabSection('money','#finance-ledger'),'text-button'));primary.append(latest);
+ latest.append(button(t('web_all_operations'),()=>openTabSection('money','#finance-ledger'),'text-button'));details.append(latest);
  const notes=card(t('recent_notes'));
  notes.classList.add('today-notes');
  const recent=records('note').sort((a,b)=>b.seq-a.seq).slice(0,2);
@@ -1053,7 +1034,7 @@ function today(m){
  }
  if(!recent.length)notes.append(E('p',t('empty_notes'),'empty'));
  notes.append(button(t('family_kind_note'),()=>editRecord('note'),'text-button'));
- grid.append(notes);
+ append(grid,notes,details);
 
 }
 function taskRow(r){
@@ -1649,19 +1630,24 @@ function editRecord(kind,r=null,{eventDay=localDate(),onSaved,accountId}={}){
   if(epoch===privateEpoch&&workspace===state.space&&['today','tasks'].includes(state.tab)&&readTaskAction(taskKey))render();
  });
 }
-function summaries(container){
- const month=localDate().slice(0,7);
- const transactions=records('transaction').filter(r=>r.data.date.slice(0,7)===month);
- const currencies=[...new Set([...transactions,...records('account')].map(r=>r.data.currency))];
+function summaries(container,month,transactions,currencies){
  const period=new Intl.DateTimeFormat(state.lang,{month:'long',year:'numeric'}).format(new Date(month+'-01T12:00:00'));
- container.append(E('p',period,'finance-summary-period small'));
+ container.prepend(append(E('div',undefined,'today-finance-head'),container.firstElementChild,E('span',period,'small')));
  if(!currencies.length){container.append(E('p',t('empty_money'),'empty'));return;}
+ const multiple=currencies.length>1;
+ const labels={income:t('income'),expense:t('expense'),total:t('web_today_net')};
+ if(multiple){
+  const headings=E('div',undefined,'today-money-labels');headings.setAttribute('aria-hidden','true');
+  for(const label of Object.values(labels))headings.append(E('span',label));
+  container.append(headings);
+ }
  for(const currency of currencies){
   const {income,expense}=financeTotals(transactions,currency);
-  const row=E('div',undefined,'today-money-row');
-  for(const [kind,amount] of [['income',income],['expense',expense],['total',income-expense]]){
+  const row=E('div',undefined,'today-money-row');row.dataset.currency=currency;
+  if(multiple)row.append(E('span',currency,'today-money-currency'));
+  for(const [kind,amount] of [['income',income],['expense',-expense],['total',income-expense]]){
    const cell=E('div',undefined,kind);
-   append(cell,E('span',t(kind==='total'?'web_today_net':kind),'small'),moneyElement(amount,currency));
+   append(cell,E('span',labels[kind],'small'),moneyElement(amount,currency));
    row.append(cell);
   }
   container.append(row);

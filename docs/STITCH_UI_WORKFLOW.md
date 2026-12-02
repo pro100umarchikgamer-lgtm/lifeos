@@ -4,7 +4,7 @@
 
 The pilot starts from the existing web app at `5713c056c54155d6ae42bd837cb38c8359cc30e6`. The visual brief and the Playwright capture command are in this branch. The connected executor is Codex Cloud. The GitHub integration returned `403 Resource not accessible by integration` for the previously documented `shiny-meme-966jrwrrx677hx49j` Codespace.
 
-Codex Cloud has the Stitch MCP entry and all three official plugins installed and enabled. Work confirmed that `list_projects` returned HTTP 200 after the Codespace restart. The connected Codex Cloud executor has no `STITCH_API_KEY` binding. Retrieve the authenticated exports in Work and attach a single ZIP with `today-mobile.html`, `today-mobile.png` (390 × 844), `today-desktop.html`, and `today-desktop.png` (1440 × 1000). Include the Stitch screen IDs or URLs and any files referenced locally by the HTML. Use synthetic data for both layouts. [Design brief](../DESIGN.md)
+Codex Cloud has the Stitch MCP entry and all three official plugins installed and enabled. Work confirmed that `list_projects` returned HTTP 200 after the Codespace restart. Work passed both MCP HTML exports and viewport PNGs in `ULADIM-Stitch-Today-2026-12-02.zip`. The pilot uses those assets as design evidence. The user’s workspace navigation, task editors, preferences, and finance routes continue to run through the existing app. [Design brief](../DESIGN.md) · [ULADIM in Stitch](https://stitch.google.com/projects/14421281453388255387)
 
 ## Codespace setup
 

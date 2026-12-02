@@ -19,11 +19,18 @@ def check_layout(page, variant, width):
     expect(workspace).to_have_text('Личное пространство')
     assert workspace.evaluate("element => getComputedStyle(element).whiteSpace") == 'nowrap', (
         variant, 'Workspace name wraps inside its selector')
-    expenses = page.locator('[data-summary=expenses]')
+    summary = page.locator('.today-finance-brief')
+    expenses = summary.locator('.expense')
     expect(workspace).to_have_attribute('title', 'Личное пространство')
     expect(expenses).to_contain_text('3 520,00')
     expect(expenses).to_contain_text('RUB')
+    expect(summary.locator('.income')).to_contain_text('150 000,00')
+    expect(summary.locator('.total')).to_contain_text('146 480,00')
+    metric_tops = summary.locator('.today-money-row>div').evaluate_all(
+        'metrics => metrics.map(metric => metric.getBoundingClientRect().top)')
+    assert len(metric_tops) == 3 and max(metric_tops) - min(metric_tops) <= 1, metric_tops
     expect(page.locator('.today-tasks progress')).to_have_js_property('value', 1)
+    expect(page.get_by_role('checkbox', name='Забрать заказ', exact=True)).to_be_checked()
     expect(page.locator('.today-timeline time')).to_have_text('18:30')
     expect(page.locator('.today-notes .note-link')).to_contain_text('Планы на выходные')
     quick_input = page.locator('input[name=quick-task]')
@@ -41,15 +48,20 @@ def check_layout(page, variant, width):
         assert picker['x'] + picker['width'] < controls['x']
         assert picker['y'] + picker['height'] <= sync['y'], (picker, sync)
         tasks = page.locator('.today-tasks').bounding_box()
-        summary = expenses.bounding_box()
-        assert summary['y'] + summary['height'] <= tasks['y'], (summary, tasks)
+        brief = summary.bounding_box()
+        assert tasks['y'] + tasks['height'] <= brief['y'], (tasks, brief)
         bottom_navigation = page.locator('.reference-sidebar').bounding_box()
         quick = quick_input.bounding_box()
         assert quick['y'] + quick['height'] < bottom_navigation['y'], quick
+        assert brief['y'] + brief['height'] < bottom_navigation['y'], brief
     else:
         tasks = page.locator('.today-tasks').bounding_box()
-        finance = page.locator('.today-finance').bounding_box()
+        finance = summary.bounding_box()
         assert tasks['x'] + tasks['width'] <= finance['x'], (tasks, finance)
+        timeline = page.locator('.today-schedule').bounding_box()
+        assert timeline['y'] + timeline['height'] <= finance['y'], (timeline, finance)
+        notes = page.locator('.today-notes').bounding_box()
+        assert notes['y'] >= finance['y'] + finance['height'], (finance, notes)
     viewport = page.evaluate('() => [document.documentElement.scrollWidth, innerWidth]')
     assert viewport == [width, width], (variant, viewport)
 
@@ -67,8 +79,8 @@ def check_actions(page):
         page.keyboard.press('Escape')
         expect(page.get_by_role('dialog')).to_be_hidden()
 
-    page.locator('[data-summary=expenses]').click()
-    expect(page.locator('.finance-page')).to_be_visible()
+    page.locator('.today-finance-brief').get_by_role('button', name='История операций').click()
+    expect(page.locator('.finance-page')).to_have_attribute('data-finance-view', 'ledger')
     open_tab(page, 'Сегодня')
 
     title = 'Забронировать билеты'
@@ -107,6 +119,11 @@ def main():
                 is_mobile=variant == 'mobile',
                 has_touch=variant == 'mobile',
             )
+            context.add_init_script('''() => {
+                if (!localStorage.getItem('uladim-interface')) {
+                    localStorage.setItem('uladim-interface', JSON.stringify({palette: 'forest'}));
+                }
+            }''')
             page = context.new_page()
             errors = []
             page.on('pageerror', lambda error: errors.append(str(error)))
@@ -134,6 +151,7 @@ def main():
         'browser': f'Chromium {version}',
         'path': '/app',
         'data': 'existing synthetic web fixture',
+        'palette': 'forest',
         'checks': ['workspace selector and status have separate space',
                    'mobile expenses and quick capture above the bottom navigation',
                    'desktop tasks and finance in separate columns',

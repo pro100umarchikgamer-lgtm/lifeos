@@ -34,12 +34,12 @@ def main():
                 page.evaluate('(theme)=>{state.theme=theme;applyTheme()}',theme)
                 data=page.locator('main.today-page').evaluate('''main=>{
                     const r=el=>{let b=el.getBoundingClientRect();return {y:b.y,bottom:b.bottom,height:b.height,width:b.width}};
-                    const summary=main.querySelector('.reference-summary');
+                    const summary=main.querySelector('.today-finance-brief');
                     const tasks=main.querySelector('.today-tasks');
                     return {summary:r(summary),tasks:r(tasks),quick:r(tasks.querySelector('input[name=quick-task]')),
                       mainChildren:[...main.children].map(el=>({class:el.className,...r(el)})),
                       overflow:document.documentElement.scrollWidth>innerWidth,
-                      currencies:[...main.querySelectorAll('.reference-tile-currencies .summary-currency-row')].map(el=>({currency:el.dataset.currency,...r(el)}))};
+                      currencies:[...summary.querySelectorAll('.today-money-row')].map(el=>({currency:el.dataset.currency,...r(el)}))};
                 }''')
                 if width==390 and theme=='light':
                     page.screenshot(path=str(out/'today-phone.png'))
@@ -49,9 +49,9 @@ def main():
         # Access the task entry before scrolling past duplicated dashboard summaries.
         assert all(x['tasks']['y']<x['summary']['y'] for x in results), results
         assert all(x['quick']['bottom']<620 for x in results), results
-        assert all(x['summary']['height']<200 for x in results), results
+        assert all(x['summary']['height']<320 for x in results), results
         assert all(not x['overflow'] and len(x['currencies'])==3 for x in results), results
-        expect(page.locator('.reference-summary-tile[data-summary=workspace]')).to_be_hidden()
+        expect(page.locator('.today-finance-brief')).to_be_visible()
         # The real add/edit and section actions remain reachable.
         expect(page.locator('.today-tasks .task-actions').get_by_role('button').first).to_be_visible()
         expect(page.locator('.today-finance .today-add-operation')).to_be_visible()
