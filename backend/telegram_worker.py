@@ -338,20 +338,29 @@ def main():
         if not settings.telegram_pilot_ready():
             log.info('telegram_pilot_disabled')
             return 0
-        if not (settings.account_erasure_ledger and settings.account_erasure_ack_socket
-                and settings.record_erasure_ledger and settings.record_erasure_ack_socket
-                and settings.record_erasure_required):
+        if not (settings.account_erasure_ledger and settings.account_erasure_ack_socket):
             raise TransportError('erasure_config', terminal=True)
-        token = read_token(os.environ.get('TELEGRAM_PILOT_TOKEN_FILE'))
+        record_configured = (settings.record_erasure_ledger and settings.record_erasure_ack_socket
+                             and settings.record_erasure_required)
+        record_unprovisioned = (not settings.record_erasure_ledger and not settings.record_erasure_ack_socket
+                                and os.environ.get('RECORD_ERASURE_REQUIRED') == 'false')
+        if not (record_configured or record_unprovisioned):
+            raise TransportError('erasure_config', terminal=True)
         from .postgres import PostgresBackend
 
         backend = PostgresBackend(settings.database_url, Fernet(settings.email_queue_key.encode()), pool_size=2)
         with singleton(backend) as guard:
             from .account_erasure import initialize
             from .record_erasure import initialize as initialize_records
+            if record_unprovisioned:
+                # A restored account erasure can clear pending record intents.
+                # Check for unprovisioned record history before replaying it.
+                initialize_records(backend)
             initialize(backend, settings.account_erasure_ledger, settings.account_erasure_ack_socket)
-            initialize_records(backend, settings.record_erasure_ledger, settings.record_erasure_ack_socket,
-                               settings.record_erasure_required)
+            if record_configured:
+                initialize_records(backend, settings.record_erasure_ledger, settings.record_erasure_ack_socket,
+                                   settings.record_erasure_required)
+            token = read_token(os.environ.get('TELEGRAM_PILOT_TOKEN_FILE'))
             Poller(TelegramAPI(token), TelegramPilot(backend, settings), guard).run()
     except TransportError as error:
         log.error('telegram_worker_stopped category=%s', error.category)

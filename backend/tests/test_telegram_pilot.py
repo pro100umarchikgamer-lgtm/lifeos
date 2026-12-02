@@ -1,14 +1,17 @@
 """Telegram pilot regressions. All identities, transport and content are synthetic."""
 from concurrent.futures import ThreadPoolExecutor
+from contextlib import nullcontext
 from dataclasses import replace
 import io
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 from threading import Event
+from types import SimpleNamespace
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 from urllib.error import HTTPError
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
@@ -376,6 +379,95 @@ class TelegramSQLiteTests(PilotScenarios,unittest.TestCase):
         self.backend.cipher=Fernet(Fernet.generate_key())
         self.prepare()
 
+    def start_worker(self, record_settings, expected_status):
+        from backend.telegram_worker import main
+
+        env = {
+            'DATABASE_URL':self.settings.database_url, 'EMAIL_QUEUE_KEY':self.settings.email_queue_key,
+            'RATE_LIMIT_KEY':self.settings.rate_limit_key, 'SMTP_HOST':'localhost', 'SMTP_TLS':'none',
+            'EMAIL_FROM':'fixture@example.test', 'TELEGRAM_PILOT_ENABLED':'true', 'TELEGRAM_PILOT_BOT':BOT,
+            'TELEGRAM_PILOT_BOT_ID':str(BOT_ID), 'TELEGRAM_PILOT_ALLOWLIST':self.owner['id'],
+            'ACCOUNT_ERASURE_LEDGER':'/fixture/account.jsonl', 'ACCOUNT_ERASURE_ACK_SOCKET':'/fixture/account.sock',
+            'TELEGRAM_PILOT_TOKEN_FILE':'/fixture/token', **record_settings,
+        }
+        backend = SimpleNamespace(connect=self.backend.connect, close=Mock())
+        driver = SimpleNamespace(PostgresBackend=Mock(return_value=backend))
+
+        def read_after_initialization(path):
+            account_initialize.assert_called_once_with(backend, env['ACCOUNT_ERASURE_LEDGER'],
+                                                       env['ACCOUNT_ERASURE_ACK_SOCKET'])
+            self.assertTrue(hasattr(backend, 'record_erasure_ready'))
+            self.assertEqual(path, env['TELEGRAM_PILOT_TOKEN_FILE'])
+            return 'synthetic-token'
+
+        with (
+            patch.dict(os.environ, env, clear=True),
+            patch.dict(sys.modules, {'backend.postgres':driver}),
+            patch('backend.telegram_worker.singleton', return_value=nullcontext(lambda:None)),
+            patch('backend.account_erasure.initialize') as account_initialize,
+            patch('backend.telegram_worker.read_token', side_effect=read_after_initialization) as read_token,
+            patch('backend.telegram_worker.TelegramAPI') as transport,
+            patch('backend.telegram_worker.Poller') as poller,
+        ):
+            status = main()
+            self.assertEqual(0 if status is None else status, expected_status)
+        if expected_status == 0:
+            read_token.assert_called_once()
+            transport.assert_called_once_with('synthetic-token')
+            poller.return_value.run.assert_called_once()
+            backend.close.assert_called_once()
+        else:
+            account_initialize.assert_not_called()
+            read_token.assert_not_called()
+            transport.assert_not_called()
+            poller.assert_not_called()
+        return backend
+
+    def test_worker_starts_with_explicit_unprovisioned_record_erasure_and_no_history(self):
+        backend = self.start_worker({'RECORD_ERASURE_REQUIRED':'false'}, 0)
+        self.assertFalse(backend.record_erasure_ready)
+
+    def test_worker_requires_record_configuration_or_explicit_unprovisioned_mode(self):
+        for overrides in (
+            {},
+            {'RECORD_ERASURE_REQUIRED':'true'},
+            {'RECORD_ERASURE_REQUIRED':'False'},
+            {'RECORD_ERASURE_REQUIRED':'false', 'RECORD_ERASURE_LEDGER':'/fixture/record.jsonl'},
+            {'RECORD_ERASURE_REQUIRED':'false', 'RECORD_ERASURE_ACK_SOCKET':'/fixture/record.sock'},
+            {'RECORD_ERASURE_REQUIRED':'false', 'RECORD_ERASURE_LEDGER':'/fixture/record.jsonl',
+             'RECORD_ERASURE_ACK_SOCKET':'/fixture/record.sock'},
+            {'RECORD_ERASURE_REQUIRED':'false', 'ACCOUNT_ERASURE_LEDGER':''},
+            {'RECORD_ERASURE_REQUIRED':'false', 'ACCOUNT_ERASURE_ACK_SOCKET':''},
+        ):
+            with self.subTest(overrides=overrides), self.assertLogs('lifeos.telegram', level='ERROR'):
+                self.start_worker(overrides, 1)
+
+    def test_worker_refuses_unprovisioned_mode_when_record_erasure_has_history(self):
+        self.link()
+        self.assertEqual(self.pilot.process(self.update(2, 'Synthetic task')).kind, 'created')
+        rid = self.tasks()[0]['id']
+        with self.backend.transaction() as db:
+            db.execute('INSERT INTO record_erasure_ledger VALUES(?,?)', (rid,self.now))
+        with self.assertLogs('lifeos.telegram', level='ERROR'):
+            self.start_worker({'RECORD_ERASURE_REQUIRED':'false'}, 1)
+
+        with self.backend.transaction() as db:
+            db.execute('DELETE FROM record_erasure_ledger WHERE record_id=?', (rid,))
+            db.execute('INSERT INTO record_erasure_intents VALUES(?,?,?,?,?,?,?)',
+                       (rid,self.owner['id'],str(uuid4()),1,'a'*64,self.now,'b'*64))
+        with self.assertLogs('lifeos.telegram', level='ERROR'):
+            self.start_worker({'RECORD_ERASURE_REQUIRED':'false'}, 1)
+
+    def test_worker_with_provisioned_record_erasure_keeps_canonical_channel_sync(self):
+        with patch('backend.record_erasure.synchronize') as synchronize:
+            backend = self.start_worker({
+                'RECORD_ERASURE_REQUIRED':'true', 'RECORD_ERASURE_LEDGER':'/fixture/record.jsonl',
+                'RECORD_ERASURE_ACK_SOCKET':'/fixture/record.sock',
+            }, 0)
+        synchronize.assert_called_once_with(backend)
+        self.assertEqual(backend.record_erasure_ledger_path, '/fixture/record.jsonl')
+        self.assertEqual(backend.record_erasure_ack_socket, '/fixture/record.sock')
+
 
 DSN=os.environ.get('LIFEOS_TEST_DATABASE_URL','')
 @unittest.skipUnless(DSN,'Requires isolated lifeos_test PostgreSQL')
@@ -436,7 +528,6 @@ class TelegramTransportTests(unittest.TestCase):
                 if method != 'getMe':
                     raise AssertionError('Worker must stop before reading messages')
                 return {'id': BOT_ID+1, 'username': BOT, 'is_bot': True}
-        from types import SimpleNamespace
         context = SimpleNamespace(bot=BOT, bot_id=BOT_ID)
         with self.assertRaisesRegex(TransportError, 'wrong_bot'):
             Poller(WrongBot(), context, lambda: None).step()

@@ -32,12 +32,21 @@ The optional [Compose override](../deploy/hostinger/compose.telegram-pilot.yaml)
 after the live stack's reviewed runtime overrides. Its worker profile is inactive
 by default. Start the worker explicitly only after migration 028 and a review of
 the merged configuration. Keep the provisioned API and mail erasure settings.
-The worker requires both existing deletion journals and both root ACK channels,
-with record erasure marked required. Point the four erasure source variables in
-the override at the existing host files and ACK directories. Each ACK directory
-must supply its own root-owned `sync.sock` and be traversable by UID 10001.
-Keep journal file permissions private. Use the same resources as API and mail.
-The example paths do not provision files, sockets or storage.
+Account erasure always requires its independent journal and root ACK channel.
+The default override also requires the independent record journal and root ACK
+channel. Point its four erasure source variables at the existing host files and
+ACK directories. Each ACK directory must supply its own root-owned `sync.sock`
+and be traversable by UID 10001. Keep journal file permissions private. Use the
+same resources as API and mail. The example paths do not provision files,
+sockets or storage.
+
+On a deployment where permanent record erasure has never been provisioned, a
+reviewed, deployment-specific worker override may explicitly set
+`RECORD_ERASURE_REQUIRED=false` and omit both record paths and their mounts.
+Keep the account journal and ACK channel. The worker checks for any recorded
+erasure or pending intent before reading its token or starting Telegram
+transport. After provisioning record erasure, keep both record paths and
+`RECORD_ERASURE_REQUIRED=true`, including on restores.
 
 A root administrator places the bot token file under a root-controlled directory
 and mounts the file read-only into the worker alone. The file itself must be
