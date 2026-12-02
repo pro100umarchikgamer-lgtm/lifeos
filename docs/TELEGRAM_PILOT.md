@@ -11,9 +11,9 @@ The bot passes the chat identifier and the submitted text to the task integratio
 ## Operator setup and rollback
 
 1. Apply the normal additive backend migration `028_telegram_pilot.sql`. It has SQLite parity for development. Keep PostgreSQL and existing restore safeguards in use.
-2. Leave `TELEGRAM_PILOT_ENABLED=false` until release approval. Set `TELEGRAM_PILOT_BOT` to the public bot username without `@` and `TELEGRAM_PILOT_ALLOWLIST` to comma-separated, exact ULADIM account UUIDs. Empty allowlists fail closed. Pass the same values to Web and the worker.
+2. Leave `TELEGRAM_PILOT_ENABLED=false` until release approval. Set `TELEGRAM_PILOT_BOT` to the public username without `@`, `TELEGRAM_PILOT_BOT_ID` to the immutable public numeric ID from `getMe`, and `TELEGRAM_PILOT_ALLOWLIST` to comma-separated, exact ULADIM account UUIDs. Empty allowlists fail closed. Pass the same values to Web and the worker.
 3. Supply the worker-only `TELEGRAM_PILOT_TOKEN_FILE` path as a private, service-owned regular file, mode 0400 or 0600. The API container and clients need no bot token. Keep the file and its contents out of command-line arguments, source, logs and screenshots.
-4. Run one supervised instance of `python -m backend.telegram_worker` with the same normal backend settings and restore journals as Web. It opens no port. It uses a separate PostgreSQL singleton lock and verifies the token's bot name before polling. Configure the supervisor to avoid a restart loop after a permanent credential or poll conflict. An old webhook or second poller requires operator investigation.
+4. Run one supervised instance of `python -m backend.telegram_worker` with the same normal backend settings and restore journals as Web. It opens no port. It uses a separate PostgreSQL singleton lock and verifies both the immutable bot ID and the current bot username before polling. Configure the supervisor to avoid a restart loop after a permanent credential or poll conflict. An old webhook or second poller requires operator investigation.
 5. The operator should run the release checks with an explicitly authorised isolated test account. A valid claim sets a localized private-chat menu button for the same HTTPS ULADIM app. No user ID, invite, task title or session credential is included in that URL.
 
 For an immediate stop, shut down the worker and set the flag false in both processes before restarting Web. Existing tasks stay in the database. To require fresh consent after a rollback, remove only pilot bindings and invites under the same PostgreSQL mutation lock and keep the durable update receipts:
@@ -27,6 +27,33 @@ COMMIT;
 ```
 
 These are operator rollback instructions for a stopped worker. A binary rollback can leave the additive tables present. Already acknowledged tasks remain ordinary sync records. Telegram controls retention of upstream messages, including the period it will queue updates while the worker is offline.
+
+The optional [Compose override](../deploy/hostinger/compose.telegram-pilot.yaml) is merged
+after the live stack's reviewed runtime overrides. Its worker profile is inactive
+by default. Start the worker explicitly only after migration 028 and a review of
+the merged configuration. Keep the provisioned API and mail erasure settings.
+The worker requires both existing deletion journals and both root ACK channels,
+with record erasure marked required. Point the four erasure source variables in
+the override at the existing host files and ACK directories. Each ACK directory
+must supply its own root-owned `sync.sock` and be traversable by UID 10001.
+Keep journal file permissions private. Use the same resources as API and mail.
+The example paths do not provision files, sockets or storage.
+
+A root administrator places the bot token file under a root-controlled directory
+and mounts the file read-only into the worker alone. The file itself must be
+owned by UID 10001 with mode `0600` and must be a regular file. The worker has
+its own egress network and exposes no ports. There is no automatic restart after
+a terminal credential, privacy configuration, or bot conflict error.
+Use the current stack's normal Compose file arguments followed by
+`-f deploy/hostinger/compose.telegram-pilot.yaml` and validate with
+`--profile telegram-pilot config --quiet` before enabling anything.
+
+Durable message identity uses the numeric bot ID, private actor, message ID and
+Telegram server timestamp. A message or `/disconnect` stamped in the same second
+as web confirmation is ambiguous. The bot asks the user to wait a second and
+send it again. Messages stamped before confirmation cannot act on the link.
+The device FK in migration 028 cascades on deletion so the pre-pilot backend can
+still delete a linked device during account erasure after an application rollback.
 
 ## Mini App Web parity
 

@@ -467,10 +467,10 @@ const EDITOR_COPY=globalThis.UladimI18n.copy('grp_editor_interactions',{
  ru:{unsaved:'Есть несохранённые изменения.',keep:'Продолжить редактирование',discard:'Не сохранять',reset:'Сбросить фильтры'},
  en:{unsaved:'Keep editing or discard your changes?',keep:'Continue editing',discard:'Discard changes',reset:'Reset filters'}
 });
-function editorGuard(d,editor,actions,hasLocalState,onDiscard=()=>{},hasPendingWrite=()=>false){
+function editorGuard(d,editor,actions,hasLocalState,onDiscard=()=>{},hasPendingWrite=()=>false,{trackFields=true,isBusy=()=>false}={}){
  const original=new Map(),read=field=>field.type==='checkbox'?field.checked:field.value;
  const remember=container=>{for(const field of container.querySelectorAll('input,select,textarea'))if(!original.has(field))original.set(field,read(field));};
- remember(editor);
+ if(trackFields)remember(editor);
  const dirty=()=>hasLocalState()||[...original].some(([field,value])=>field.isConnected&&read(field)!==value);
  const copy=EDITOR_COPY[state.lang]||EDITOR_COPY.en,choice=E('div',undefined,'editor-discard-choice');
  choice.hidden=true;choice.setAttribute('role','region');choice.setAttribute('aria-label',copy.unsaved);
@@ -478,7 +478,7 @@ function editorGuard(d,editor,actions,hasLocalState,onDiscard=()=>{},hasPendingW
  const keep=button(copy.keep,()=>{choice.hidden=true;actions.hidden=false;if(returnFocus?.isConnected)returnFocus.focus({preventScroll:true});},'secondary');
  const discard=button(copy.discard,()=>{onDiscard();return close();},'danger');
  append(choice,message,keep,discard);editor.append(choice);
- const busy=()=>editor.dataset.pending==='true';
+ const busy=()=>editor.dataset.pending==='true'||isBusy();
  d.requestEditorClose=()=>{
   if(busy())return;
   if(!dirty())return close();

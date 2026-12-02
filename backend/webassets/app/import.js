@@ -106,6 +106,11 @@ function importStatement() {
   },'text-button');
   const bulk=E('div',undefined,'actions statement-bulk');bulk.append(selectReady,clearSelection);
   actions.append(commit);append(container,steps,need,controls,sourceGroup,status,receipt,correction,totals,bulk,results,actions);
+  if(window.UladimTelegramShell){
+   editorGuard(container,container,actions,
+    ()=>Boolean(pending||accountPending||stage===1&&preview.some(row=>!row.imported&&!row.saved)),
+    ()=>{},()=>Boolean(pending||accountPending),{trackFields:false,isBusy:()=>running});
+  }
   function setStage(next){
    stage=next;
    for(const [i,item] of [...steps.children].entries()){

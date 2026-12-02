@@ -35,10 +35,15 @@ class Settings:
     record_erasure_required: bool = False
     telegram_pilot_enabled: bool = False
     telegram_pilot_bot: str = ''
+    telegram_pilot_bot_id: int = 0
     telegram_pilot_allowlist: tuple[str, ...] = ()
 
     def telegram_available(self, user_id):
-        return bool(self.telegram_pilot_enabled and self.telegram_pilot_bot and user_id in self.telegram_pilot_allowlist)
+        return self.telegram_pilot_ready() and user_id in self.telegram_pilot_allowlist
+
+    def telegram_pilot_ready(self):
+        return bool(self.telegram_pilot_enabled and self.telegram_pilot_bot
+                    and self.telegram_pilot_bot_id and self.telegram_pilot_allowlist)
 
     @classmethod
     def load(cls, env=None):
@@ -47,6 +52,9 @@ class Settings:
         if e.get('RECORD_ERASURE_REQUIRED','false') not in ('true','false'):raise ValueError('Invalid RECORD_ERASURE_REQUIRED')
         if e.get('TELEGRAM_PILOT_ENABLED','false') not in ('true','false'):
             raise ValueError('Invalid TELEGRAM_PILOT_ENABLED')
+        bot_id=e.get('TELEGRAM_PILOT_BOT_ID','')
+        if bot_id and (not re.fullmatch(r'[1-9][0-9]{0,15}', bot_id) or int(bot_id) >= 2**52):
+            raise ValueError('Invalid TELEGRAM_PILOT_BOT_ID')
         def required(name):
             value = e.get(name, '')
             if not value.strip(): raise ValueError('Missing configuration: '+name)
@@ -72,6 +80,7 @@ class Settings:
             record_erasure_required=e.get('RECORD_ERASURE_REQUIRED','false')=='true',
             telegram_pilot_enabled=e.get('TELEGRAM_PILOT_ENABLED','false')=='true',
             telegram_pilot_bot=e.get('TELEGRAM_PILOT_BOT','').strip().lower(),
+            telegram_pilot_bot_id=int(bot_id or '0'),
             telegram_pilot_allowlist=tuple(v.strip() for v in e.get('TELEGRAM_PILOT_ALLOWLIST','').split(',') if v.strip()),
             registration_allowlist=tuple(v.strip().casefold() for v in e.get('REGISTRATION_ALLOWLIST','').split(',') if v.strip()))
         from urllib.parse import urlsplit

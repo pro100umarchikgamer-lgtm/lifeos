@@ -25,6 +25,7 @@ from backend.web import Web
 
 PASSWORD = 'Synthetic-Task-Verification-73'
 BOT = 'uladim_fixture_bot'
+BOT_ID = 1_101_011_001
 SENDER = 1_231_231_231
 OTHER_SENDER = 1_232_232_232
 
@@ -50,7 +51,7 @@ class PilotScenarios:
         self.enable()
 
     def enable(self):
-        self.settings = replace(self.settings, telegram_pilot_enabled=True, telegram_pilot_bot=BOT,
+        self.settings = replace(self.settings, telegram_pilot_enabled=True, telegram_pilot_bot=BOT, telegram_pilot_bot_id=BOT_ID,
                                 telegram_pilot_allowlist=(self.owner['id'],self.other['id'],self.pending['id']))
         self.web = Web(self.backend,self.settings)
         self.pilot = TelegramPilot(self.backend,self.settings)
@@ -101,7 +102,7 @@ class PilotScenarios:
         return raw
 
     def update(self,number,text,sender=SENDER,**fields):
-        message={'date':self.now,'text':text,'chat':{'type':'private','id':sender},
+        message={'message_id':number,'date':self.now,'text':text,'chat':{'type':'private','id':sender},
                  'from':{'id':sender,'is_bot':False,'language_code':'uz-Latn'}}
         message.update(fields)
         return {'update_id':number,'message':message}
@@ -133,6 +134,7 @@ class PilotScenarios:
         with self.backend.connect() as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM telegram_pilot_invites').fetchone()[0],0)
         for config in (replace(self.settings,telegram_pilot_enabled=False),
+                       replace(self.settings,telegram_pilot_bot_id=0),
                        replace(self.settings,telegram_pilot_allowlist=())):
             self.web=Web(self.backend,config)
             self.assertEqual(self.request(self.owner)[0],404)
@@ -257,6 +259,47 @@ class PilotScenarios:
         self.assertTrue(rows)
         self.assertEqual(set(dict(rows[0])),{'digest','reply','locale'})
 
+    def test_legacy_device_delete_cascades_active_telegram_link(self):
+        self.link()
+        with self.backend.transaction() as db:
+            link = db.execute('SELECT device_id FROM telegram_pilot_links WHERE user_id=?',
+                              (self.owner['id'],)).fetchone()
+            device = link['device_id']
+            for table in ('web_sessions', 'session_devices', 'refresh_tokens'):
+                db.execute('DELETE FROM '+table+' WHERE device_id=?', (device,))
+            # A rolled-back backend knows nothing about Telegram links.
+            db.execute('DELETE FROM devices WHERE id=?', (device,))
+            self.assertIsNone(db.execute('SELECT 1 FROM telegram_pilot_links WHERE device_id=?',
+                                         (device,)).fetchone())
+        self.assertEqual(self.pilot.process(self.update(2, 'After legacy deletion')).kind, 'unlinked')
+
+    def test_private_message_replay_and_update_id_reuse(self):
+        self.link()
+        original = self.update(2, 'First task', message_id=20)
+        reply = self.pilot.process(original)
+        self.assertEqual(reply.kind, 'created')
+        restarted = TelegramPilot(self.backend, self.settings)
+        self.assertEqual(restarted.process({**original, 'update_id': 123}), reply)
+        self.assertEqual(len(self.tasks()), 1)
+        self.now += 8 * 86400
+        self.assertEqual(restarted.process(self.update(2, 'Second task', message_id=21)).kind, 'created')
+        self.assertEqual(restarted.process(original), reply)
+        self.assertEqual({task['data']['title'] for task in self.tasks()}, {'First task', 'Second task'})
+
+    def test_link_second_requires_retry_for_tasks_and_disconnect(self):
+        linked_at = self.now
+        self.link()
+        self.assertEqual(self.pilot.process(self.update(2, 'Old message', date=linked_at-1)).kind, 'stale')
+        first = self.update(3, 'Fast first task', date=linked_at)
+        self.assertEqual(self.pilot.process(first).kind, 'retry_after_link')
+        self.assertEqual(self.pilot.process(self.update(4, '/disconnect', date=linked_at)).kind, 'retry_after_link')
+        self.assertEqual(self.pilot.process(first).kind, 'retry_after_link')
+        self.assertEqual(self.request(self.owner)[1], {'state':'linked'})
+        self.assertEqual(self.tasks(), [])
+        self.assertEqual(self.pilot.process(self.update(5, 'Fast first task')).kind, 'created')
+        self.assertEqual(self.pilot.process(self.update(6, '/disconnect')).kind, 'disconnected')
+        self.assertEqual(len(self.tasks()), 1)
+
     def test_nonaccepted_domain_receipt_rolls_back_partial_write(self):
         self.link()
         original=self.backend._record_operation
@@ -304,7 +347,7 @@ class PilotScenarios:
             def call(self,method,body):
                 self.calls.append((method,body))
                 if method=='getMe':
-                    return {'username':BOT,'is_bot':True}
+                    return {'id':BOT_ID,'username':BOT,'is_bot':True}
                 if method=='getUpdates':
                     return [update] if 'offset' not in body else []
                 if self.fail:
@@ -386,6 +429,30 @@ class TelegramTransportTests(unittest.TestCase):
             self.assertNotIn(self.fake_token,str(error))
         with self.assertRaisesRegex(TransportError,'rate_limit_pause'):
             TelegramAPI(self.fake_token,Opener(429,{'parameters':{'retry_after':3600}})).call('getUpdates',{})
+
+    def test_worker_rejects_different_numeric_bot_even_with_matching_name(self):
+        class WrongBot:
+            def call(self, method, body):
+                if method != 'getMe':
+                    raise AssertionError('Worker must stop before reading messages')
+                return {'id': BOT_ID+1, 'username': BOT, 'is_bot': True}
+        from types import SimpleNamespace
+        context = SimpleNamespace(bot=BOT, bot_id=BOT_ID)
+        with self.assertRaisesRegex(TransportError, 'wrong_bot'):
+            Poller(WrongBot(), context, lambda: None).step()
+
+    def test_enabled_worker_refuses_missing_erasure_channels_before_credentials(self):
+        from backend.telegram_worker import main
+        env = {
+            'DATABASE_URL':'postgresql://unused/test','EMAIL_QUEUE_KEY':Fernet.generate_key().decode(),
+            'RATE_LIMIT_KEY':'synthetic-telegram-pilot-pepper-'+'x'*20,
+            'SMTP_HOST':'localhost','SMTP_TLS':'none','EMAIL_FROM':'fixture@example.test',
+            'TELEGRAM_PILOT_ENABLED':'true','TELEGRAM_PILOT_BOT':BOT,
+            'TELEGRAM_PILOT_BOT_ID':str(BOT_ID),'TELEGRAM_PILOT_ALLOWLIST':str(uuid4()),
+        }
+        with patch.dict(os.environ, env, clear=True), self.assertLogs('lifeos.telegram', level='ERROR') as logs:
+            self.assertEqual(main(), 1)
+        self.assertEqual(logs.output, ['ERROR:lifeos.telegram:telegram_worker_stopped category=erasure_config'])
 
     def test_worker_honors_retry_after_then_stops_on_conflict(self):
         delays=[]

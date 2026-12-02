@@ -30,6 +30,7 @@ COPY = {
         'created': 'Задача добавлена в личное пространство.',
         'disconnected': 'Связь с ULADIM отключена.',
         'stale': 'Отправьте сообщение заново после подключения.',
+        'retry_after_link': 'Подождите секунду после подключения и отправьте сообщение или команду ещё раз.',
         'invalid_task': 'Введите название задачи длиной до 2000 символов.',
         'workspace_required': 'Для записи нужно одно собственное личное пространство в ULADIM.',
         'capture_rejected': 'Задачу не удалось добавить. Откройте ULADIM и проверьте личное пространство.',
@@ -42,6 +43,7 @@ COPY = {
         'created': 'Task added to your personal workspace.',
         'disconnected': 'Disconnected from ULADIM.',
         'stale': 'Send a new message now that the chat is connected.',
+        'retry_after_link': 'Wait one second after connecting, then send the message or command again.',
         'invalid_task': 'Enter a task title of up to 2,000 characters.',
         'workspace_required': 'Task capture requires exactly one personal workspace you own in ULADIM.',
         'capture_rejected': 'The task could not be added. Open ULADIM and check your personal workspace.',
@@ -54,6 +56,7 @@ COPY = {
         'created': 'Vazifa shaxsiy makoningizga qo‘shildi.',
         'disconnected': 'ULADIM bilan aloqa uzildi.',
         'stale': 'Chat ulangandan keyin yangi xabar yuboring.',
+        'retry_after_link': 'Ulangandan keyin bir soniya kuting, so‘ng xabar yoki buyruqni qayta yuboring.',
         'invalid_task': '2000 belgigacha bo‘lgan vazifa nomini kiriting.',
         'workspace_required': 'Vazifa yozish uchun ULADIMda sizga tegishli bitta shaxsiy makon kerak.',
         'capture_rejected': 'Vazifa qo‘shilmadi. ULADIMni ochib, shaxsiy makoningizni tekshiring.',
@@ -164,6 +167,7 @@ class Poller:
     def _check_identity(self):
         info = self.api.call('getMe', {})
         if (not isinstance(info, dict) or info.get('is_bot') is not True
+                or not positive_id(info.get('id')) or info['id'] != self.pilot.bot_id
                 or not isinstance(info.get('username'), str)
                 or info['username'].lower() != self.pilot.bot):
             raise TransportError('wrong_bot', terminal=True)
@@ -270,17 +274,22 @@ def singleton(backend):
 def main():
     from cryptography.fernet import Fernet
     from .config import Settings
-    from .postgres import PostgresBackend
 
     logging.basicConfig(level=logging.INFO)
     logging.getLogger('psycopg.pool').setLevel(logging.CRITICAL)
     backend = None
     try:
         settings = Settings.load()
-        if not settings.telegram_pilot_enabled or not settings.telegram_pilot_bot or not settings.telegram_pilot_allowlist:
+        if not settings.telegram_pilot_ready():
             log.info('telegram_pilot_disabled')
             return 0
+        if not (settings.account_erasure_ledger and settings.account_erasure_ack_socket
+                and settings.record_erasure_ledger and settings.record_erasure_ack_socket
+                and settings.record_erasure_required):
+            raise TransportError('erasure_config', terminal=True)
         token = read_token(os.environ.get('TELEGRAM_PILOT_TOKEN_FILE'))
+        from .postgres import PostgresBackend
+
         backend = PostgresBackend(settings.database_url, Fernet(settings.email_queue_key.encode()), pool_size=2)
         with singleton(backend) as guard:
             from .account_erasure import initialize

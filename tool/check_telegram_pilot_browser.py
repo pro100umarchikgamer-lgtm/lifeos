@@ -38,7 +38,7 @@ def main():
         with backend.connect() as db:
             uid = db.execute("SELECT id FROM users WHERE email='web@example.test'").fetchone()['id']
         configuration['value'] = replace(
-            settings, telegram_pilot_enabled=True, telegram_pilot_bot=BOT, telegram_pilot_allowlist=(uid,),
+            settings, telegram_pilot_enabled=True, telegram_pilot_bot=BOT, telegram_pilot_bot_id=1_101_011_001, telegram_pilot_allowlist=(uid,),
             google_client_id='synthetic-fixture.apps.googleusercontent.com', google_client_secret='synthetic-unused')
         return Application(backend, configuration['value'])
 
@@ -113,7 +113,7 @@ def main():
         token=parse_qs(urlsplit(link.get_attribute('href')).query)['start'][0]
         pilot=TelegramPilot(backend,configuration['value'])
         def update(identifier,text):
-            return {'update_id': identifier, 'message': {'chat': {'type':'private','id':SENDER},
+            return {'update_id': identifier, 'message': {'message_id':identifier, 'chat': {'type':'private','id':SENDER},
                     'from': {'id':SENDER,'is_bot':False,'language_code':'ru'}, 'date':int(backend.clock())+1,
                     'text':text}}
         code=pilot.process(update(1,'/start '+token)).code
@@ -164,7 +164,40 @@ def main():
             bank.locator('input[type=file]').click()
         bank.locator('input[type=file]').set_input_files(upload(
             'mini.csv','Дата;Сумма;Валюта;Описание\n10.11.2026;-123,45;RUB;Синтетическая выписка\n'))
-        expect(bank.locator('tbody tr').first).to_be_visible()
+        row=bank.locator('tbody tr').first
+        expect(row).to_be_visible()
+        native_event('back_button_pressed')
+        keep=bank.get_by_role('button', name='Продолжить редактирование', exact=True)
+        expect(keep).to_be_visible()
+        keep.click()
+        expect(keep).not_to_be_visible()
+        expect(row).to_be_visible()
+        native_event('back_button_pressed')
+        expect(keep).to_be_visible()
+        bank.get_by_role('button', name='Не сохранять', exact=True).click()
+        expect(bank).to_have_count(0)
+
+        page.locator('button:visible').filter(has_text='Импортировать выписку').first.click()
+        native_event('back_button_pressed')
+        expect(bank).to_have_count(0)
+        page.locator('button:visible').filter(has_text='Импортировать выписку').first.click()
+        bank.locator('input[type=file]').set_input_files(upload(
+            'mini.csv','Дата;Сумма;Валюта;Описание\n10.11.2026;-123,45;RUB;Синтетическая выписка\n'))
+        expect(row).to_be_visible()
+        write_observed=[]
+        def observe_write(route):
+            if route.request.method=='POST' and any(
+                    op.get('kind')=='transaction' for op in route.request.post_data_json.get('operations', [])):
+                native_event('back_button_pressed')
+                expect(bank).to_be_visible()
+                expect(keep).not_to_be_visible()
+                write_observed.append(True)
+            route.continue_()
+        page.route('**/account/api/sync*', observe_write)
+        bank.locator('.statement-actions button').click()
+        expect(bank.locator('.statement-receipt')).to_be_visible()
+        assert write_observed==[True]
+        page.unroute('**/account/api/sync*', observe_write)
         native_event('back_button_pressed')
         expect(bank).to_have_count(0)
 
