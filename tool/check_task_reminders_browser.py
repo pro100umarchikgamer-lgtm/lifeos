@@ -24,7 +24,7 @@ OUT = Path('web_evidence/task-reminders')
 def main():
     OUT.mkdir(parents=True, exist_ok=True)
     checks = []
-    with synthetic_notification_api() as (push_status, receipts, _), fixture() as (origin, backend, actor, workspace), sync_playwright() as p:
+    with synthetic_notification_api() as (push_status, receipts, _writes, _worker_settings), fixture() as (origin, backend, actor, workspace), sync_playwright() as p:
         scenario_clock=[int(backend.clock())]
         backend.clock=lambda:scenario_clock[0]
         # Match the existing push acceptance: Headless Shell denies system
