@@ -3,6 +3,7 @@ on:
   workflow_call:
 permissions:
   contents: read
+  actions: read
 jobs:
   postgres:
     # Playwright 1.56 supports this image; ubuntu-latest now selects 26.04.
@@ -43,7 +44,22 @@ jobs:
               db.execute("CREATE ROLE lifeos_ci LOGIN NOSUPERUSER NOCREATEDB NOCREATEROLE NOREPLICATION PASSWORD 'synthetic-ci-only-password'")
               db.execute('GRANT CONNECT,CREATE ON DATABASE lifeos_test TO lifeos_ci')
           PY
+      - name: Verify completed checks for identical backend bytes
+        id: backend_evidence
+        env:
+          ULADIM_READ_API_TOKEN: ${{ github.token }}
+        run: python3 tool/verify_backend_evidence.py
+      - name: Install Android APK verification tools
+        if: steps.backend_evidence.outputs.reused != 'true'
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends default-jre-headless apksigner aapt
+          apksigner version
+          aapt version
       - name: Backend tests and two-account authorization evidence
+        if: steps.backend_evidence.outputs.reused != 'true'
+        env:
+          ULADIM_REQUIRE_APK_TOOLS: '1'
         run: python -m tool.run_security_audit --all
       - uses: subosito/flutter-action@v2
         with:
@@ -100,6 +116,14 @@ jobs:
           bash scripts/monitor.sh
       - name: Validate HTTPS proxy configuration
         run: docker run --rm -e LIFEOS_DOMAIN -e ACME_EMAIL -e ULADIM_SITE_DOMAIN=getuladim.space -e ULADIM_CONTROL_DOMAIN=control.getuladim.space -v "$PWD/deploy/Caddyfile:/etc/caddy/Caddyfile:ro" caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
+      - name: Validate Control publishing proxy configuration
+        run: >-
+          docker run --rm --network=none
+          -e LIFEOS_DOMAIN=api.example.test
+          -e ULADIM_SITE_DOMAIN=site.example.test
+          -e ULADIM_CONTROL_DOMAIN=control.example.test
+          -v "$PWD/deploy/hostinger/Caddyfile.control-platform:/etc/caddy/Caddyfile:ro"
+          caddy:2-alpine caddy validate --config /etc/caddy/Caddyfile --adapter caddyfile
       - name: Real PostgreSQL backup and restore into a second database
         env:
           PG_CONTAINER: ${{ job.services.postgres.id }}
@@ -125,7 +149,7 @@ jobs:
       - name: Install isolated browser acceptance tools
         run: |
           python -m pip install -r tool/web-requirements.txt
-          python -m playwright install --with-deps chromium
+          python -m playwright install chromium
       - name: Render public, customer and MFA staff workflows
         run: python -m tool.check_web_browser
       - name: Verify PWA synchronization, retry, locales and safe caching
@@ -137,8 +161,10 @@ jobs:
       - name: Verify exact finance, local statement import, lost responses and deduplication
         run: |
           node tool/check_money.js
+          node tool/check_statement_formats.cjs
           python tool/check_statement_build.py
           python -m tool.check_finance_browser
+          python -m tool.check_statement_browser
       - name: Verify opt-in Clarity against the same accounts and API
         run: ULADIM_DESIGN=clarity python -m tool.check_pwa_browser
       - name: Render the three design concepts on phone, tablet and desktop
