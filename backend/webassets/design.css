@@ -3754,14 +3754,14 @@ body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-ta
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-tasks .task-row{padding:3px 0;min-height:46px;border-color:var(--today-rule)}
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-tasks .task-actions{gap:8px 16px;margin:0;padding-top:3px;flex-wrap:wrap}
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-head{display:flex;align-items:baseline;justify-content:space-between;flex-wrap:wrap;gap:4px 12px;margin-block-end:10px}
-body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .today-money-row{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:4px 6px;border-block-start:1px solid var(--today-rule);padding:6px 0;margin:0}
-body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .today-money-row>div{display:grid;grid-column:auto;align-content:start;gap:2px;min-width:0;margin:0;background:none;border:0;padding:0}
+/* An exact amount sets the minimum width of its metric. Metrics can move to the next row. */
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .today-money-row{display:flex;flex-wrap:wrap;gap:4px 6px;border-block-start:1px solid var(--today-rule);padding:6px 0;margin:0}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .today-money-row>div{display:grid;flex:1 1 0;align-content:start;gap:2px 6px;min-inline-size:min-content;margin:0;background:none;border:0;padding:0}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .today-money-row>div>.small{font-size:11px;line-height:1.3}
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .money-display{font-size:13px;line-height:1.35}
-body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .money-number{white-space:normal;overflow-wrap:anywhere;max-width:100%}
-body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-money-currency{grid-column:1/-1;font-size:11px;font-weight:650;color:var(--ux-muted)}
-body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-money-labels{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px;padding-block-end:4px;color:var(--ux-muted);font-size:12px}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-money-currency{flex:0 0 100%;font-size:11px;font-weight:650;line-height:1.3;color:var(--ux-muted)}
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-money-currency~div .money-currency{display:none}
-body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-money-currency~div>.small{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .today-money-currency~div{display:flex;flex-wrap:wrap;align-items:baseline}
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .income .money-display{color:var(--income)}
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .expense .money-display{color:var(--expense)}
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-history{padding-inline:0;min-height:44px;justify-content:flex-start}

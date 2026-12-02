@@ -1636,11 +1636,6 @@ function summaries(container,month,transactions,currencies){
  if(!currencies.length){container.append(E('p',t('empty_money'),'empty'));return;}
  const multiple=currencies.length>1;
  const labels={income:t('income'),expense:t('expense'),total:t('web_today_net')};
- if(multiple){
-  const headings=E('div',undefined,'today-money-labels');headings.setAttribute('aria-hidden','true');
-  for(const label of Object.values(labels))headings.append(E('span',label));
-  container.append(headings);
- }
  for(const currency of currencies){
   const {income,expense}=financeTotals(transactions,currency);
   const row=E('div',undefined,'today-money-row');row.dataset.currency=currency;
