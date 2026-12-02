@@ -207,4 +207,31 @@ class TelegramFinanceTests(FinanceScenarios,pilot_tests.TelegramSQLiteTests):
 
 
 class TelegramFinancePostgresTests(FinanceScenarios,pilot_tests.TelegramPostgresTests):
-    pass
+    def test_device_and_session_revocation_share_preview_delivery_lock(self):
+        account = self.put_account('Synthetic wallet')
+        self.link()
+        self.pilot.finance.settings(self.authorized_actor(self.owner), {
+            'enabled':True,'mode':'quick','automatic':False,'default_account':account,
+        })
+        preview = self.pilot.process(self.update(2,'кофе 300 ₽'))
+        self.assertEqual(preview.kind,'finance_draft')
+        self.assertIn('Synthetic wallet',preview.description)
+
+        with self.backend.delivery_transaction(self.owner['id']) as db:
+            device = self.pilot._link_for_sender(db,SENDER)['device_id']
+            requests = (
+                ('devices/revoke',{'device_id':device,'password':pilot_tests.PASSWORD}),
+                ('logout-all',{'password':pilot_tests.PASSWORD}),
+                ('logout',{}),
+            )
+            for action,body in requests:
+                with self.subTest(action=action):
+                    self.assertEqual(self.request(self.owner,action,'POST',body),
+                                     (409,{'error':'privacy_delivery_busy'}))
+            self.assertIsNotNone(self.pilot._link_for_sender(db,SENDER))
+
+        action, body = requests[0]
+        self.assertEqual(self.request(self.owner,action,'POST',body),(200,{'revoked':True}))
+        sent = []
+        self.pilot.send_finance_preview(preview,sent.append)
+        self.assertEqual(sent,[])

@@ -128,7 +128,7 @@ class AccountSessions:
         from .service import identifier, require
         identifier(device_id)
         self.reserve_reauth(actor)
-        with self.transaction() as db:
+        with self.transaction(account_id=actor['id']) as db:
             self.reauthenticate(db, actor, password)
             require(db.execute('SELECT 1 FROM devices WHERE id=? AND user_id=?', (device_id, actor['id'])).fetchone() is not None, 'not_found', 404)
             self._revoke_device(db, actor['id'], device_id)
@@ -136,7 +136,7 @@ class AccountSessions:
 
     def revoke_all(self, actor, password):
         self.reserve_reauth(actor)
-        with self.transaction() as db:
+        with self.transaction(account_id=actor['id']) as db:
             self.reauthenticate(db, actor, password)
             self.revoke_all_in(db, actor['id'])
         return {'signed_out': True}

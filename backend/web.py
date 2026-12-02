@@ -289,7 +289,7 @@ class Web:
         if action == 'logout' and method == 'POST':
             if staff: self.control.logout(token)
             else:
-                with self.backend.transaction() as db:
+                with self.backend.transaction(account_id=actor['id']) as db:
                     row = db.execute('SELECT device_id FROM web_sessions WHERE hash=?', (token_hash(token),)).fetchone()
                     if row: self.backend._revoke_device(db, actor['id'], row['device_id'])
                     db.execute('DELETE FROM web_sessions WHERE hash=?', (token_hash(token),))

@@ -76,6 +76,22 @@ class RoutingScenarios:
         with self.backend.connect() as db:
             return db.execute('SELECT * FROM telegram_alert_queue ORDER BY next_attempt DESC LIMIT 1').fetchone()
 
+    def subscribe_browser(self, scheduler, timezone='UTC'):
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric import ec
+        from backend.web_push import b64
+
+        raw_cookie = self.credentials[self.owner['id']][0].split('=',1)[1]
+        actor = self.web.account(raw_cookie,'telegram-fixture')
+        receiver = ec.generate_private_key(ec.SECP256R1()).public_key()
+        subscription = {
+            'endpoint':'https://fcm.googleapis.com/fcm/send/synthetic-telegram-routing',
+            'keys':{'p256dh':b64(receiver.public_bytes(serialization.Encoding.X962,
+                                                           serialization.PublicFormat.UncompressedPoint)),
+                    'auth':b64(b'x'*16)},
+        }
+        scheduler.subscribe(actor,{'subscription':subscription,'timezone':timezone,'lead_minutes':15})
+
     def test_budget_enable_baselines_history_and_only_new_threshold_notifies(self):
         self.link()
         self.budget()
@@ -127,6 +143,26 @@ class RoutingScenarios:
         self.assertTrue(self.pilot.alerts.deliver(lambda *args:sent.append(args)))
         self.assertEqual(self.job()['state'],'cancelled')
         self.assertEqual(sent,[])
+
+    def test_browser_budget_push_rechecks_current_threshold_before_send(self):
+        self.link()
+        self.assertEqual(self.routes(finances='web')[0],200)
+        self.thresholds([50])
+        self.budget()
+        self.expense(7500)
+        sent = []
+        scheduler = WebPush(self.backend,transport=lambda *args:sent.append(True) or 201)
+        self.subscribe_browser(scheduler)
+        self.now += 1
+        scheduler.scan()
+        with self.backend.connect() as db:
+            self.assertEqual(db.execute('SELECT state FROM web_push_deliveries').fetchone()['state'],'queued')
+        self.thresholds([80])
+        self.assertTrue(scheduler.tick())
+        self.assertEqual(sent,[])
+        with self.backend.connect() as db:
+            job = db.execute('SELECT state,error_code FROM web_push_deliveries').fetchone()
+        self.assertEqual((job['state'],job['error_code']),('cancelled','event_changed'))
 
     def test_durable_claim_survives_unknown_send_and_erasure_clears_job(self):
         from backend.record_erasure import erase_in
@@ -211,26 +247,13 @@ class RoutingScenarios:
         self.assertEqual(len(Inbox(self.backend).list(self.owner)['notifications']),1)
 
     def test_both_channels_share_one_history_source(self):
-        from cryptography.hazmat.primitives import serialization
-        from cryptography.hazmat.primitives.asymmetric import ec
-        from backend.web_push import b64
+        from zoneinfo import ZoneInfo
 
         self.link()
         self.assertEqual(self.routes(calendar='both')[0],200)
-        raw_cookie = self.credentials[self.owner['id']][0].split('=',1)[1]
-        web_actor = self.web.account(raw_cookie,'telegram-fixture')
-        receiver = ec.generate_private_key(ec.SECP256R1()).public_key()
-        subscription = {
-            'endpoint':'https://fcm.googleapis.com/fcm/send/synthetic-telegram-routing',
-            'keys':{'p256dh':b64(receiver.public_bytes(serialization.Encoding.X962,
-                                                           serialization.PublicFormat.UncompressedPoint)),
-                    'auth':b64(b'x'*16)},
-        }
         sent=[]
         scheduler=WebPush(self.backend,transport=lambda *args:sent.append(args) or 201)
-        scheduler.prepare(web_actor)
-        scheduler.subscribe(web_actor,{'subscription':subscription,'timezone':'Asia/Tashkent','lead_minutes':15})
-        from zoneinfo import ZoneInfo
+        self.subscribe_browser(scheduler,timezone='Asia/Tashkent')
         self.event(16*60,device_zone=ZoneInfo('Asia/Tashkent'))
         self.now+=61
         self.assertTrue(scheduler.tick())

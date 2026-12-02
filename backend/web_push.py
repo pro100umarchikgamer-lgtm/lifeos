@@ -401,7 +401,7 @@ class WebPush:
         db.execute('UPDATE web_push_subscriptions SET enabled=0,secret=?,error_code=? WHERE id=?', (b'', reason, sid))
         db.execute("UPDATE web_push_deliveries SET state='cancelled',payload=?,error_code=? WHERE subscription_id=? AND state IN ('queued','sending')", (b'', reason, sid))
 
-    def _authorized(self, db, sub, job):
+    def _authorized(self, db, sub, job, *, recheck_budget=False):
         actor = self._active(db, sub['user_id'], sub['device_id'])
         require(sub['enabled'], 'disabled', 403)
         if job['event_id']:
@@ -411,10 +411,14 @@ class WebPush:
             if row['kind']=='budget':
                 from .budget_inbox import BudgetInbox
 
-                require(BudgetInbox(self.backend).settings(db,actor['id'])['budget_enabled'],'route_off',403)
+                budgets = BudgetInbox(self.backend)
+                require(budgets.settings(db,actor['id'])['budget_enabled'],'route_off',403)
                 space = self.backend._workspace(db,actor,row['workspace_id'])
                 require(row['revision']==job['event_revision'] and self.backend._readable(db,actor,space,row),
                         'event_changed',403)
+                if recheck_budget:
+                    _, reached = budgets.reached(db,actor,int(self.backend.clock()))
+                    require(any(budget['id']==row['id'] for budget, _, _ in reached.values()),'event_changed',403)
                 return
             if row['kind'] == 'task':
                 TaskReminders(self.backend).authorize_delivery(db, actor, row, job)
@@ -453,7 +457,12 @@ class WebPush:
                 current = db.execute("SELECT * FROM web_push_deliveries WHERE id=? AND state='sending' AND expires_at>?", (job['id'], int(self.backend.clock()))).fetchone()
                 current_sub = db.execute('SELECT * FROM web_push_subscriptions WHERE id=?', (sub['id'],)).fetchone()
                 if not current or not current_sub: return True
-                self._authorized(db, current_sub, current)
+                try:
+                    self._authorized(db, current_sub, current, recheck_budget=True)
+                except Failure as error:
+                    db.execute("UPDATE web_push_deliveries SET state='cancelled',payload=?,leased_until=0,error_code=? WHERE id=? AND state='sending'",
+                               (b'',error.code,job['id']))
+                    return True
                 code = self.transport(endpoint, encrypt_message(subscription, payload), headers)
         except Exception as error:
             # Provider errors can contain credentials or endpoints. Persist/log a
