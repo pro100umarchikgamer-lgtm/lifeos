@@ -21,6 +21,7 @@ JWKS = ISSUER + '/.well-known/jwks.json'
 FLOW = 'telegram-web'
 CALLBACK = '/account/api/telegram-login/callback'
 OPAQUE = re.compile(r'[A-Za-z0-9_-]{43}')
+BINDING = re.compile(r'(?:v[AP]\.[A-Za-z0-9_-]{40}|[A-Za-z0-9_-]{43})')
 
 
 class TelegramKeySet(jwt.PyJWKClient):
@@ -123,7 +124,7 @@ class TelegramLogin:
 
     def start(self, binding, agent, actor=None, body=None):
         require(self.enabled, 'not_found', 404)
-        require(isinstance(binding, str) and OPAQUE.fullmatch(binding), 'telegram_login_invalid',401)
+        require(isinstance(binding, str) and BINDING.fullmatch(binding), 'telegram_login_invalid',401)
         if actor:
             require(body.get('allow_signin') is True, 'telegram_login_consent_required', 400)
             self.backend.reserve_reauth(actor)
@@ -151,7 +152,7 @@ class TelegramLogin:
 
     def finish(self, state, code, agent, binding, cancelled=False):
         require(self.enabled, 'not_found', 404)
-        require(isinstance(state,str) and OPAQUE.fullmatch(state) and OPAQUE.fullmatch(binding), 'telegram_login_invalid',401)
+        require(isinstance(state,str) and OPAQUE.fullmatch(state) and BINDING.fullmatch(binding), 'telegram_login_invalid',401)
         with self.backend.transaction() as db:
             now=int(self.backend.clock())
             row=db.execute('SELECT * FROM oauth_challenges WHERE hash=? AND client=?',(token_hash(state),FLOW)).fetchone()
@@ -198,7 +199,19 @@ class TelegramLogin:
             uid=identity['user_id']
             user,factor=self.flow._principal(db,uid,False)
             require(user and user['verified'],'telegram_login_unlinked',401)
-            return self.flow.customer_in(db,uid,agent)
+            return self.flow.customer_in(db,uid,agent,scope='telegram',context=self._mfa_context())
+
+    def _mfa_context(self):
+        require(self.enabled, 'not_found', 404)
+        return token_hash(self.settings.telegram_login_client_id + '\0' + self.settings.telegram_login_client_secret)
+
+    def finish_mfa(self, challenge, code, agent):
+        def connected(db, uid):
+            return db.execute('SELECT 1 FROM telegram_login_identities WHERE client_id=? AND user_id=?',
+                              (self.settings.telegram_login_client_id, uid)).fetchone() is not None
+
+        return self.flow.finish(challenge, code, agent, scope='telegram',
+                                context=self._mfa_context(), authorize=connected)
 
     def unlink(self, actor, body):
         require(self.enabled, 'not_found',404)

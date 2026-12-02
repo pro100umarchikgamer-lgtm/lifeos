@@ -101,7 +101,7 @@ class PostgresBackend(Backend):
             if account_id:
                 db.execute('SELECT pg_advisory_lock(?)', (privacy_lock(account_id),))
                 locked = True
-            db.execute('BEGIN ISOLATION LEVEL READ COMMITTED')
+            self.begin_delivery_snapshot(db)
             yield db
             db.commit()
         except Exception:
@@ -111,6 +111,9 @@ class PostgresBackend(Backend):
             try:
                 if locked: db.execute('SELECT pg_advisory_unlock(?)', (privacy_lock(account_id),))
             finally: db.close()
+    def begin_delivery_snapshot(self, db):
+        db.execute('BEGIN ISOLATION LEVEL READ COMMITTED')
+
     @contextlib.contextmanager
     def privacy_guard(self, account_id):
         """Hold only the subject lock while durability acknowledgment runs."""

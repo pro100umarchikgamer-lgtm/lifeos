@@ -72,7 +72,7 @@ The native menu points to `/app?telegram=1&lang=<locale>`. It opens the ordinary
 | Viewport, safe area and close | Native insets are bounded visual hints. Back uses the app's dialog guards. | Native event simulation in Chromium and WebKit, keyboard geometry, safe areas, dirty editor Back and root close. |
 | Files opened outside the WebView | Explicit browser fallback for imports. The OS determines which browser opens links. | Verify outgoing URLs are same-origin and omit Telegram data and credentials. |
 
-The browser tests simulate Telegram window events and use loopback HTTPS. A real iPhone/iPad test remains necessary for the installed Telegram menu, Apple keyboard, native file/download UI and Safari selection. Browser-level 2FA and statement-save coverage uses the existing ULADIM suites. This pilot does not implement Telegram login, finance capture or notification delivery in chat.
+The browser tests simulate Telegram window events and use loopback HTTPS. A real iPhone/iPad test remains necessary for the installed Telegram menu, Apple keyboard, native file/download UI and Safari selection. Browser-level 2FA and statement-save coverage uses the existing ULADIM suites.
 
 ```sh
 python -m unittest backend.tests.test_telegram_pilot -v
@@ -86,8 +86,12 @@ For PostgreSQL test coverage, set `LIFEOS_TEST_DATABASE_URL` to an isolated data
 
 Telegram Login is a separate opt-in under **Profile → Security**. It is available
 only to an existing verified ULADIM account with a working ULADIM password.
-Connecting requires the password and the second factor when enabled. Sign-in
-through Telegram still completes ULADIM's second factor on accounts that use it.
+Connecting requires the password and the second factor when enabled. A
+Google-only account can set a password using **Forgot password?** with its
+existing verified email, then sign back in and connect Telegram. Telegram
+sign-in is available from the public **Sign in** page and from the Web app.
+When required, the Telegram MFA challenge is usable only with the active
+Telegram Login configuration.
 Disconnecting Telegram Login requires reauthentication, removes the provider
 association, and signs out the existing sessions.
 
@@ -125,8 +129,10 @@ currency. The amount is represented in exact minor units. Detailed capture
 continues through category, payment type, account and review. A draft expires
 after ten minutes. Resolving a button advances the draft once. Turning off
 capture or unlinking the chat discards it. The integration uses the regular
-private financial operation and Web sync. Telegram processes the messages the
-user sends and the draft preview shown to that same user.
+private financial operation and Web sync. Negated entries and entries for
+earlier periods do not create a draft or write to the ledger. The worker
+checks that the chat link and finance consent still apply before sending a
+preview. Telegram processes messages and previews in the connected chat.
 
 ## Notification delivery channels
 
@@ -139,11 +145,17 @@ Finance alerts also require the budget thresholds setting to be enabled.
 The existing scheduler creates one Inbox history entry per source. It can
 schedule a Telegram-only reminder without a browser subscription. The Telegram
 worker sends generic text and the ULADIM link, with no record names, amounts,
-dates or workspace IDs. Queued deliveries are rechecked against consent and
-record access. Failure retries are bounded by the original expiry. An unanswered
-provider request can yield one repeated notification if Telegram accepted the
-first request. Turning a category off cancels unsent Telegram alerts. Unlinking
-the chat removes any remaining queue and requires new consent for a new link.
+dates or workspace IDs. For calendar alerts sent to both channels, the
+Telegram scheduler uses the latest active browser subscription's time zone and
+lead time. Enabling Telegram budget alerts records already reached thresholds
+in history without sending them to the chat. Each queued budget delivery
+rechecks that same threshold against current accessible expenses. Turning a
+category off cancels unsent Telegram alerts. Unlinking the chat clears its
+queue. Permanently erasing a source record clears its queued deliveries.
+
+The worker records its send attempt before contacting Telegram. A confirmed
+429 can retry within the original expiry. A timeout or other unknown outcome
+ends the attempt to avoid sending a duplicate.
 
 On the VPS, use the exact accepted backend image for the worker. If Docker's
 default pools are exhausted, set an explicitly allocated, non-overlapping

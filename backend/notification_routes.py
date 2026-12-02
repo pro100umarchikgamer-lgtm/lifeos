@@ -61,6 +61,8 @@ class NotificationRoutes:
                     (uid,*(candidate[key] for key in CATEGORIES),now,now))
                 if consent:
                     db.execute('INSERT INTO telegram_alert_consents VALUES(?,?) ON CONFLICT(user_id) DO NOTHING',(uid,now))
+                    if candidate['finances'] in ('telegram','both') and (not opted_in or routes['finances'] not in ('telegram','both')):
+                        BudgetInbox(self.backend).baseline_telegram(db,actor,now)
                     for category in CATEGORIES:
                         if candidate[category] not in ('telegram','both'):
                             db.execute("UPDATE telegram_alert_queue SET state='cancelled' WHERE user_id=? AND category=? AND state='queued'",
@@ -86,31 +88,56 @@ class NotificationRoutes:
             current = db.execute('SELECT * FROM telegram_alert_queue WHERE '+clause,key).fetchone()
             if current is None:
                 return True
-            link = db.execute('SELECT * FROM telegram_pilot_links WHERE bot_id=? AND user_id=?',
-                              (self.pilot.bot_id,row['user_id'])).fetchone()
-            actor = self.pilot.active_chat_actor(db,link) if link else None
             now = int(self.backend.clock())
-            if (actor is None or current['expires_at']<=now or not allows(db,row['user_id'],row['category'],'telegram')
-                    or not self._source_available(db,actor,current)):
+            if current['next_attempt'] > now:
+                return True
+            if current['expires_at'] <= now:
                 db.execute("UPDATE telegram_alert_queue SET state='cancelled' WHERE "+clause,key)
                 return True
+
+            # Commit a terminal reservation before provider I/O. A crash or
+            # ambiguous result cannot leave a retryable job for another worker.
+            db.execute("UPDATE telegram_alert_queue SET state='failed',attempts=attempts+1 WHERE "+clause,key)
+            db.commit()
+            self.backend.begin_delivery_snapshot(db)
+            attempts = current['attempts'] + 1
+            claimed = "user_id=? AND category=? AND source_id=? AND occurrence=? AND state='failed' AND attempts=?"
+            claim = (*key,attempts)
+            if not db.execute('SELECT 1 FROM telegram_alert_queue WHERE '+claimed,claim).fetchone():
+                return True
+            link = db.execute('SELECT * FROM telegram_pilot_links WHERE bot_id=? AND user_id=?',
+                              (self.pilot.bot_id,current['user_id'])).fetchone()
+            actor = self.pilot.active_chat_actor(db,link) if link else None
+            now = int(self.backend.clock())
+            if (actor is None or current['expires_at']<=now or not allows(db,actor['id'],current['category'],'telegram')
+                    or not self._source_available(db,actor,current,now)):
+                db.execute("UPDATE telegram_alert_queue SET state='cancelled' WHERE "+claimed,claim)
+                return True
             from .telegram_worker import TransportError
+
             try:
-                send(link['sender_id'],link['locale'],row['category'])
+                send(link['sender_id'],link['locale'],current['category'])
             except TransportError as error:
                 if error.terminal:
                     raise
-                if error.category=='reply_unavailable' or current['attempts']>=3:
-                    db.execute("UPDATE telegram_alert_queue SET state='failed',attempts=attempts+1 WHERE "+clause,key)
-                else:
-                    wait = error.wait or min(300,30*2**current['attempts'])
-                    db.execute('UPDATE telegram_alert_queue SET next_attempt=?,attempts=attempts+1 WHERE '+clause,(now+wait,*key))
+                retry_at = int(self.backend.clock()) + max(1,error.wait)
+                if error.category == 'rate_limited' and attempts < 4 and retry_at < current['expires_at']:
+                    db.execute("UPDATE telegram_alert_queue SET state='queued',next_attempt=? WHERE "+claimed,
+                               (retry_at,*claim))
             else:
-                db.execute("UPDATE telegram_alert_queue SET state='sent',attempts=attempts+1 WHERE "+clause,key)
+                db.execute("UPDATE telegram_alert_queue SET state='sent' WHERE "+claimed,claim)
         return True
 
-    def _source_available(self, db, actor, job):
-        expected = {'tasks':'task','calendar':'event','finances':'budget'}[job['category']]
+    def _source_available(self, db, actor, job, now):
+        if job['category'] == 'finances':
+            # Old queue rows had only the budget UUID, which cannot prove
+            # a specific period and threshold. They cannot be delivered.
+            if job['source_id'].count(':') != 3:
+                return False
+            _, reached = BudgetInbox(self.backend).reached(db,actor,now)
+            source = reached.get(job['source_id'])
+            return bool(source and source[0]['revision'] == job['revision'])
+        expected = {'tasks':'task','calendar':'event'}[job['category']]
         row = db.execute('SELECT * FROM records WHERE id=? AND kind=? AND deleted=0',
                          (job['source_id'],expected)).fetchone()
         if row is None:
@@ -124,8 +151,6 @@ class NotificationRoutes:
                 if not self.backend._readable(db,actor,space,row):
                     return False
                 if row['revision']!=job['revision']:
-                    return False
-                if expected=='budget' and not BudgetInbox(self.backend).settings(db,actor['id'])['budget_enabled']:
                     return False
         except Failure:
             return False

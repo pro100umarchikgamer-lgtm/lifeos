@@ -232,11 +232,18 @@ class Web:
             return {'verified': True, 'sign_in_required': True}, headers
         if not staff and action == 'plans' and method == 'GET':
             with self.backend.connect() as db: return entitlements.catalog(db), headers
-        if not staff and action in ('telegram-login/start','telegram-login/complete') and method == 'POST':
-            require(not body and not env.get('QUERY_STRING'),'invalid_fields')
+        if not staff and method == 'POST' and action in ('telegram-login/start','telegram-login/complete','telegram-login/mfa'):
+            require(not env.get('QUERY_STRING'), 'invalid_fields')
+            if action.endswith('/mfa'):
+                require(set(body)=={'challenge','code'}, 'invalid_fields')
+                agent = env.get('HTTP_USER_AGENT', '')[:500]
+                result = self.telegram_login.finish_mfa(body['challenge'], body['code'], agent)
+                return self.customer_session(result, agent, headers, env)
             if action.endswith('/complete'):
+                require(not body,'invalid_fields')
                 return self.telegram_complete(env, headers)
-            return self.telegram_start(env, headers)
+            require(not body or body=={'surface':'account'}, 'invalid_fields')
+            return self.telegram_start(env, headers, surface=body.get('surface'))
         if not staff and action == 'notifications/receipt' and method == 'POST':
             # Exact same-origin POST above, authenticated by one expiring,
             # delivery-bound random token. The service worker has no CSRF token.
@@ -325,8 +332,10 @@ class Web:
         item=cookies.get('__Host-uladim_tg_'+name)
         return item.value if item and len(item.value)==43 else ''
 
-    def telegram_start(self, env, headers, actor=None, body=None):
-        binding=secrets.token_urlsafe(32)
+    def telegram_start(self, env, headers, actor=None, body=None, *, surface=None):
+        # The random binding still has 240 bits of entropy. Its prefix only
+        # selects one of the two built-in return surfaces.
+        binding=('vA.' if surface=='account' else 'vP.')+secrets.token_urlsafe(30)
         value=self.telegram_login.start(binding,env.get('HTTP_USER_AGENT','')[:500],actor,body)
         return value,headers+[self.telegram_cookie('binding',binding)]
 
@@ -348,7 +357,8 @@ class Web:
             db.execute('DELETE FROM oauth_web_results WHERE expires_at<=?',(now,))
             db.execute('INSERT INTO oauth_web_results VALUES(?,?,?,?,?)',
                        (token_hash(raw),token_hash(agent),token_hash(binding),payload,now+120))
-        return b'',headers+[('X-ULADIM-Status','303'),('Location','/app?telegramLogin=return'),
+        destination='/account' if binding.startswith('vA.') else '/app'
+        return b'',headers+[('X-ULADIM-Status','303'),('Location',destination+'?telegramLogin=return'),
                             self.telegram_cookie('result',raw)]
 
     def telegram_complete(self, env, headers):

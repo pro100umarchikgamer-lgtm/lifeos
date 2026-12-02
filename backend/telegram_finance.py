@@ -46,7 +46,7 @@ class TelegramFinance:
 
     def settings(self, actor, body=None):
         uid = actor['id']
-        with self.backend.transaction() as db:
+        with self.backend.transaction(account_id=uid if body is not None else None) as db:
             self.pilot._authorize_web(db, actor, int(self.backend.clock()))
             linked = db.execute('SELECT 1 FROM telegram_pilot_links WHERE user_id=? AND bot_id=?',
                                 (uid, self.pilot.bot_id)).fetchone()

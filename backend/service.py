@@ -102,6 +102,8 @@ class Backend(AccountSessions):
         finally: db.close()
     def delivery_transaction(self, account_id):
         return self.transaction(account_id=account_id)
+    def begin_delivery_snapshot(self, db):
+        db.execute('BEGIN IMMEDIATE')
     def privacy_guard(self, account_id):
         return contextlib.nullcontext()
     def _session(self,db,uid):

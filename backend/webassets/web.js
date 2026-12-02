@@ -6,7 +6,7 @@ if(staff){document.body.dataset.control='true';document.title='ULADIM Control';}
 const prefix=staff?'/control/api/':'/account/api/';
 let csrf='',viewEpoch=0;
 let controlNavigation=null,controlSection='dashboard',lastPublicConfig={};
-let authPacks={},authLanguage='ru',googleEnabled=false;
+let authPacks={},authLanguage='ru',googleEnabled=false,telegramEnabled=false;
 try{authLanguage=JSON.parse(localStorage.getItem('uladim-interface')||'{}').lang||'ru';}catch{}
 const languageQuery=staff?{language:authLanguage,invalid:false}:globalThis.UladimI18n.queryLanguage(location.search,authLanguage);
 authLanguage=languageQuery.language;
@@ -68,6 +68,25 @@ function focusAuthHeading(title,description){
  app.firstElementChild.replaceWith(brand);
 }
 
+const TELEGRAM_AUTH_COPY={
+ ru:['Войти через Telegram','Не удалось войти через Telegram. Проверьте подключение в настройках ULADIM.'],
+ en:['Sign in with Telegram','Could not sign in with Telegram. Check the connection in ULADIM settings.'],
+ 'uz-Latn':['Telegram orqali kirish','Telegram orqali kirib bo‘lmadi. ULADIM sozlamalaridagi ulanishni tekshiring.'],
+ 'uz-Cyrl':['Телеграм орқали кириш','Телеграм орқали кириб бўлмади. ULADIM созламаларидаги уланишни текширинг.']
+};
+const telegramAuthCopy=()=>TELEGRAM_AUTH_COPY[authLanguage]||TELEGRAM_AUTH_COPY.en;
+
+async function telegramLoginReturn(){
+ const url=new URL(location.href);url.searchParams.delete('telegramLogin');
+ history.replaceState(null,'',url.pathname+url.search+url.hash);
+ try{
+  const result=await api('telegram-login/complete',{});
+  if(result.error)throw new Error(telegramAuthCopy()[1]);
+  if(result.mfa_required){loginMfa(result.challenge,'telegram-login/mfa');return;}
+  csrf=result.csrf;await dashboard();
+ }catch{login();notice(telegramAuthCopy()[1]);}
+}
+
 function login(){
  if(staff){controlNavigation=null;stopControlPublishing();}
  document.body.dataset.auth='true';
@@ -80,11 +99,22 @@ function login(){
  });f.elements.email.autocomplete='username';
  if(!staff){
   f.querySelector('h2').remove();
-  if(googleEnabled){
+  if(googleEnabled||telegramEnabled){
    const divider=el('div',(globalThis.UladimI18n.copy("grp_5d6e50103a43",{ru:'или','uz-Latn':'yoki','uz-Cyrl':'ёки'}))[authLanguage]||'or','focus-login-divider');
    divider.setAttribute('aria-hidden','true');
    app.append(divider);
+  }
+  if(googleEnabled){
    action(tr('account_google_sign_in'),async()=>{const value=await api('google/start',{});location.assign(value.authorization_url);});
+   app.lastElementChild.classList.add('focus-login-google');
+  }
+  if(telegramEnabled){
+   action(telegramAuthCopy()[0],async()=>{
+    const value=await api('telegram-login/start',{surface:'account'});
+    const target=new URL(value.authorization_url);
+    if(target.origin!=='https://oauth.telegram.org'||target.pathname!=='/auth')throw new Error(telegramAuthCopy()[1]);
+    location.assign(target.href);
+   });
    app.lastElementChild.classList.add('focus-login-google');
   }
   const links=el('div',undefined,'focus-login-links');
@@ -100,10 +130,10 @@ function login(){
   app.append(focusLoginStory(el,authLanguage),panel);
  }
 }
-function loginMfa(challenge){
+function loginMfa(challenge,endpoint='login/mfa'){
  app.classList.remove('focus-login');
  heading(tr('account_mfa'),tr('web_mfa_hint'));
- const f=form('',[['code',tr('family_code'),'text']],tr('family_login'),async b=>{let r;try{r=await api('login/mfa',{challenge,code:b.code.trim()});}catch(e){if(e.code==='invalid_credentials')e.message=tr('web_mfa_hint');throw e;}finally{f.elements.code.value='';b.code='';}challenge='';csrf=r.csrf;app.classList.remove('auth');await dashboard();});
+ const f=form('',[['code',tr('family_code'),'text']],tr('family_login'),async b=>{let r;try{r=await api(endpoint,{challenge,code:b.code.trim()});}catch(e){if(e.code==='invalid_credentials')e.message=tr('web_mfa_hint');throw e;}finally{f.elements.code.value='';b.code='';}challenge='';csrf=r.csrf;app.classList.remove('auth');await dashboard();});
  f.elements.code.autocomplete='one-time-code';f.elements.code.spellcheck=false;f.elements.code.focus();action(tr('cancel'),()=>{challenge='';login();});
 }
 
@@ -289,6 +319,7 @@ async function renderPublicPage(config={}) {
  publicExperience.configure(config.public_legal);
  const path=location.pathname;
  if(path==='/account') {
+  if(new URLSearchParams(location.search).get('telegramLogin')==='return'){await telegramLoginReturn();return;}
   try{await dashboard();}catch(e){if(e.code==='unauthorized'||e.code==='staff_unauthorized')login();else throw e;}
   return;
  }
@@ -368,6 +399,7 @@ async function renderPublicPage(config={}) {
   }else{
    const config=await api('config');
    googleEnabled=Boolean(config.google_enabled);
+   telegramEnabled=Boolean(config.telegram_login_enabled);
    await publicPage(config);
   }
  }catch(e){heading(globalThis.UladimI18n.text("literal_209cd070147d",{},"Не удалось загрузить"));notice(e.message);}

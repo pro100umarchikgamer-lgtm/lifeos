@@ -101,6 +101,7 @@ class Reply:
     callback_id: str = ''
     description: str = ''
     buttons: tuple = ()
+    finance_preview: tuple | None = None
 
 
 class TelegramPilot:
@@ -352,6 +353,21 @@ class TelegramPilot:
             return 'help', locale
         return self._capture(db, message, link, argument if command == '/task' else message.text), locale
 
+    def send_finance_preview(self, reply, send):
+        if reply.finance_preview is None:
+            return
+        uid, device, digest, callback = reply.finance_preview
+        # Same subject lock as Web disconnect, removal, and finance opt-out.
+        # Hold it through Telegram accepting the message, without the PG
+        # ordered mutation lock over the network.
+        with self.backend.delivery_transaction(uid) as db:
+            link = self._link_for_sender(db, reply.chat_id)
+            if not link or (link['user_id'], link['device_id']) != (uid, device):
+                return
+            current = self.finance.present(db, link, digest, reply.locale, callback=callback)
+            if current is not None and current == (reply.description, reply.buttons):
+                send(reply)
+
     def process(self, update):
         if not self.settings.telegram_pilot_ready():
             return None
@@ -364,9 +380,18 @@ class TelegramPilot:
         sender = (message or callback).sender
         receipt_digest = (self._message_digest(message) if message
                           else self._mac('callback',sender,callback.query_id).hex())
-        # One lock covers permission checks, changing steps, and canonical write.
-        # Telegram I/O is done by the worker after this transaction has committed.
-        with self.backend.transaction() as db:
+        disconnecting = message and message.text.split(maxsplit=1)[:1] == ['/disconnect']
+        disconnect_link = None
+        if disconnecting:
+            with self.backend.connect() as db:
+                disconnect_link = self._link_for_sender(db, sender)
+        # Acquire the subject lock before the ordered mutation lock for chat
+        # disconnect too. Never apply an old snapshot to a replacement link.
+        with self.backend.transaction(account_id=disconnect_link['user_id'] if disconnect_link else None) as db:
+            if disconnecting:
+                current = self._link_for_sender(db, sender)
+                if (current['device_id'] if current else None) != (disconnect_link['device_id'] if disconnect_link else None):
+                    return None
             now = int(self.backend.clock())
             previous = db.execute('SELECT reply,locale FROM telegram_pilot_receipts WHERE digest=?',
                                   (receipt_digest,)).fetchone()
@@ -383,12 +408,14 @@ class TelegramPilot:
             code = self._replay_code(db, message, now) if kind=='code' and message else ''
             if kind=='code' and not code:
                 kind = 'invite_invalid'
-            presentation = None
+            presentation, preview = None, None
             if kind=='finance_draft':
                 link = self._link_for_sender(db,sender)
                 if link:
                     presentation = self.finance.present(db,link,receipt_digest,locale,callback=bool(callback))
-                if not presentation:
+                if presentation:
+                    preview = (link['user_id'],link['device_id'],receipt_digest,bool(callback))
+                else:
                     kind = 'finance_expired'
             description, buttons = presentation or ('', ())
-            return Reply(sender,kind,locale,code,callback.query_id if callback else '',description,buttons)
+            return Reply(sender,kind,locale,code,callback.query_id if callback else '',description,buttons,preview)

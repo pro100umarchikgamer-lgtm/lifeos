@@ -703,9 +703,9 @@ async function beginGoogle(invitation,{fromSignup=false}={}){
  location.assign(result.authorization_url);
 }
 const TELEGRAM_LOGIN_COPY={
- ru:{title:'Вход через Telegram',signIn:'Войти через Telegram',external:'Войти через Telegram в браузере',consent:'Разрешить использовать этот Telegram-аккаунт для входа в ULADIM',link:'Подключить вход',unlink:'Отключить вход',password:'Сначала установите пароль в ULADIM. Он останется способом восстановления.',help:'Подключение входа отдельно от задач в чате.',linked:'Вход через Telegram подключён.',error:'Не удалось подтвердить вход через Telegram. Проверьте подключение в настройках ULADIM.'},
- en:{title:'Telegram sign-in',signIn:'Sign in with Telegram',external:'Sign in with Telegram in your browser',consent:'Allow this Telegram account to sign in to ULADIM',link:'Connect sign-in',unlink:'Disconnect sign-in',password:'Set a ULADIM password first. It remains your recovery method.',help:'Sign-in is separate from task capture in chat.',linked:'Telegram sign-in is connected.',error:'Could not confirm Telegram sign-in. Check the connection in ULADIM settings.'},
- 'uz-Latn':{title:'Telegram orqali kirish',signIn:'Telegram orqali kirish',external:'Brauzerda Telegram orqali kirish',consent:'Bu Telegram hisobi orqali ULADIMga kirishga ruxsat berish',link:'Kirishni ulash',unlink:'Kirishni uzish',password:'Avval ULADIM parolini belgilang. U tiklash usuli bo‘lib qoladi.',help:'Kirish chatdan vazifa yozishdan alohida.',linked:'Telegram orqali kirish ulandi.',error:'Telegram orqali kirish tasdiqlanmadi. ULADIM sozlamalaridagi ulanishni tekshiring.'}
+ ru:{title:'Вход через Telegram',signIn:'Войти через Telegram',external:'Войти через Telegram в браузере',consent:'Разрешить использовать этот Telegram-аккаунт для входа в ULADIM',link:'Подключить вход',unlink:'Отключить вход',password:'Для подключения входа через Telegram сначала установите пароль. Выберите «Забыли пароль?» и используйте ту же почту, с которой входите через Google.',help:'Подключение входа отдельно от задач в чате.',linked:'Вход через Telegram подключён.',error:'Не удалось подтвердить вход через Telegram. Проверьте подключение в настройках ULADIM.'},
+ en:{title:'Telegram sign-in',signIn:'Sign in with Telegram',external:'Sign in with Telegram in your browser',consent:'Allow this Telegram account to sign in to ULADIM',link:'Connect sign-in',unlink:'Disconnect sign-in',password:'Set a password before connecting Telegram sign-in. Choose “Forgot password?” and enter the email you use for Google sign-in.',help:'Sign-in is separate from task capture in chat.',linked:'Telegram sign-in is connected.',error:'Could not confirm Telegram sign-in. Check the connection in ULADIM settings.'},
+ 'uz-Latn':{title:'Telegram orqali kirish',signIn:'Telegram orqali kirish',external:'Brauzerda Telegram orqali kirish',consent:'Bu Telegram hisobi orqali ULADIMga kirishga ruxsat berish',link:'Kirishni ulash',unlink:'Kirishni uzish',password:'Telegram orqali kirishni ulashdan oldin parol belgilang. «Parolni unutdingizmi?» tugmasini bosing va Google orqali kirishda ishlatgan emailingizni kiriting.',help:'Kirish chatdan vazifa yozishdan alohida.',linked:'Telegram orqali kirish ulandi.',error:'Telegram orqali kirish tasdiqlanmadi. ULADIM sozlamalaridagi ulanishni tekshiring.'}
 };
 const telegramLoginCopy=()=>TELEGRAM_LOGIN_COPY[state.lang]||TELEGRAM_LOGIN_COPY.en;
 async function beginTelegram(credentials){
@@ -723,7 +723,7 @@ async function telegramReturn(){
   try{await start();}catch(error){if(error.code!=='unauthorized')throw error;login();}
   toast(telegramLoginCopy().error);return;
  }
- if(result.mfa_required){login();mfaStep(result.challenge);return;}
+ if(result.mfa_required){login();mfaStep(result.challenge,'telegram-login/mfa');return;}
  await start();
  if(result.linked){openSettings('security');toast(telegramLoginCopy().linked);}
 }
@@ -787,9 +787,9 @@ async function googleReturn(){
  if(result.linked){state.tab='account';state.settingsTab='security';}
  await start();if(result.linked)toast(t('account_done'));
 }
-function mfaStep(challenge){
+function mfaStep(challenge,endpoint='login/mfa'){
  root.replaceChildren();const m=E('main',undefined,'login');append(m,E('a','ULADIM','brand'),E('h1',t('account_mfa')),E('p',t('web_mfa_hint')));root.append(m);
- form(m,'',f=>({code:input(f,'code',t('family_code'))}),async v=>{let r;try{r=await call('login/mfa',{challenge,code:v.code.value.trim()});}catch(error){if(error.code==='invalid_credentials')error.code='mfa_invalid';throw error;}finally{v.code.value='';}challenge='';state.csrf=r.csrf;await start();},t('family_login'));
+ form(m,'',f=>({code:input(f,'code',t('family_code'))}),async v=>{let r;try{r=await call(endpoint,{challenge,code:v.code.value.trim()});}catch(error){if(error.code==='invalid_credentials')error.code='mfa_invalid';throw error;}finally{v.code.value='';}challenge='';state.csrf=r.csrf;await start();},t('family_login'));
  m.append(button(t('cancel'),()=>{challenge='';login();}));m.querySelector('input').focus();
 }
 
@@ -2253,16 +2253,16 @@ async function notificationPage(content){
  }catch(error){if(!active())return;status.textContent=copy.error;failure(error);controls.append(button(copy.retry,()=>openSettings('notifications'),'secondary'));}
 }
 const TELEGRAM_SETTINGS_COPY={
- ru:{intro:'Отправьте текст боту Telegram, чтобы создать задачу в личном пространстве.',privacy:'Telegram обрабатывает сообщения боту. ULADIM использует идентификатор чата и текст для записи задачи.',connect:'Создать ссылку',open:'Открыть Telegram',hint:'Откройте бота и введите здесь полученный 8-значный код. Ссылка действует 10 минут.',confirm:'Подтвердить подключение',linked:'Telegram подключён. Отправьте текст или /task. Чтобы отключить связь из чата, отправьте /disconnect.',disconnect:'Отключить Telegram',invalid:'Код неверен или устарел. Проверьте его или создайте новую ссылку.'},
- en:{intro:'Send text to the Telegram bot to create a task in your personal workspace.',privacy:'Telegram processes messages to the bot. ULADIM uses your chat ID and message to save the task.',connect:'Create link',open:'Open Telegram',hint:'Open the bot and enter the 8-digit code here. The link expires in 10 minutes.',confirm:'Confirm connection',linked:'Telegram is connected. Send text or /task. Use /disconnect to unlink from the chat.',disconnect:'Disconnect Telegram',invalid:'The code is incorrect or expired. Check it or create a new link.'},
- 'uz-Latn':{intro:'Shaxsiy makonda vazifa yaratish uchun Telegram botiga matn yuboring.',privacy:'Telegram botga yuborilgan xabarlarni qayta ishlaydi. ULADIM chat identifikatori va matndan vazifa yaratishda foydalanadi.',connect:'Havola yaratish',open:'Telegramni ochish',hint:'Botni oching va olingan 8 xonali kodni shu yerga kiriting. Havola 10 daqiqa amal qiladi.',confirm:'Ulanishni tasdiqlash',linked:'Telegram ulandi. Matn yoki /task yuboring. Chatdan uzish uchun /disconnect yuboring.',disconnect:'Telegramni uzish',invalid:'Kod xato yoki muddati tugagan. Kodni tekshiring yoki yangi havola yarating.'}
+ ru:{intro:'Отправьте текст боту Telegram, чтобы создать задачу в личном пространстве.',privacy:'Telegram обрабатывает сообщения боту. ULADIM использует идентификатор чата и текст для записи задачи.',connect:'Создать ссылку',open:'Открыть Telegram',hint:'Откройте бота и введите здесь полученный 8-значный код. Ссылка действует 10 минут.',confirm:'Подтвердить подключение',linked:'Telegram подключён. Чтобы отключить связь из чата, отправьте /disconnect.',disconnect:'Отключить Telegram',invalid:'Код неверен или устарел. Проверьте его или создайте новую ссылку.'},
+ en:{intro:'Send text to the Telegram bot to create a task in your personal workspace.',privacy:'Telegram processes messages to the bot. ULADIM uses your chat ID and message to save the task.',connect:'Create link',open:'Open Telegram',hint:'Open the bot and enter the 8-digit code here. The link expires in 10 minutes.',confirm:'Confirm connection',linked:'Telegram is connected. Use /disconnect to unlink from the chat.',disconnect:'Disconnect Telegram',invalid:'The code is incorrect or expired. Check it or create a new link.'},
+ 'uz-Latn':{intro:'Shaxsiy makonda vazifa yaratish uchun Telegram botiga matn yuboring.',privacy:'Telegram botga yuborilgan xabarlarni qayta ishlaydi. ULADIM chat identifikatori va matndan vazifa yaratishda foydalanadi.',connect:'Havola yaratish',open:'Telegramni ochish',hint:'Botni oching va olingan 8 xonali kodni shu yerga kiriting. Havola 10 daqiqa amal qiladi.',confirm:'Ulanishni tasdiqlash',linked:'Telegram ulandi. Chatdan uzish uchun /disconnect yuboring.',disconnect:'Telegramni uzish',invalid:'Kod xato yoki muddati tugagan. Kodni tekshiring yoki yangi havola yarating.'}
 };
 const TELEGRAM_FINANCE_COPY={
  ru:{title:'Финансы в Telegram',enable:'Разрешить запись финансов из чата',mode:'Режим записи',quick:'Быстрый',detailed:'Подробный',primary:'Основной личный счёт',auto:'Сохранять однозначные операции сразу',payment:'Варианты оплаты',skip:'Не предлагать',cash:'Наличные',card:'Карта',hint:'Telegram обрабатывает введённые суммы и описания. Чтобы создать задачу после включения финансов, начните сообщение с /task.',empty:'Создайте личный счёт или проверьте настройки личного пространства.',saved:'Настройки записи финансов сохранены.'},
  en:{title:'Finances in Telegram',enable:'Allow finance capture from chat',mode:'Capture mode',quick:'Quick',detailed:'Detailed',primary:'Default personal account',auto:'Save unambiguous entries immediately',payment:'Payment options',skip:'Do not offer',cash:'Cash',card:'Card',hint:'Telegram processes amounts and memos you send in chat. Once enabled, start task messages with /task.',empty:'Create a personal account or check your personal workspace.',saved:'Finance capture settings saved.'},
  'uz-Latn':{title:'Telegramda moliya',enable:'Chatdan moliyaviy yozuvga ruxsat berish',mode:'Yozuv rejimi',quick:'Tezkor',detailed:'Batafsil',primary:'Asosiy shaxsiy hisob',auto:'Aniq amallarni darhol saqlash',payment:'To‘lov usullari',skip:'Taklif qilinmasin',cash:'Naqd pul',card:'Karta',hint:'Telegram chatdagi summa va izohlarni qayta ishlaydi. Moliyani yoqqach, vazifa yozish uchun /task bilan boshlang.',empty:'Shaxsiy hisob yarating yoki shaxsiy makon sozlamalarini tekshiring.',saved:'Moliyaviy yozuv sozlamalari saqlandi.'}
 };
-async function telegramFinanceSettings(parent){
+async function telegramFinanceSettings(parent,onEnabled){
  const copy=TELEGRAM_FINANCE_COPY[state.lang]||TELEGRAM_FINANCE_COPY.en;
  const panel=E('section',undefined,'telegram-finance-settings');
  panel.append(E('h3',copy.title),E('p',copy.hint,'small'));
@@ -2270,10 +2270,11 @@ async function telegramFinanceSettings(parent){
  try{
   const value=await call('telegram/finance');
   if(!panel.isConnected)return;
+  onEnabled(value.enabled);
   if(!value.accounts.length){
    fields.append(E('p',copy.empty,'small'));
    if(value.enabled)fields.append(button(t('disable'),async()=>{
-    await call('telegram/finance',{enabled:false});panel.remove();return telegramFinanceSettings(parent);
+    await call('telegram/finance',{enabled:false});panel.remove();return telegramFinanceSettings(parent,onEnabled);
    },'secondary'));
    return;
   }
@@ -2300,7 +2301,7 @@ async function telegramFinanceSettings(parent){
    if(body.enabled)Object.assign(body,{mode:controls.mode.value,automatic:controls.auto.checked,
     default_account:controls.primary.value||null,timezone:Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC',
     payment_accounts:Object.fromEntries(controls.methods.filter(([,choice])=>choice.value).map(([id,choice])=>[id,choice.value]))});
-   await call('telegram/finance',body);toast(copy.saved);
+   const value=await call('telegram/finance',body);onEnabled(value.enabled);toast(copy.saved);
   },t('save'));
  }catch(error){
   if(panel.isConnected)fields.append(E('p',errorText(error),'small'));
@@ -2340,20 +2341,31 @@ async function telegramAlertSettings(parent){
 
 async function telegramPanel(content){
  const copy=TELEGRAM_SETTINGS_COPY[state.lang]||TELEGRAM_SETTINGS_COPY.en,epoch=privateEpoch;
+ const taskHint=({
+  ru:'Обычный текст идёт в финансы. Для задачи начните сообщение с /task.',
+  en:'Plain text goes to finances. Start a task message with /task.',
+  'uz-Latn':'Oddiy matn moliyaga yuboriladi. Vazifa uchun xabarni /task bilan boshlang.',
+  'uz-Cyrl':'Оддий матн молияга юборилади. Вазифа учун хабарни /task билан бошланг.'
+ })[state.lang]||'Plain text goes to finances. Start a task message with /task.';
+ const intro=E('p',copy.intro);
  const panel=card('Telegram');panel.classList.add('notification-panel','telegram-settings');
  const controls=E('div'),channels=E('div'),status=E('p',t('web_loading'),'small');status.setAttribute('role','status');
- append(panel,E('p',copy.intro),E('p',copy.privacy,'small'),status,controls,channels);
+ append(panel,intro,E('p',copy.privacy,'small'),status,controls,channels);
  content.append(panel);
  const active=()=>epoch===privateEpoch&&panel.isConnected&&state.tab==='account'&&state.settingsTab==='notifications';
  function draw(value,focus=false){
   if(!active())return;
+  intro.textContent=copy.intro;
   controls.replaceChildren();channels.replaceChildren();telegramAlertSettings(channels);
   status.textContent=value.state==='linked'?copy.linked:'';
   const actions=E('div',undefined,'notification-actions');
   if(value.state==='linked'){
    const disconnect=button(copy.disconnect,async()=>draw(await call('telegram/disconnect',{}),true),'secondary');
    actions.append(disconnect);controls.append(actions);
-   telegramFinanceSettings(controls);
+   telegramFinanceSettings(controls,enabled=>{
+    if(!active()||!disconnect.isConnected)return;
+    intro.textContent=enabled?taskHint:copy.intro;
+   });
    if(focus)disconnect.focus();
    return;
   }

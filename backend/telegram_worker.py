@@ -240,6 +240,12 @@ class Poller:
         })
 
     def _send(self, reply):
+        if reply.kind == 'finance_draft':
+            self.pilot.send_finance_preview(reply, self._send_message)
+            return
+        self._send_message(reply)
+
+    def _send_message(self, reply):
         if reply.callback_id:
             try:
                 self.api.call('answerCallbackQuery', {'callback_query_id':reply.callback_id})

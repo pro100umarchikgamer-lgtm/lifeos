@@ -23,10 +23,10 @@ class RoutingScenarios:
         body = {'telegram_opt_in':opt_in,'routes':{'tasks':tasks,'calendar':calendar,'finances':finances}}
         return self.request(self.owner,'telegram/alert-routes','POST',body)
 
-    def event(self, after):
-        at = datetime.fromtimestamp(self.now+after,timezone.utc).replace(tzinfo=None).isoformat()
+    def event(self, after, device_zone=None):
+        at = datetime.fromtimestamp(self.now+after,device_zone or timezone.utc).replace(tzinfo=None).isoformat()
         return self.record('event',{'title':'Never send this title','schedule':{
-            'localStart':at,'timezone':'UTC','allDay':False,'repeat':'none','interval':1,'until':None}})
+            'localStart':at,'timezone':'device' if device_zone else 'UTC','allDay':False,'repeat':'none','interval':1,'until':None}})
 
     def test_telegram_only_scheduler_and_cancellation_keep_inbox(self):
         self.assertEqual(self.routes()[0],403)
@@ -58,15 +58,144 @@ class RoutingScenarios:
         self.link(number=4)
         self.assertFalse(self.request(self.owner,'telegram/alert-routes')[1]['telegram_opt_in'])
 
+    def budget(self):
+        return self.record('budget',{'name':'Never send this budget','currency':'RUB','period':'month',
+                   'limit_minor':10000,'start_on':'2027-01-01','end_on':None,'rollover':'none','participants':[]})
+
+    def expense(self, amount):
+        return self.record('transaction',{'kind':'expense','currency':'RUB','amount_minor':amount,
+                   'date':'2027-01-15','label':'Never send this memo','account_id':None})
+
+    def thresholds(self, thresholds, enabled=True):
+        with self.backend.transaction() as db:
+            BudgetInbox(self.backend).settings(db,self.owner['id'],{
+                'budget_enabled':enabled,'budget_thresholds':thresholds,
+            })
+
+    def job(self):
+        with self.backend.connect() as db:
+            return db.execute('SELECT * FROM telegram_alert_queue ORDER BY next_attempt DESC LIMIT 1').fetchone()
+
+    def test_budget_enable_baselines_history_and_only_new_threshold_notifies(self):
+        self.link()
+        self.budget()
+        self.expense(7500)
+        self.thresholds([50,80])
+        self.assertEqual(self.routes()[0],200)
+        self.assertIsNone(self.job())
+        self.assertEqual(len(Inbox(self.backend).list(self.owner)['notifications']),1)
+        self.expense(1000)
+        self.now += 301
+        WebPush(self.backend).scan()
+        self.assertTrue(self.job()['source_id'].endswith(':80'))
+        sent=[]
+        self.assertTrue(self.pilot.alerts.deliver(lambda *args:sent.append(args)))
+        self.assertEqual(len(sent),1)
+
+    def test_budget_off_then_on_baselines_at_enable(self):
+        self.link()
+        self.assertEqual(self.routes()[0],200)
+        self.budget()
+        self.expense(7500)
+        self.thresholds([50,80])
+        self.now += 301
+        WebPush(self.backend).scan()
+        self.assertIsNone(self.job())
+
+    def test_budget_removed_threshold_or_erased_expense_cancels_queued_delivery(self):
+        from backend.record_erasure import erase_in
+
+        self.link()
+        self.assertEqual(self.routes()[0],200)
+        self.thresholds([50])
+        self.budget()
+        expense = self.expense(7500)
+        self.now += 1
+        WebPush(self.backend).scan()
+        self.assertEqual(self.job()['state'],'queued')
+        self.thresholds([80])
+        sent=[]
+        self.assertTrue(self.pilot.alerts.deliver(lambda *args:sent.append(args)))
+        self.assertEqual(self.job()['state'],'cancelled')
+        self.assertEqual(sent,[])
+        self.thresholds([50,70])
+        self.now += 301
+        WebPush(self.backend).scan()
+        self.assertEqual(self.job()['state'],'queued')
+        with self.backend.transaction() as db:
+            erase_in(self.backend,db,expense,self.now)
+        self.assertTrue(self.pilot.alerts.deliver(lambda *args:sent.append(args)))
+        self.assertEqual(self.job()['state'],'cancelled')
+        self.assertEqual(sent,[])
+
+    def test_durable_claim_survives_unknown_send_and_erasure_clears_job(self):
+        from backend.record_erasure import erase_in
+
+        self.link()
+        self.assertEqual(self.routes()[0],200)
+        self.thresholds([50])
+        budget = self.budget()
+        self.expense(7500)
+        self.now += 1
+        WebPush(self.backend).scan()
+        calls = []
+        def connection_lost(*args):
+            calls.append(args)
+            # A separate database connection sees the claim before provider I/O.
+            self.assertEqual(self.job()['attempts'],1)
+            self.assertNotEqual(self.job()['state'],'queued')
+            raise TransportError('network_or_protocol')
+        self.assertTrue(self.pilot.alerts.deliver(connection_lost))
+        self.now += 600
+        self.assertFalse(self.pilot.alerts.deliver(connection_lost))
+        self.assertEqual(len(calls),1)
+        with self.backend.transaction() as db:
+            erase_in(self.backend,db,budget,self.now)
+        self.assertIsNone(self.job())
+
+    def test_confirmed_rate_limit_retries_once_scheduled_within_original_expiry(self):
+        self.link()
+        self.assertEqual(self.routes()[0],200)
+        self.event(60)
+        self.now += 61
+        WebPush(self.backend).scan()
+        expiry = self.job()['expires_at']
+        attempts = []
+        def send(*args):
+            attempts.append(args)
+            if len(attempts)==1:
+                raise TransportError('rate_limited',wait=12)
+        self.assertTrue(self.pilot.alerts.deliver(send))
+        self.assertEqual(self.job()['state'],'queued')
+        self.assertEqual(self.job()['expires_at'],expiry)
+        self.assertFalse(self.pilot.alerts.deliver(send))
+        self.now += 12
+        self.assertTrue(self.pilot.alerts.deliver(send))
+        self.assertEqual(self.job()['state'],'sent')
+        self.assertEqual(self.job()['attempts'],2)
+        self.assertFalse(self.pilot.alerts.deliver(send))
+
+    def test_rate_limit_does_not_reschedule_past_expiry(self):
+        self.link()
+        self.assertEqual(self.routes()[0],200)
+        self.event(60)
+        self.now += 61
+        WebPush(self.backend).scan()
+        expiry = self.job()['expires_at']
+        self.now = expiry - 5
+        def rate_limit(*args):
+            raise TransportError('rate_limited',wait=6)
+        self.assertTrue(self.pilot.alerts.deliver(rate_limit))
+        self.assertEqual(self.job()['expires_at'],expiry)
+        self.assertNotEqual(self.job()['state'],'queued')
+        self.assertFalse(self.pilot.alerts.deliver(rate_limit))
+
     def test_budget_source_is_scheduled_and_chat_send_is_neutral(self):
         self.link()
         self.assertEqual(self.routes(tasks='web',calendar='off',finances='telegram')[0],200)
-        self.record('budget',{'name':'Never send this budget','currency':'RUB','period':'month',
-                    'limit_minor':10000,'start_on':'2027-01-01','end_on':None,'rollover':'none','participants':[]})
-        self.record('transaction',{'kind':'expense','currency':'RUB','amount_minor':7500,
-                    'date':'2027-01-15','label':'Never send this memo','account_id':None})
-        with self.backend.transaction() as db:
-            BudgetInbox(self.backend).settings(db,self.owner['id'],{'budget_enabled':True,'budget_thresholds':[50,80]})
+        self.thresholds([50,80])
+        self.budget()
+        self.expense(7500)
         self.now += 2
         WebPush(self.backend).scan()
         sent = []
@@ -100,9 +229,10 @@ class RoutingScenarios:
         sent=[]
         scheduler=WebPush(self.backend,transport=lambda *args:sent.append(args) or 201)
         scheduler.prepare(web_actor)
-        scheduler.subscribe(web_actor,{'subscription':subscription,'timezone':'UTC','lead_minutes':15})
-        self.event(16*60)
-        self.now+=16*60+1
+        scheduler.subscribe(web_actor,{'subscription':subscription,'timezone':'Asia/Tashkent','lead_minutes':15})
+        from zoneinfo import ZoneInfo
+        self.event(16*60,device_zone=ZoneInfo('Asia/Tashkent'))
+        self.now+=61
         self.assertTrue(scheduler.tick())
         self.assertEqual(len(sent),1)
         telegram=[]

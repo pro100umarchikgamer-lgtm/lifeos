@@ -3,12 +3,16 @@ import argparse
 from dataclasses import replace
 from html import escape
 import os
-from urllib.parse import parse_qs, urlsplit
+from types import SimpleNamespace
+from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest.mock import patch
 
 from playwright.sync_api import expect, sync_playwright
 
+from backend.control import totp
+from backend.customer_mfa import CustomerMFA
 from backend.production import Application
+from backend.telegram_login import ISSUER
 from backend.telegram_pilot import TelegramPilot
 from tool.check_web_platform import fixture, PASSWORD
 from tool.check_web_personal_import import upload
@@ -34,6 +38,7 @@ def main():
     parser.add_argument('--engine', choices=('chromium', 'webkit'), default='chromium')
     args = parser.parse_args()
     configuration = {}
+    oidc_claims = {}
 
     def configured(backend, settings):
         with backend.connect() as db:
@@ -42,7 +47,10 @@ def main():
             settings, telegram_pilot_enabled=True, telegram_pilot_bot=BOT, telegram_pilot_bot_id=1_101_011_001, telegram_pilot_allowlist=(uid,),
             google_client_id='synthetic-fixture.apps.googleusercontent.com', google_client_secret='synthetic-unused',
             telegram_login_client_id='1234567890', telegram_login_client_secret='synthetic-oidc-unused')
-        return Application(backend, configuration['value'])
+        app = Application(backend, configuration['value'])
+        app.web.telegram_login.verifier = SimpleNamespace(exchange=lambda *_:'synthetic-token',
+                                                           verify=lambda *_:dict(oidc_claims))
+        return app
 
     with patch('tool.check_web_platform.Application', side_effect=configured), fixture(https=True) as (origin, backend, actor, workspace), sync_playwright() as runtime:
         opts = {'executable_path': os.environ['ULADIM_CHROMIUM']} if args.engine == 'chromium' and os.environ.get('ULADIM_CHROMIUM') else {}
@@ -160,6 +168,8 @@ def main():
         finance_settings.get_by_role('checkbox',name='Сохранять однозначные операции сразу').check()
         finance_settings.get_by_role('button',name='Сохранить',exact=True).click()
         expect(page.get_by_text('Настройки записи финансов сохранены.',exact=True)).to_be_visible()
+        expect(panel.get_by_text('Обычный текст идёт в финансы. Для задачи начните сообщение с /task.',
+                                 exact=True)).to_be_visible()
         capture=update(3,'кофе 302,01 ₽')
         assert pilot.process(capture).kind=='finance_saved'
         assert pilot.process({**capture,'update_id':33}).kind=='finance_saved'
@@ -285,7 +295,7 @@ def main():
             expect(page.get_by_role('link',name='Open in browser',exact=True)).to_be_visible()
             expect(page.locator('html')).to_have_attribute('lang','en')
 
-        with fixture(https=True) as (external_origin, _, external_actor, _), browser.new_context(
+        with fixture(https=True) as (external_origin, external_backend, external_actor, _), browser.new_context(
                 ignore_https_errors=True,service_workers='block') as external:
             page=external.new_page()
             def cancel_at_provider(route):
@@ -316,8 +326,57 @@ def main():
             expect(consent).to_be_visible()
             expect(consent).not_to_be_checked()
             expect(page.get_by_role('button',name='Подключить вход',exact=True)).to_be_visible()
+            with external_backend.transaction() as db:
+                db.execute('INSERT INTO account_credentials VALUES(?,0) ON CONFLICT(user_id) DO UPDATE SET has_password=0',
+                           (external_actor['id'],))
+            page.reload()
+            open_tab(page,'Профиль')
+            open_settings(page,'security')
+            expect(page.get_by_text('Для подключения входа через Telegram сначала установите пароль.',exact=False)).to_be_visible()
+            page.get_by_role('button',name='Забыли пароль?',exact=True).click()
+            expect(page.get_by_role('dialog').get_by_role('heading',name='Восстановление пароля')).to_be_visible()
+            expect(page.get_by_role('dialog').get_by_role('button',name='Отправить код')).to_be_visible()
+
+        with fixture(https=True) as (public_origin, public_backend, public_actor, _), browser.new_context(
+                ignore_https_errors=True,service_workers='block') as public:
+            app = CustomerMFA(public_backend)
+            enrollment = app.begin(public_actor,PASSWORD)
+            seed = enrollment['totp_secret']
+            app.enable(public_actor,PASSWORD,enrollment['enrollment'],totp(seed,int(public_backend.clock())//30))
+            with public_backend.transaction() as db:
+                db.execute('INSERT INTO account_credentials VALUES(?,1) ON CONFLICT(user_id) DO NOTHING',(public_actor['id'],))
+                db.execute('INSERT INTO telegram_login_identities VALUES(?,?,?)',('1234567890','synthetic-subject',public_actor['id']))
+
+            def telegram_callback(route):
+                query = parse_qs(urlsplit(route.request.url).query)
+                now = int(public_backend.clock())
+                oidc_claims.update(iss=ISSUER,aud='1234567890',sub='synthetic-subject',
+                                   nonce=query['nonce'][0],iat=now,exp=now+120)
+                callback = public_origin+'/account/api/telegram-login/callback?' + urlencode({
+                    'state':query['state'][0],'code':'synthetic-public-provider-code',
+                })
+                route.fulfill(content_type='text/html',
+                              body=f'<meta http-equiv="refresh" content="0;url={escape(callback, quote=True)}">')
+
+            page=public.new_page()
+            page.route('https://oauth.telegram.org/**', telegram_callback)
+            page.goto(public_origin+'/')
+            sign_in=page.get_by_role('link',name='Войти',exact=True).first
+            expect(sign_in).to_have_attribute('href','/account')
+            sign_in.click()
+            page.get_by_role('button',name='Войти через Telegram',exact=True).click()
+            page.wait_for_url(public_origin+'/account')
+            expect(page.get_by_role('heading',name='Двухфакторная защита',exact=True)).to_be_visible()
+            assert page.request.get(public_origin+'/account/api/session').status==401
+            page.locator('input[name=code]').fill(totp(seed,int(public_backend.clock())//30+1))
+            with page.expect_response(lambda response: response.url.endswith('/account/api/telegram-login/mfa')) as mfa:
+                page.get_by_role('button',name='Войти',exact=True).click()
+            assert mfa.value.status==200
+            expect(page.get_by_role('heading',name='Сегодня',exact=True)).to_be_visible()
+            assert page.request.get(public_origin+'/account/api/session').json()['user_id']==public_actor['id']
+
         print('TELEGRAM_MINI_BROWSER_PASS',args.engine,browser.version,
-              'login, saved locale, viewport, Back/Close, real task and finance sync, alert settings, files, Google signup return')
+              'login, saved locale, viewport, Back/Close, real task and finance sync, alert settings, files, Google signup return, public Telegram sign-in with MFA')
         browser.close()
 
 

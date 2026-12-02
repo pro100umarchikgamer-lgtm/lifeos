@@ -107,7 +107,7 @@ class Inbox:
 
     def settings(self, actor, body=None):
         from .budget_inbox import BudgetInbox
-        with self.backend.transaction() as db:
+        with self.backend.transaction(account_id=actor['id'] if body is not None else None) as db:
             self._account(db, actor)
             return BudgetInbox(self.backend).settings(db, actor['id'], body)
 

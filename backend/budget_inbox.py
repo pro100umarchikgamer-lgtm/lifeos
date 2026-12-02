@@ -101,12 +101,23 @@ class BudgetInbox:
         except (ValueError, ZoneInfoNotFoundError): raise Failure('budget_settings_invalid')
         db.execute('INSERT INTO inbox_settings VALUES(?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET budget_enabled=excluded.budget_enabled,budget_thresholds=excluded.budget_thresholds,timezone=excluded.timezone',
             (user_id, int(value['budget_enabled']), canonical(thresholds), value['timezone']))
+        if value['budget_enabled'] and not current['budget_enabled']:
+            from .notification_routes import allows
+
+            if (allows(db,user_id,'finances','telegram')
+                    and db.execute('SELECT 1 FROM telegram_alert_consents WHERE user_id=?',(user_id,)).fetchone()):
+                actor = db.execute('SELECT id,verified FROM users WHERE id=?',(user_id,)).fetchone()
+                self.baseline_telegram(db,actor,int(self.backend.clock()))
         return value
 
-    def evaluate(self, db, actor, now):
+    def baseline_telegram(self, db, actor, now):
+        result = self.evaluate(db, actor, now, telegram_baseline=True)
+        require(result['state'] != 'skipped_limit', 'budget_settings_invalid', 409)
+
+    def reached(self, db, actor, now):
         settings = self.settings(db, actor['id'])
         if not settings['budget_enabled']:
-            return {'state': 'disabled'}
+            return 'disabled', {}
         # Both scans are capped before any inbox write. Incomplete source data
         # never produces a partial total or an invented threshold crossing.
         from .entitlements import resolve
@@ -127,7 +138,7 @@ class BudgetInbox:
         acl_params = (actor['id'], int(family_sync), actor['id'], actor['id'], '%"', '"%', '%"view_budget"%')
         budgets = db.execute('SELECT r.*,b.currency,b.limit_minor,b.period,b.start_on,b.end_on,b.rollover,b.participants FROM records r JOIN budgets b ON b.id=r.id' + common + " AND r.kind='budget' ORDER BY r.id LIMIT ?", acl_params + (MAX_BUDGETS + 1,)).fetchall()
         if len(budgets) > MAX_BUDGETS:
-            return {'state': 'skipped_limit'}
+            return 'skipped_limit', {}
         spaces = {}
 
         def readable(row):
@@ -141,7 +152,7 @@ class BudgetInbox:
 
         budgets = [row for row in budgets if readable(row)]
         if not budgets:
-            return {'state': 'evaluated'}
+            return 'evaluated', {}
         workspace_ids = sorted({row['workspace_id'] for row in budgets})
         earliest_start = min(row['start_on'] for row in budgets)
         expenses = db.execute('SELECT r.*,t.kind AS transaction_kind,t.amount_minor,t.currency,t.date FROM records r JOIN transactions t ON t.id=r.id' + common
@@ -149,14 +160,14 @@ class BudgetInbox:
             + ','.join('?' for _ in workspace_ids) + ') AND t.date>=? ORDER BY r.id LIMIT ?',
             acl_params + (*workspace_ids, earliest_start, MAX_EXPENSES + 1)).fetchall()
         if len(expenses) > MAX_EXPENSES:
-            return {'state': 'skipped_limit'}
+            return 'skipped_limit', {}
         by_workspace = {}
         for expense in expenses:
             if readable(expense):
                 by_workspace.setdefault(expense['workspace_id'], []).append({**dict(expense),
                     'kind': expense['transaction_kind'], 'audience': json.loads(expense['audience'])})
         at = dt.datetime.fromtimestamp(now, ZoneInfo(settings['timezone'])).date()
-        pending = []
+        reached = {}
         for row in budgets:
             budget = {**dict(row), 'participants': json.loads(row['participants'])}
             metrics = budget_metrics(budget, at, by_workspace.get(row['workspace_id'], []))
@@ -167,9 +178,18 @@ class BudgetInbox:
                     continue
                 source = row['id'] + ':' + metrics['start'] + ':' + metrics['end'] + ':' + str(threshold)
                 source_expiry = int(dt.datetime.combine(dt.date.fromisoformat(metrics['end']) + dt.timedelta(days=2), dt.time.min, tzinfo=dt.timezone.utc).timestamp())
-                values = (str(uuid.uuid4()), actor['id'], source, 'Бюджеты',
-                    'Достигнут порог расходов бюджета: ' + str(threshold) + '%.', '/app?tab=money', now, now, now + 90 * 86400)
-                pending.append((values, source_expiry))
+                reached[source] = (row, threshold, source_expiry)
+        return 'evaluated', reached
+
+    def evaluate(self, db, actor, now, *, telegram_baseline=False):
+        state, reached = self.reached(db, actor, now)
+        if state != 'evaluated' or not reached:
+            return {'state':state}
+        pending = []
+        for source, (_, threshold, expiry) in reached.items():
+            values = (str(uuid.uuid4()), actor['id'], source, 'Бюджеты',
+                'Достигнут порог расходов бюджета: ' + str(threshold) + '%.', '/app?tab=money', now, now, now + 90 * 86400)
+            pending.append((values, expiry))
         # Generic text contains no budget names, transaction details, currencies,
         # categories, amounts or record/workspace ids. History stays safe after
         # access changes; every new calculation rechecks original authority.
@@ -190,15 +210,17 @@ class BudgetInbox:
             from .notification_routes import allows, queue_telegram
             from .web_push import WebPush
 
-            ids = {values[2].split(':',1)[0] for values,expiry in relevant}
+            # One Telegram message per budget per scan. Keep the highest
+            # newly reached threshold as the exact source to recheck later.
+            sources_by_budget = {reached[values[2]][0]['id']: values[2] for values, expiry in relevant}
             web = allows(db,actor['id'],'finances','web')
             subs = db.execute('SELECT * FROM web_push_subscriptions WHERE user_id=? AND enabled=1',
                               (actor['id'],)).fetchall() if web else ()
             push = WebPush(self.backend)
-            for budget in budgets:
-                if budget['id'] not in ids:
-                    continue
-                queue_telegram(db,actor['id'],'finances',budget['id'],budget['revision'],now,now)
+            for source in sources_by_budget.values():
+                budget = reached[source][0]
+                if not telegram_baseline:
+                    queue_telegram(db,actor['id'],'finances',source,budget['revision'],now,now)
                 for sub in subs:
                     push._enqueue(db,sub,now,budget,now)
         return {'state': 'evaluated'}

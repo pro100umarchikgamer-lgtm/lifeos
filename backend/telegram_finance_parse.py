@@ -80,13 +80,25 @@ _PLAN = _words(
 _NOT_A_RECORD = _words(
     r'не (?:записывай|добавляй|сохраняй)|сколько стоит|проверь|'
     r'do not (?:record|save)|don[’\']t (?:record|save)|how much|'
-    r'yozma|saqlama|qancha turadi|ёзма|сақлама|қанча туради'
+    r'yozma|saqlama|qancha turadi|ёзма|сақлама|қанча туради|'
+    r'не\s+(?:(?:был[аио]?|стал[аи]?|мог(?:ла|ли)?)\s+)?'
+    r'(?:(?:по)?трат\w*|заплат\w*|плат\w*|оплат\w*|куп\w*|покуп\w*|получ\w*|зарабат\w*|заработ\w*)|'
+    r"(?:did|do|does|have|has|had|was|were|would|could|will)\s+not|"
+    r"(?:didn|don|doesn|haven|hasn|hadn|wasn|weren|wouldn|couldn|won|can)[’']t|never|"
+    r"not\s+(?:spent|paid|bought|earned|received)|(?:не|not)(?=\s+[+−-]?\s*[0-9])|"
+    r"to[ʻ‘’'ʼ]?lamad\w*|sarflamad\w*|olmad\w*|ishlamad\w*|"
+    r"тўламад\w*|сарфламад\w*|олмад\w*|ишламад\w*"
 )
 _DATE_WORDS = _words(
     r'вчера|сегодня|завтра|позавчера|послезавтра|yesterday|today|tomorrow|'
     r'kecha|bugun|ertaga|кеча|бугун|эртага|'
     r'в (?:понедельник|вторник|среду|четверг|пятницу|субботу|воскресенье)|'
-    r'(?:on|last|next) (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)'
+    r'(?:on|last|next) (?:monday|tuesday|wednesday|thursday|friday|saturday|sunday)|'
+    r'(?:прошл\w+|позапрошл\w+|минувш\w+)\s+(?:недел\w*|месяц\w*|год\w*)|'
+    r'(?:недел\w*|месяц\w*|год\w*|дн\w*)\s+назад|'
+    r'(?:last|previous)\s+(?:week|month|year)|(?:days?|weeks?|months?|years?)\s+ago|'
+    r"o[ʻ‘’'ʼ]?tgan\s+(?:hafta\w*|oy\w*|yil\w*)|ўтган\s+(?:ҳафта\w*|ой\w*|йил\w*)|"
+    r'(?:kun|hafta|oy|yil)\s+(?:oldin|avval)|(?:кун|ҳафта|ой|йил)\s+(?:олдин|аввал)'
 )
 _SHORT_DATE = re.compile(r'(?:0?[1-9]|[12][0-9]|3[01])\.(?:0?[1-9]|1[0-2])')
 

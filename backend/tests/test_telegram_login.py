@@ -156,6 +156,30 @@ class TelegramLoginTests(unittest.TestCase):
         login,headers=self.finish('stable')
         self.assertTrue(login['mfa_required'])
         self.assertFalse(any('SameSite=Strict' in value for key,value in headers if key=='Set-Cookie'))
+        code = totp(seed,self.now//30)
+        with self.assertRaises(Failure) as wrong_scope:
+            self.request('login/mfa',body={'challenge':login['challenge'],'code':code})
+        self.assertEqual(wrong_scope.exception.code,'invalid_credentials')
+        off = replace(self.settings,telegram_login_client_secret='')
+        disabled = Web(self.backend,off)
+        with self.assertRaises(Failure) as no_provider:
+            disabled.request({
+                'HTTP_HOST':'getuladim.space','PATH_INFO':'/account/api/telegram-login/mfa',
+                'REQUEST_METHOD':'POST','HTTP_ORIGIN':self.settings.site_origin,
+                'HTTP_USER_AGENT':AGENT,
+            },{'challenge':login['challenge'],'code':code})
+        self.assertEqual(no_provider.exception.code,'not_found')
+        rotated = Web(self.backend,replace(self.settings,telegram_login_client_secret='another-synthetic-secret'))
+        with self.assertRaises(Failure) as obsolete_challenge:
+            rotated.telegram_login.finish_mfa(login['challenge'],code,AGENT)
+        self.assertEqual(obsolete_challenge.exception.code,'invalid_credentials')
+        signed_in,_ = self.request('telegram-login/mfa',body={'challenge':login['challenge'],'code':code})
+        self.assertTrue(signed_in['authenticated'])
+        with self.assertRaises(Failure):
+            self.request('telegram-login/mfa',body={'challenge':login['challenge'],'code':code})
+        self.now+=30
+        login,_ = self.finish('stable')
+        self.assertTrue(login['mfa_required'])
         with self.backend.transaction() as db:
             db.execute('UPDATE account_credentials SET has_password=0 WHERE user_id=?',(self.owner['id'],))
         with self.assertRaises(Failure) as failed:
@@ -168,8 +192,26 @@ class TelegramLoginTests(unittest.TestCase):
                               cookie=self.owner['cookie'],csrf=self.owner['csrf'])
         self.assertEqual(result,{'unlinked':True,'signed_out':True})
         with self.assertRaises(Failure):
-            flow.finish(login['challenge'],totp(seed,self.now//30),AGENT)
+            self.request('telegram-login/mfa',body={'challenge':login['challenge'],'code':totp(seed,self.now//30)})
         self.assertEqual(self.finish('stable')[0]['error'],'telegram_login_unlinked')
+
+    def test_google_only_account_can_establish_password_via_email_recovery(self):
+        with self.backend.transaction() as db:
+            db.execute('INSERT INTO account_credentials VALUES(?,0)',(self.owner['id'],))
+        credentials = {'cookie':self.owner['cookie'],'csrf':self.owner['csrf']}
+        body = {'password':PASSWORD,'allow_signin':True}
+        with self.assertRaises(Failure) as missing_password:
+            self.request('telegram-login/link',body=body,**credentials)
+        self.assertEqual(missing_password.exception.code,'telegram_login_password_required')
+        email = 'one@example.test'
+        self.assertTrue(self.request('recovery',body={'email':email})[0]['recovery_requested'])
+        self.assertTrue(self.request('reset',body={'email':email,'code':self.mail[email],'password':PASSWORD})[0]['password_reset'])
+        with self.assertRaises(Failure):
+            self.request('telegram-login/link',body=body,**credentials)
+        payload,headers = self.request('login',body={'email':email,'password':PASSWORD})
+        cookie = self.cookie(headers,self.owner['cookie'].split('=',1)[0])
+        self.owner.update(cookie=cookie,csrf=payload['csrf'])
+        self.assertEqual(self.finish('recovered',self.owner)[0],{'linked':True})
 
     def test_legacy_password_metadata_cleanup_cascades_provider_identity(self):
         self.assertEqual(self.finish('stable',self.owner)[0],{'linked':True})

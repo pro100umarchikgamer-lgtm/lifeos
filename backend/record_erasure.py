@@ -115,6 +115,8 @@ def erase_in(backend, db, rid, stamp):
     changed = not prior or prior['erased_at'] < stamp or row and (not row['deleted'] or exists or row['audience']!='[]'
         or db.execute('SELECT 1 FROM grants WHERE record_id=?',(rid,)).fetchone())
     db.execute('INSERT INTO record_erasure_ledger VALUES(?,?) ON CONFLICT(record_id) DO UPDATE SET erased_at=excluded.erased_at', (rid, max(stamp, prior['erased_at'] if prior else 0)))
+    db.execute("DELETE FROM telegram_alert_queue WHERE source_id=? OR (category='finances' AND source_id LIKE ?)",
+               (rid, rid+':%'))
     if row:
         operation = intent['operation_id'] if intent else str(uuid.uuid4())
         if changed:

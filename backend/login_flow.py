@@ -26,6 +26,12 @@ class LoginFlow:
         authority = str(factor['revision']) + ':' + factor['roles'] if staff and factor else ''
         return token_hash(user['password_hash'] + ':' + user['salt'] + ':' + secret + ':' + authority)
 
+    def _challenge_version(self, user, factor, staff, context):
+        version = self._version(user, factor, staff)
+        # Legacy account grants could originate from Telegram. A new version
+        # expires those short-lived grants on upgrade while leaving staff alone.
+        return version if staff else token_hash('customer-mfa-v2:' + version + ':' + context)
+
     def begin(self, email, password, agent, staff=False):
         require(isinstance(email, str) and len(email) <= 254 and isinstance(password, str) and len(password) <= 256)
         now = int(self.backend.clock())
@@ -52,31 +58,33 @@ class LoginFlow:
                         raw = secrets.token_urlsafe(32)
                         scope = 'staff' if staff else 'account'
                         db.execute('DELETE FROM login_challenges WHERE expires_at<=? OR (user_id=? AND scope=?)', (now, user['id'], scope))
-                        db.execute('INSERT INTO login_challenges VALUES(?,?,?,?,?,?,0,0)', (token_hash(raw), user['id'], scope, token_hash(agent), self._version(user, factor, staff), now + 300))
+                        db.execute('INSERT INTO login_challenges VALUES(?,?,?,?,?,?,0,0)', (token_hash(raw), user['id'], scope, token_hash(agent), self._challenge_version(user, factor, staff, ''), now + 300))
                         result = {'mfa_required': True, 'challenge': raw, 'expires_in': 300}
         require(valid, 'invalid_credentials', 401)
         return result
 
-    def customer_in(self, db, uid, agent):
+    def customer_in(self, db, uid, agent, *, scope='account', context=''):
         """Called only after a validated primary credential, including Google OIDC."""
         user, factor = self._principal(db, uid, False)
         self.backend._account_available(db, uid)
         if factor is None:
             return self.backend.new_session(db, uid, user['verified'])
         now, raw = int(self.backend.clock()), secrets.token_urlsafe(32)
-        db.execute('DELETE FROM login_challenges WHERE expires_at<=? OR (user_id=? AND scope=?)', (now, uid, 'account'))
-        db.execute('INSERT INTO login_challenges VALUES(?,?,?,?,?,?,0,0)', (token_hash(raw), uid, 'account', token_hash(agent), self._version(user, factor, False), now + 300))
+        db.execute('DELETE FROM login_challenges WHERE expires_at<=? OR (user_id=? AND scope=?)', (now, uid, scope))
+        db.execute('INSERT INTO login_challenges VALUES(?,?,?,?,?,?,0,0)', (token_hash(raw), uid, scope, token_hash(agent), self._challenge_version(user, factor, False, context), now + 300))
         return {'mfa_required': True, 'challenge': raw, 'expires_in': 300}
 
-    def finish(self, challenge, code, agent, staff=False):
+    def finish(self, challenge, code, agent, staff=False, *, scope='account', context='', authorize=None):
         require(isinstance(challenge, str) and len(challenge) == 43 and isinstance(code, str) and len(code) <= 64, 'invalid_credentials', 401)
         now, result, valid = int(self.backend.clock()), None, False
         with self.backend.transaction() as db:
             row = db.execute('SELECT * FROM login_challenges WHERE hash=?', (token_hash(challenge),)).fetchone()
-            require(row and row['scope'] == ('staff' if staff else 'account') and row['expires_at'] > now and row['used_at'] == 0 and row['attempts'] < 5 and hmac.compare_digest(row['agent_hash'], token_hash(agent)), 'invalid_credentials', 401)
+            require(row and row['scope'] == ('staff' if staff else scope) and row['expires_at'] > now and row['used_at'] == 0 and row['attempts'] < 5 and hmac.compare_digest(row['agent_hash'], token_hash(agent)), 'invalid_credentials', 401)
             user, factor = self._principal(db, row['user_id'], staff)
-            require(user and factor and (not staff or (factor['active'] and user['verified'])) and hmac.compare_digest(row['credential_version'], self._version(user, factor, staff)), 'invalid_credentials', 401)
+            require(user and factor and (not staff or (factor['active'] and user['verified'])) and hmac.compare_digest(row['credential_version'], self._challenge_version(user, factor, staff, context)), 'invalid_credentials', 401)
             self.backend._account_available(db, user['id'])
+            if authorize is not None:
+                require(authorize(db, user['id']), 'invalid_credentials', 401)
             db.execute('UPDATE login_challenges SET attempts=attempts+1 WHERE hash=?', (row['hash'],))
             if staff:
                 valid = self._staff_factor(db, factor, code, now)

@@ -379,6 +379,13 @@ class WebPush:
                 except Failure:
                     continue
                 virtual = dict(routes,id='routes:'+uid,updated_at=routes['enabled_at'],lead_minutes=0,priority='normal')
+                if routes['calendar']=='both':
+                    preferences = db.execute("""SELECT s.lead_minutes,s.timezone FROM web_push_subscriptions s
+                        JOIN devices d ON d.id=s.device_id AND d.user_id=s.user_id
+                        WHERE s.user_id=? AND s.enabled=1 AND d.revoked_at=0
+                        ORDER BY s.updated_at DESC,s.id LIMIT 1""",(uid,)).fetchone()
+                    if preferences:
+                        virtual.update(lead_minutes=preferences['lead_minutes'],timezone=preferences['timezone'])
                 if seen := self._scan_due(db,actor,virtual,now,inbox_only=True):
                     db.execute('UPDATE notification_channel_routes SET scanned_until=? WHERE user_id=?',(seen,uid))
                 else:

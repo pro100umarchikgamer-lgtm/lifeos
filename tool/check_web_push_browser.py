@@ -16,6 +16,8 @@ from backend.production import Application
 OUT=Path('web_evidence/notifications')
 KEY='BOfjSvBlV87t2wZatd2QHZO4boIt-qSLdAoFW_t5U3DU6UcxDqEybIgsW7jLSwoKVNi-NnmJ1Aq2LxyXrM8F2Qc'
 SUBSCRIPTION=str(uuid.uuid4())
+BUDGET_URL='/app?view=money&section=budgets'
+OLD_CACHE='uladim-interface-v71-telegram-alert-routes'
 FAKE_SUBSCRIPTION="""(() => {
  window.__permissionRequests=0;window.__unsubscribeCalls=0;window.__subscribeCalls=0;window.__subscriptionReads=0;const request=Notification.requestPermission.bind(Notification);
  Notification.requestPermission=(...args)=>{window.__permissionRequests++;return request(...args);};
@@ -30,9 +32,20 @@ FAKE_SUBSCRIPTION="""(() => {
 def synthetic_notification_api():
  original=Application.__call__
  data={'enabled':False,'subscription_id':SUBSCRIPTION,'lead_minutes':15,'priority':'high','last_delivery':None}
- receipts=[];writes=[]
+ receipts=[];writes=[];worker_settings={'legacy':False}
  def application(self,environ,start_response):
   path=environ.get('PATH_INFO','')
+  if path=='/app/sw.js' and worker_settings['legacy']:
+   # Install a worker with the old push allowlist and cache version before
+   # replacing it through the browser's normal update lifecycle.
+   source=Path('backend/webassets/app/sw.js').read_text()
+   lines=source.splitlines(keepends=True)
+   source=''.join("const CACHE='"+OLD_CACHE+"';\n" if line.startswith('const CACHE=') else line
+                  for line in lines if BUDGET_URL not in line)
+   body=source.encode()
+   start_response('200 OK',[('Content-Type','text/javascript'),('Service-Worker-Allowed','/app'),
+                            ('Cache-Control','no-store'),('Content-Length',str(len(body)))])
+   return [body]
   if path.startswith('/account/api/notifications'):
    suffix=path.removeprefix('/account/api/notifications');body={}
    if environ.get('REQUEST_METHOD')=='POST':
@@ -50,12 +63,80 @@ def synthetic_notification_api():
    encoded=json.dumps(result).encode();start_response('200 OK',[('Content-Type','application/json'),('Cache-Control','no-store'),('Content-Length',str(len(encoded)))]);return [encoded]
   return original(self,environ,start_response)
  Application.__call__=application
- try:yield data,receipts,writes
+ try:yield data,receipts,writes,worker_settings
  finally:Application.__call__=original
+
+def push_payload(actor,**changes):
+ delivery=changes.get('delivery_id') or str(uuid.uuid4())
+ return {'v':1,'delivery_id':delivery,'subscription_id':SUBSCRIPTION,
+         'recipient_user_id':actor['id'],'receipt_token':'R'*43,'title':'ULADIM',
+         'body':'Проверка уведомлений','url':'/app','tag':'uladim-'+delivery,
+         'priority':'high','sent_at':int(time.time()*1000),**changes}
+
+def inject_push(worker,payload):
+ worker.evaluate("""payload=>{
+  let completion;
+  const event=new PushEvent('push',{data:JSON.stringify(payload)});
+  Object.defineProperty(event,'waitUntil',{value:promise=>{completion=promise;}});
+  self.dispatchEvent(event);return completion;
+ }""",payload)
+
+def check_budget_upgrade(browser,status,receipts,worker_settings):
+ # The upgrade gets its own origin and request quota, as a fresh visitor.
+ worker_settings['legacy']=True
+ status['enabled']=True
+ with fixture() as (origin,_,actor,workspace), browser.new_context(permissions=['notifications']) as context:
+  page=context.new_page()
+  login(page,origin)
+  page.wait_for_function('navigator.serviceWorker.controller!==null')
+  assert OLD_CACHE in page.evaluate('caches.keys()')
+  old_worker=context.service_workers[0]
+  rejected=push_payload(actor,url=BUDGET_URL)
+  inject_push(old_worker,rejected)
+  assert not any(r['delivery_id']==rejected['delivery_id'] for r in receipts)
+  worker_settings['legacy']=False
+  page.evaluate('(async()=>{const registration=await navigator.serviceWorker.ready;await registration.update();})()')
+  page.wait_for_function("(async()=>Boolean((await navigator.serviceWorker.getRegistration('/app')).waiting))()")
+  page.close()
+  page=context.new_page()
+  page.goto(origin+'/privacy',wait_until='domcontentloaded')
+  page.wait_for_function("(async(old)=>!(await caches.keys()).includes(old))",arg=OLD_CACHE)
+  page.goto(origin+'/app',wait_until='domcontentloaded')
+  page.wait_for_function('navigator.serviceWorker.controller!==null')
+  expect(page.get_by_role('heading',name='Сегодня',exact=True)).to_be_visible()
+  worker=next(item for item in reversed(context.service_workers) if item.url==origin+'/app/sw.js')
+  for invalid in (BUDGET_URL+'&section=budgets',BUDGET_URL+'&workspace='+workspace,BUDGET_URL+'#budget',
+                  '/app?view=money&section=ledger','/app?view=money','/app/?view=money&section=budgets'):
+   payload=push_payload(actor,url=invalid)
+   inject_push(worker,payload)
+   assert not any(r['delivery_id']==payload['delivery_id'] for r in receipts),invalid
+  assert worker.evaluate('async()=> (await self.registration.getNotifications()).length')==0
+  payload=push_payload(actor,url=BUDGET_URL)
+  inject_push(worker,payload)
+  assert any(r['delivery_id']==payload['delivery_id'] and r['state']=='displayed' for r in receipts)
+  actions=worker.evaluate("""async()=>{
+   const [notification]=await self.registration.getNotifications();
+   const original=self.clients.matchAll.bind(self.clients),calls=[];
+   // Native focus requires trusted browser UI activation. Keep the actual
+   // notification and click handler, and observe its selected navigation.
+   self.clients.matchAll=async()=>[{url:self.location.origin+'/app',
+    navigate:async url=>calls.push(url),focus:async()=>calls.push('focus')}];
+   try{
+    let action;
+    const event=new Event('notificationclick');
+    Object.defineProperties(event,{notification:{value:notification},waitUntil:{value:promise=>{action=promise;}}});
+    self.dispatchEvent(event);await action;return calls;
+   }finally{self.clients.matchAll=original;}
+  }""")
+  assert actions==[BUDGET_URL,'focus']
+  page.goto(origin+actions[0],wait_until='domcontentloaded')
+  expect(page.get_by_role('heading',name='Бюджеты',exact=True)).to_be_visible()
+  assert worker.evaluate('async()=> (await self.registration.getNotifications()).length')==0
+ status['enabled']=False
 
 def main():
  OUT.mkdir(parents=True,exist_ok=True);checks=[]
- with synthetic_notification_api() as (status,receipts,writes),fixture() as (origin,backend,actor,wid),sync_playwright() as p:
+ with synthetic_notification_api() as (status,receipts,writes,worker_settings),fixture() as (origin,backend,actor,wid),sync_playwright() as p:
   # Headless Shell 141 denies notifications despite an explicit context grant.
   # Exercise the real Notification API in the matching full Chromium build.
   browser=p.chromium.launch(executable_path=os.environ.get('ULADIM_CHROMIUM') or p.chromium.executable_path)
@@ -77,8 +158,9 @@ def main():
   def count_notifications():return page.evaluate('(async()=> (await (await navigator.serviceWorker.ready).getNotifications()).length)()')
   def clear_notifications():page.evaluate('(async()=>{for(const item of await (await navigator.serviceWorker.ready).getNotifications())item.close();})()')
   def push(**changes):
-   delivery=changes.get('delivery_id') or str(uuid.uuid4());payload={'v':1,'delivery_id':delivery,'subscription_id':SUBSCRIPTION,'recipient_user_id':actor['id'],'receipt_token':'R'*43,'title':'ULADIM','body':'Проверка уведомлений','url':'/app','tag':'uladim-'+delivery,'priority':'high','sent_at':int(time.time()*1000)};payload.update(changes)
-   cdp.send('ServiceWorker.deliverPushMessage',{'origin':origin,'registrationId':registration,'data':json.dumps(payload)});return delivery
+   payload=push_payload(actor,**changes)
+   cdp.send('ServiceWorker.deliverPushMessage',{'origin':origin,'registrationId':registration,'data':json.dumps(payload)})
+   return payload['delivery_id']
   def wait_receipt(delivery,state):
    deadline=time.time()+8
    while time.time()<deadline:
@@ -103,7 +185,8 @@ def main():
   clear_notifications();delivery=push(recipient_user_id=str(uuid.uuid4()));wait_receipt(delivery,'suppressed');assert count_notifications()==0;checks.append('account_switch_inflight_suppressed')
   status['enabled']=False;delivery=push();wait_receipt(delivery,'suppressed');assert count_notifications()==0;status['enabled']=True;checks.append('disabled_subscription_inflight_suppressed')
   delivery=push(subscription_id=str(uuid.uuid4()));wait_receipt(delivery,'suppressed');assert count_notifications()==0;checks.append('replaced_subscription_inflight_suppressed')
-  before=len(receipts);push(url='https://external.invalid/');push(sent_at=1);cdp.send('ServiceWorker.deliverPushMessage',{'origin':origin,'registrationId':registration,'data':'x'*8193});page.wait_for_timeout(700);assert len(receipts)==before and count_notifications()==0;checks.append('unsafe_destination_and_expired_payload_rejected')
+  before=len(receipts);push(url='https://external.invalid/');push(sent_at=1);
+  cdp.send('ServiceWorker.deliverPushMessage',{'origin':origin,'registrationId':registration,'data':'x'*8193});page.wait_for_timeout(700);assert len(receipts)==before and count_notifications()==0;checks.append('unsafe_destination_and_expired_payload_rejected')
   # Genuine WSGI logout removes the session before another injected push.
   page.evaluate("(async()=>{const s=await (await fetch('/account/api/session')).json();await fetch('/account/api/logout',{method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':s.csrf},body:'{}'});})()")
   delivery=push();wait_receipt(delivery,'suppressed');assert count_notifications()==0;checks.append('real_logged_out_session_suppresses_push')
@@ -143,6 +226,8 @@ def main():
   cached=page.evaluate('(async()=>{const urls=[];for(const key of await caches.keys())for(const r of await (await caches.open(key)).keys())urls.push(r.url);return urls;})()');assert not any('/account/' in url for url in cached);checks.append('no_account_or_notification_data_in_web_storage')
   assert not errors,errors
   context.close()
+  check_budget_upgrade(browser,status,receipts,worker_settings)
+  checks.append('legacy_service_worker_upgrade_budget_push_display_and_click_route')
   # Browser denial and iOS installation instructions never request permission.
   # Independent guidance cases use separate real fixtures and rate counters.
   for name,script,expected in [('denied',"Object.defineProperty(Notification,'permission',{get:()=> 'denied'});",'Уведомления запрещены'),('old-worker',"const send=ServiceWorker.prototype.postMessage;ServiceWorker.prototype.postMessage=function(message,...args){if(message?.type!=='uladim-notifications-capabilities')return send.call(this,message,...args);};",'обновление ещё устанавливается'),('ios',"Object.defineProperty(navigator,'platform',{get:()=> 'MacIntel'});Object.defineProperty(navigator,'maxTouchPoints',{get:()=>5});",'На iPhone и iPad')]:
@@ -153,5 +238,5 @@ def main():
    pg=ctx.new_page();login(pg,case_origin);open_tab(pg,'Профиль');open_settings(pg,'notifications');expect(pg.get_by_role('button',name='Включить уведомления',exact=True)).to_be_enabled(timeout=20000);assert pg.evaluate('window.__permissionRequests')==0
    pg.get_by_role('button',name='Включить уведомления',exact=True).click();expect(pg.locator('.notification-status')).to_contain_text('Уведомления запрещены');assert pg.evaluate('window.__permissionRequests')==1;ctx.close();checks.append('permission_request_only_on_enable_with_synthetic_denial')
   browser.close()
- summary={'checks':checks,'transport':'Synthetic subscription and CDP-injected push; actual WSGI session, service worker and browser Notification API. No physical device/banner/provider claim.'};(OUT/'checks.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2)+'\n');print(json.dumps(summary,ensure_ascii=False))
+ summary={'checks':checks,'transport':'Synthetic subscription and injected push/click events; actual WSGI session, service worker, browser Notification API and budgets destination.'};(OUT/'checks.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2)+'\n');print(json.dumps(summary,ensure_ascii=False))
 if __name__=='__main__':main()

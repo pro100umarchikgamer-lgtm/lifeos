@@ -63,6 +63,65 @@ class FinanceScenarios:
         self.assertEqual(entries[0]['data']['account_id'],account)
         self.assertEqual(entries[0]['visibility'],'private')
 
+    def test_negation_and_previous_period_do_not_write_or_create_drafts(self):
+        account = self.put_account('Fixture wallet')
+        self.link()
+        self.pilot.finance.settings(self.authorized_actor(self.owner), {
+            'enabled':True,'mode':'quick','automatic':True,'default_account':account,
+        })
+        rejected = (
+            'не потратил 500 ₽', 'я не получил +50 000 ₽', 'не купил кофе за 350 ₽',
+            'потратил 500 ₽ на прошлой неделе', 'paid 500 ₽ last month',
+            'кофе не 350 ₽', 'не тратил −500 ₽', 'not paid +500 ₽',
+            "I didn’t buy coffee for 350 ₽", 'Did not earn +500 ₽',
+            'Qahva uchun 350 ₽ to‘lamadim', 'Qahva 350 ₽ sotib olmadim',
+            'Oʻtgan oy 500 ₽ sarfladim', '500 ₽ uchun pul olmadim',
+        )
+        for number, message in enumerate(rejected, 2):
+            with self.subTest(message=message):
+                self.assertEqual(self.pilot.process(self.update(number,message)).kind,'finance_format')
+        self.assertEqual(self.entries(),[])
+        self.assertEqual(self.tasks(),[])
+        with self.backend.connect() as db:
+            self.assertIsNone(db.execute('SELECT 1 FROM telegram_finance_drafts').fetchone())
+        self.assertEqual(self.pilot.process(self.update(40,'−350')).kind,'finance_draft')
+        self.assertEqual(self.pilot.process(self.update(41,'кофе 300 ₽')).kind,'finance_saved')
+        self.assertEqual([r['data']['amount_minor'] for r in self.entries()],[30000])
+
+    def test_preview_send_checks_current_binding_and_finance_consent(self):
+        from types import SimpleNamespace
+        from backend.telegram_worker import Poller
+
+        account = self.put_account('Synthetic wallet')
+        self.link()
+        actor = self.authorized_actor(self.owner)
+        settings = {'enabled':True,'mode':'quick','automatic':False,'default_account':account}
+        calls = []
+        poller = Poller(SimpleNamespace(call=lambda *args:calls.append(args)),self.pilot,lambda:None)
+        self.pilot.finance.settings(actor,settings)
+        response = self.pilot.process(self.update(2,'кофе 300 ₽'))
+        self.assertIn('Synthetic wallet',response.description)
+        poller._send(response)
+        self.assertEqual(len(calls),1)
+        self.assertIn('Synthetic wallet',calls[0][1]['text'])
+        calls.clear()
+        self.pilot.finance.settings(actor,{'enabled':False})
+        poller._send(response)
+        self.assertEqual(calls,[])
+        self.pilot.finance.settings(actor,settings)
+        response = self.pilot.process(self.update(3,'кофе 400 ₽'))
+        self.assertIn('Synthetic wallet',response.description)
+        self.assertEqual(self.request(self.owner,'telegram/disconnect','POST')[0],200)
+        poller._send(response)
+        self.assertEqual(calls,[])
+        self.link(number=4)
+        self.pilot.finance.settings(actor,settings)
+        response = self.pilot.process(self.update(5,'кофе 500 ₽'))
+        self.assertIn('Synthetic wallet',response.description)
+        self.assertEqual(self.pilot.process(self.update(6,'/disconnect')).kind,'disconnected')
+        poller._send(response)
+        self.assertEqual(calls,[])
+
     def callback(self, number, data, sender=SENDER, chat_type='private'):
         return {'update_id':number, 'callback_query':{
             'id':str(number), 'data':data, 'from':{'id':sender,'is_bot':False,'language_code':'en'},
