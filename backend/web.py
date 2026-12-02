@@ -186,7 +186,7 @@ class Web:
             require(env.get('HTTP_ORIGIN') == origin, 'origin_forbidden', 403)
         if not staff and action == 'config' and method == 'GET':
             value={'registration_open': self.settings.registration_mode == 'open', 'payments_enabled': False, 'google_enabled': self.google.web_enabled}
-            if self.telegram_login.enabled:
+            if self.telegram_login.public_enabled:
                 value['telegram_login_enabled']=True
             return value, headers
         if not staff and action in ('google/start', 'google/complete') and method == 'POST':
@@ -285,6 +285,8 @@ class Web:
             value = {'user_id': actor['id'], 'email': actor['email'], 'verified': bool(actor['verified']), 'csrf': self.csrf(token), 'control_available': self.admission.available(actor), 'record_recovery_available': bool(actor['verified']), 'interface_flags': self.control.flags(actor['id'])}
             if actor['verified'] and self.settings.telegram_available(actor['id']):
                 value['telegram_pilot_available'] = True
+            if self.telegram_login.preview_user_id and self.telegram_login.link_available(actor):
+                value['telegram_login_available'] = True
             return value, headers
         if action == 'logout' and method == 'POST':
             if staff: self.control.logout(token)
@@ -350,9 +352,12 @@ class Web:
         try:
             value=self.telegram_login.finish(single('state'),single('code'),agent,binding,bool(single('error')))
         except Failure as error:
+            if self.telegram_login.preview_user_id:
+                # Invalid or obsolete state gets a clean URL and no result cookie.
+                return b'', headers+[('X-ULADIM-Status','303'),('Location','/app')]
             value={'error':error.code}
         raw,now=secrets.token_urlsafe(32),int(self.backend.clock())
-        payload=self.backend.cipher.encrypt(json.dumps({**value, '_provider':'telegram'}).encode())
+        payload=self.backend.cipher.encrypt(json.dumps({**value, '_provider':self.telegram_login.result_provider}).encode())
         with self.backend.transaction() as db:
             db.execute('DELETE FROM oauth_web_results WHERE expires_at<=?',(now,))
             db.execute('INSERT INTO oauth_web_results VALUES(?,?,?,?,?)',
@@ -367,17 +372,22 @@ class Web:
         binding=self.telegram_cookie_value(env,'binding')
         agent=env.get('HTTP_USER_AGENT','')[:500]
         require(raw and binding,'telegram_login_invalid',401)
+        preview = self.telegram_login.preview_user_id
+        auth_hash = token_hash(self.token(env, False)) if preview else ''
         with self.backend.transaction() as db:
+            now = int(self.backend.clock())
             row=db.execute('SELECT * FROM oauth_web_results WHERE hash=?',(token_hash(raw),)).fetchone()
-            require(row and row['expires_at']>int(self.backend.clock())
+            require(row and row['expires_at']>now
                     and hmac.compare_digest(row['agent_hash'],token_hash(agent))
                     and hmac.compare_digest(row['binding_hash'],token_hash(binding)), 'telegram_login_invalid',401)
             payload=json.loads(self.backend.cipher.decrypt(bytes(row['payload'])))
-            require(payload.pop('_provider',None)=='telegram','telegram_login_invalid',401)
+            require(payload.pop('_provider',None)==self.telegram_login.result_provider,'telegram_login_invalid',401)
+            if preview:
+                self.telegram_login.authorize_preview_result(db, payload, auth_hash, now)
             db.execute('DELETE FROM oauth_web_results WHERE hash=?',(token_hash(raw),))
             value=payload
         headers=headers+[self.telegram_cookie('result','',True),self.telegram_cookie('binding','',True)]
-        if value.get('error') or value.get('mfa_required') or value.get('linked'):
+        if preview or value.get('error') or value.get('mfa_required') or value.get('linked'):
             return value,headers
         return self.customer_session(value,agent,headers,env)
 

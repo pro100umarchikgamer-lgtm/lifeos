@@ -110,6 +110,11 @@ The callback to register for this Web origin is
 approved redirect URL. Empty values keep Telegram Login disabled. The worker
 still receives its Bot API token through its separate file.
 
+For a private linking preview, set `TELEGRAM_LOGIN_PREVIEW_USER_ID` on the API
+to the canonical UUID of one verified ULADIM account. The selected account can
+link and unlink in **Profile → Security**. The public Telegram sign-in button
+and sign-in endpoints remain disabled until this preview setting is removed.
+
 The server requests only `openid`, verifies the signed provider subject,
 consumes one-use state with PKCE and nonce, and checks that the original Web
 session can still link an identity. ULADIM does not use names, addresses,

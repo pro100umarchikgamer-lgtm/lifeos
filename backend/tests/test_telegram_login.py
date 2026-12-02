@@ -42,11 +42,12 @@ class TelegramLoginTests(unittest.TestCase):
         self.mail={}
         self.backend=Backend(Path(self.folder.name)/'oidc.db',deliver=lambda e,c:self.mail.__setitem__(e,c),clock=lambda:self.now)
         self.backend.cipher=Fernet(Fernet.generate_key())
-        self.settings=Settings.load({
+        self.settings_env={
             'DATABASE_URL':'postgresql://unused/test','EMAIL_QUEUE_KEY':Fernet.generate_key().decode(),
             'RATE_LIMIT_KEY':'x'*48,'SMTP_HOST':'localhost','SMTP_TLS':'none','EMAIL_FROM':'fixture@example.test',
             'TELEGRAM_LOGIN_CLIENT_ID':'1234567890','TELEGRAM_LOGIN_CLIENT_SECRET':'synthetic-oidc-secret-only',
-        })
+        }
+        self.settings=Settings.load(self.settings_env)
         self.web=Web(self.backend,self.settings)
         self.idp=Provider()
         self.web.telegram_login.verifier=self.idp
@@ -96,12 +97,39 @@ class TelegramLoginTests(unittest.TestCase):
         self.assertIn(('Location','/app?telegramLogin=return'),headers)
         return self.cookie(headers,'__Host-uladim_tg_result')
 
-    def complete(self,binding,result,agent=AGENT):
-        return self.request('telegram-login/complete',cookie=binding+'; '+result,agent=agent)
+    def complete(self,binding,result,agent=AGENT,user=None):
+        cookies=[binding, result]
+        if user:
+            cookies.append(user['cookie'])
+        return self.request('telegram-login/complete',cookie='; '.join(cookies),agent=agent)
 
     def finish(self,subject,user=None,code=None,**claims):
         state,binding=self.start(subject,user,code,**claims)
-        return self.complete(binding,self.callback(state,binding))
+        return self.complete(binding,self.callback(state,binding),user=user)
+
+    def preview(self, user):
+        self.settings=Settings.load({**self.settings_env, 'TELEGRAM_LOGIN_PREVIEW_USER_ID':user['id']})
+        self.web=Web(self.backend,self.settings)
+        self.web.telegram_login.verifier=self.idp
+
+    def assert_failure(self, error, call, *args, **kwargs):
+        with self.assertRaises(Failure) as failure:
+            call(*args, **kwargs)
+        self.assertEqual(failure.exception.code, error)
+
+    def enable_owner_mfa(self):
+        mfa=CustomerMFA(self.backend)
+        enroll=mfa.begin(self.owner,PASSWORD)
+        seed=enroll['totp_secret']
+        mfa.enable(self.owner,PASSWORD,enroll['enrollment'],totp(seed,self.now//30))
+        self.now+=30
+        flow=LoginFlow(self.backend)
+        begin=flow.begin('one@example.test',PASSWORD,AGENT)
+        session=flow.finish(begin['challenge'],totp(seed,self.now//30),AGENT)
+        payload,headers=self.web.customer_session(session,AGENT,[])
+        self.owner.update(cookie=next(v.split(';')[0] for k,v in headers if k=='Set-Cookie'),csrf=payload['csrf'])
+        self.now+=30
+        return seed
 
     def test_separate_consent_no_identity_merging_and_replay(self):
         self.assertEqual(self.finish('provider-stable-sub',email='one@example.test')[0]['error'],'telegram_login_unlinked')
@@ -139,18 +167,7 @@ class TelegramLoginTests(unittest.TestCase):
         self.assertEqual(self.finish('stable')[0]['error'],'telegram_login_unlinked')
 
     def test_mfa_device_revocation_and_last_recovery_guard(self):
-        mfa=CustomerMFA(self.backend)
-        enroll=mfa.begin(self.owner,PASSWORD)
-        seed=enroll['totp_secret']
-        mfa.enable(self.owner,PASSWORD,enroll['enrollment'],totp(seed,self.now//30))
-        # MFA enrollment revokes other sessions. Sign in by the ordinary flow.
-        self.now+=30
-        flow=LoginFlow(self.backend)
-        begin=flow.begin('one@example.test',PASSWORD,AGENT)
-        session=flow.finish(begin['challenge'],totp(seed,self.now//30),AGENT)
-        payload,headers=self.web.customer_session(session,AGENT,[])
-        self.owner.update(cookie=next(v.split(';')[0] for k,v in headers if k=='Set-Cookie'),csrf=payload['csrf'])
-        self.now+=30
+        seed=self.enable_owner_mfa()
         self.assertEqual(self.finish('stable',self.owner,totp(seed,self.now//30))[0],{'linked':True})
         self.now+=30
         login,headers=self.finish('stable')
@@ -244,6 +261,102 @@ class TelegramLoginTests(unittest.TestCase):
         self.assertFalse(self.settings.telegram_pilot_enabled)
         with self.assertRaises(Failure):
             disabled.telegram_login.start('b'*43,AGENT)
+
+    def test_preview_config_requires_canonical_non_nil_uuid_and_credentials(self):
+        for invalid in ('not-a-uuid','00000000-0000-0000-0000-000000000000',
+                        'AAAAAAAA-AAAA-4AAA-8AAA-AAAAAAAAAAAA',self.owner['id']+' '):
+            with self.subTest(invalid=invalid), self.assertRaises(ValueError):
+                Settings.load({**self.settings_env, 'TELEGRAM_LOGIN_PREVIEW_USER_ID':invalid})
+        for client, secret in (('',''), ('1234567890',''), ('','synthetic-oidc-secret-only')):
+            with self.subTest(client=bool(client), secret=bool(secret)), self.assertRaises(ValueError):
+                Settings.load({**self.settings_env, 'TELEGRAM_LOGIN_PREVIEW_USER_ID':self.owner['id'],
+                               'TELEGRAM_LOGIN_CLIENT_ID':client, 'TELEGRAM_LOGIN_CLIENT_SECRET':secret})
+
+    def test_preview_allows_only_owner_to_complete_link_with_password_mfa_and_consent(self):
+        self.assertEqual(self.finish('other-existing',self.other)[0],{'linked':True})
+        seed=self.enable_owner_mfa()
+        self.preview(self.owner)
+        owner={'cookie':self.owner['cookie'],'csrf':self.owner['csrf']}
+        other={'cookie':self.other['cookie'],'csrf':self.other['csrf']}
+        for cookie in ('',self.owner['cookie'],self.other['cookie']):
+            self.assertNotIn('telegram_login_enabled',self.request('config','GET',cookie=cookie)[0])
+        self.assertTrue(self.request('session','GET',**owner)[0]['telegram_login_available'])
+        self.assertNotIn('telegram_login_available',self.request('session','GET',**other)[0])
+        self.assertFalse(self.request('telegram-login','GET',**owner)[0]['linked'])
+        self.assert_failure('not_found',self.request,'telegram-login','GET',**other)
+        self.assert_failure('not_found',self.request,'telegram-login/start')
+        self.assert_failure('not_found',self.request,'telegram-login/start',**owner)
+        link={'password':PASSWORD, 'allow_signin':True}
+        self.assert_failure('not_found',self.request,'telegram-login/link',body=link,**other)
+        self.assert_failure('not_found',self.request,'telegram-login/unlink',body={'password':PASSWORD},**other)
+        self.assert_failure('csrf_invalid',self.request,'telegram-login/link',body=link,cookie=owner['cookie'])
+        self.assert_failure('telegram_login_consent_required',self.request,'telegram-login/link',
+                            body={**link, 'allow_signin':False},**owner)
+        self.assert_failure('invalid_credentials',self.request,'telegram-login/link',
+                            body={**link,'password':'incorrect','code':totp(seed,self.now//30)},**owner)
+        self.assert_failure('invalid_credentials',self.request,'telegram-login/link',body=link,**owner)
+
+        state,binding=self.start('provider-preview-sub',self.owner,totp(seed,self.now//30))
+        result=self.callback(state,binding)
+        self.assert_failure('unauthorized',self.complete,binding,result)
+        self.assert_failure('not_found',self.complete,binding,result,user=self.other)
+        value,headers=self.complete(binding,result,user=self.owner)
+        self.assertEqual(value,{'linked':True})
+        self.assertFalse(any('SameSite=Strict' in value for key,value in headers if key=='Set-Cookie'))
+        self.assertTrue(self.request('telegram-login','GET',**owner)[0]['linked'])
+        self.assert_failure('telegram_login_invalid',self.complete,binding,result,user=self.owner)
+        with self.backend.connect() as db:
+            identities={row['user_id']:row['subject'] for row in db.execute('SELECT user_id,subject FROM telegram_login_identities')}
+        self.assertEqual(identities,{self.owner['id']:'provider-preview-sub',self.other['id']:'other-existing'})
+
+    def test_preview_blocks_pending_public_attempts_results_and_mfa(self):
+        seed=self.enable_owner_mfa()
+        self.assertEqual(self.finish('stable',self.owner,totp(seed,self.now//30))[0],{'linked':True})
+        self.now+=30
+        login,_=self.finish('stable')
+        self.assertTrue(login['mfa_required'])
+        state,binding=self.start('stable')
+        old_result=self.callback(state,binding)
+        pending=[self.start('stable'),self.start('other',self.other),
+                 self.start('stable',self.owner,totp(seed,self.now//30))]
+        self.preview(self.owner)
+        exchanges=len(self.idp.exchanges)
+        with self.backend.connect() as db:
+            results_before=db.execute('SELECT COUNT(*) FROM oauth_web_results').fetchone()[0]
+        for state,pending_binding in pending:
+            body,headers=self.request('telegram-login/callback','GET',cookie=pending_binding,
+                query=urlencode({'state':state,'code':'synthetic-provider-code'}))
+            self.assertEqual(body,b'')
+            self.assertIn(('Location','/app'),headers)
+            self.assertFalse(any(key=='Set-Cookie' for key,_ in headers))
+        self.assertEqual(len(self.idp.exchanges),exchanges)
+        with self.backend.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM oauth_web_results').fetchone()[0],results_before)
+        self.assert_failure('unauthorized',self.complete,binding,old_result)
+        self.assert_failure('telegram_login_invalid',self.complete,binding,old_result,user=self.owner)
+        self.assert_failure('not_found',self.request,'telegram-login/mfa',
+                            body={'challenge':login['challenge'],'code':totp(seed,self.now//30)})
+
+    def test_preview_rechecks_session_and_account_at_callback_and_completion(self):
+        self.preview(self.owner)
+        state,binding=self.start('belongs-to-owner',self.owner)
+        result=self.callback(state,binding)
+        value,headers=self.request('login',body={'email':'one@example.test','password':PASSWORD})
+        second_browser={'cookie':self.cookie(headers,self.owner['cookie'].split('=',1)[0])}
+        self.assertTrue(value['authenticated'])
+        self.assert_failure('not_found',self.complete,binding,result,user=second_browser)
+        self.preview(self.other)
+        self.assert_failure('unauthorized',self.complete,binding,result,user=self.owner)
+        self.preview(self.owner)
+        pending,pending_binding=self.start('belongs-to-owner',self.owner)
+        self.request('logout',cookie=self.owner['cookie'],csrf=self.owner['csrf'])
+        exchanges=len(self.idp.exchanges)
+        _,headers=self.request('telegram-login/callback','GET',cookie=pending_binding,
+            query=urlencode({'state':pending,'code':'synthetic-provider-code'}))
+        self.assertIn(('Location','/app'),headers)
+        self.assertFalse(any(key=='Set-Cookie' for key,_ in headers))
+        self.assertEqual(len(self.idp.exchanges),exchanges)
+        self.assert_failure('unauthorized',self.complete,binding,result,user=self.owner)
 
 
 if __name__=='__main__':

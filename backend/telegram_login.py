@@ -19,6 +19,7 @@ AUTHORIZE = ISSUER + '/auth'
 TOKEN_URL = ISSUER + '/token'
 JWKS = ISSUER + '/.well-known/jwks.json'
 FLOW = 'telegram-web'
+PREVIEW_FLOW = 'telegram-web-preview'
 CALLBACK = '/account/api/telegram-login/callback'
 OPAQUE = re.compile(r'[A-Za-z0-9_-]{43}')
 BINDING = re.compile(r'(?:v[AP]\.[A-Za-z0-9_-]{40}|[A-Za-z0-9_-]{43})')
@@ -83,10 +84,23 @@ class TelegramLogin:
     def __init__(self, backend, settings, verifier=None):
         self.backend, self.settings, self.verifier = backend, settings, verifier
         self.flow = LoginFlow(backend)
+        self.preview_user_id = settings.telegram_login_preview_user_id
 
     @property
     def enabled(self):
         return bool(self.settings.telegram_login_client_id and self.settings.telegram_login_client_secret)
+
+    @property
+    def public_enabled(self):
+        return self.enabled and not self.preview_user_id
+
+    @property
+    def result_provider(self):
+        return 'telegram-preview' if self.preview_user_id else 'telegram'
+
+    def link_available(self, actor):
+        return self.enabled and (not self.preview_user_id or (
+            actor['id'] == self.preview_user_id and actor['verified']))
 
     @property
     def redirect(self):
@@ -107,7 +121,7 @@ class TelegramLogin:
         return row is None or bool(row['has_password'])
 
     def status(self, actor):
-        require(self.enabled, 'not_found', 404)
+        require(self.link_available(actor), 'not_found', 404)
         with self.backend.connect() as db:
             self._web_active(db, actor, int(self.backend.clock()))
             linked = db.execute('SELECT 1 FROM telegram_login_identities WHERE user_id=?', (actor['id'],)).fetchone()
@@ -123,7 +137,7 @@ class TelegramLogin:
         return accept(self.backend, db, actor['id'], code)
 
     def start(self, binding, agent, actor=None, body=None):
-        require(self.enabled, 'not_found', 404)
+        require(self.link_available(actor) if actor is not None else self.public_enabled, 'not_found', 404)
         require(isinstance(binding, str) and BINDING.fullmatch(binding), 'telegram_login_invalid',401)
         if actor:
             require(body.get('allow_signin') is True, 'telegram_login_consent_required', 400)
@@ -139,9 +153,10 @@ class TelegramLogin:
                     who, factor = self.flow._principal(db, actor['id'], False)
                     payload.update(auth_hash=actor['_auth_hash'], version=self.flow._version(who,factor,False))
             if valid:
-                db.execute('DELETE FROM oauth_challenges WHERE client=? AND expires_at<=?', (FLOW,now))
+                client = PREVIEW_FLOW if self.preview_user_id else FLOW
+                db.execute('DELETE FROM oauth_challenges WHERE client=? AND expires_at<=?', (client,now))
                 db.execute('INSERT INTO oauth_challenges VALUES(?,?,?,?,?,?,?,0)',
-                           (token_hash(state), FLOW, token_hash(agent), token_hash(binding),
+                           (token_hash(state), client, token_hash(agent), token_hash(binding),
                             self.backend.cipher.encrypt(json.dumps(payload).encode()), actor['id'] if actor else None, now+300))
         require(valid,'invalid_credentials',401)
         challenge=base64.urlsafe_b64encode(hashlib.sha256(pkce.encode()).digest()).decode().rstrip('=')
@@ -151,16 +166,33 @@ class TelegramLogin:
         }), 'expires_in':300}
 
     def finish(self, state, code, agent, binding, cancelled=False):
+        uid, payload = self._consume(state, agent, binding)
+        if not self.preview_user_id:
+            return self._finish(uid, payload, code, agent, cancelled)
+        try:
+            value = self._finish(uid, payload, code, agent, cancelled)
+        except Failure as error:
+            value = {'error':error.code}
+        return {**value, '_preview_auth_hash':payload['auth_hash']}
+
+    def _consume(self, state, agent, binding):
         require(self.enabled, 'not_found', 404)
         require(isinstance(state,str) and OPAQUE.fullmatch(state) and BINDING.fullmatch(binding), 'telegram_login_invalid',401)
+        client = PREVIEW_FLOW if self.preview_user_id else FLOW
         with self.backend.transaction() as db:
             now=int(self.backend.clock())
-            row=db.execute('SELECT * FROM oauth_challenges WHERE hash=? AND client=?',(token_hash(state),FLOW)).fetchone()
+            row=db.execute('SELECT * FROM oauth_challenges WHERE hash=? AND client=?',(token_hash(state),client)).fetchone()
             require(row and not row['used_at'] and row['expires_at']>now
                     and hmac.compare_digest(row['agent_hash'],token_hash(agent))
                     and hmac.compare_digest(row['binding_hash'],token_hash(binding)), 'telegram_login_invalid',401)
             payload=json.loads(self.backend.cipher.decrypt(bytes(row['payload'])))
+            if self.preview_user_id:
+                require(row['user_id'] == self.preview_user_id, 'not_found', 404)
+                self._web_active(db, {'id':row['user_id'],'_auth_hash':payload['auth_hash']}, now)
             db.execute('UPDATE oauth_challenges SET used_at=?,payload=? WHERE hash=?',(max(1,now),b'',row['hash']))
+            return row['user_id'], payload
+
+    def _finish(self, uid, payload, code, agent, cancelled):
         require(not cancelled, 'telegram_login_cancelled', 400)
         client=self.settings.telegram_login_client_id
         if self.verifier is None:
@@ -178,7 +210,6 @@ class TelegramLogin:
             require(claims['exp']>now and now-600<=claims['iat']<=now+30,'telegram_login_invalid',401)
             identity=db.execute('SELECT user_id FROM telegram_login_identities WHERE client_id=? AND subject=?',
                                 (client,subject)).fetchone()
-            uid=row['user_id']
             if uid:
                 self._web_active(db, {'id':uid,'_auth_hash':payload['auth_hash']}, now)
                 who,factor=self.flow._principal(db,uid,False)
@@ -201,8 +232,13 @@ class TelegramLogin:
             require(user and user['verified'],'telegram_login_unlinked',401)
             return self.flow.customer_in(db,uid,agent,scope='telegram',context=self._mfa_context())
 
+    def authorize_preview_result(self, db, payload, auth_hash, now):
+        expected = payload.pop('_preview_auth_hash', '')
+        require(hmac.compare_digest(expected, auth_hash), 'not_found', 404)
+        self._web_active(db, {'id':self.preview_user_id, '_auth_hash':auth_hash}, now)
+
     def _mfa_context(self):
-        require(self.enabled, 'not_found', 404)
+        require(self.public_enabled, 'not_found', 404)
         return token_hash(self.settings.telegram_login_client_id + '\0' + self.settings.telegram_login_client_secret)
 
     def finish_mfa(self, challenge, code, agent):
@@ -214,7 +250,7 @@ class TelegramLogin:
                                 context=self._mfa_context(), authorize=connected)
 
     def unlink(self, actor, body):
-        require(self.enabled, 'not_found',404)
+        require(self.link_available(actor), 'not_found', 404)
         self.backend.reserve_reauth(actor)
         with self.backend.transaction() as db:
             valid=self._reauth_in(db,actor,body.get('password'),body.get('code'))

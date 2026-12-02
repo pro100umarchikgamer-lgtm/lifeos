@@ -2552,7 +2552,7 @@ async function account(m){
  if(section==='personal-import')await personalImportCenter(content).catch(report);
  if(section==='deletion'){if(deletionCenter())deletionCenter().page(content);else append(content,E('p',t('web_server_error')),button(t('retry'),()=>location.reload(),'secondary'));}
  if(section==='recovery'){if(recoveryCenter())recoveryCenter().page(content);else append(content,E('p',t('web_server_error')),button(t('retry'),()=>location.reload(),'secondary'));}
- if(section==='security'){privacy(content);if(state.telegramLoginEnabled)void telegramLoginSettings(content);}
+ if(section==='security'){privacy(content);if(state.telegramLoginEnabled||state.session.telegram_login_available===true)void telegramLoginSettings(content);}
  if(section==='devices')await devices(content).catch(error=>{if(error.code==='unauthorized'){report(error);return;}if(content.isConnected){content.replaceChildren(E('h2',t('account_devices')),E('p',errorText(error),'error'),button(t('retry'),()=>openSettings('devices'),'secondary'));}});
  if(section==='family'){familyPanel(content);familyPermissions(content);}
  try{if(section==='family')await incomingOwnership(content);if(section==='plan')await renderAccountPlan(content);if(section==='support')await support(content);}catch(e){report(e);}

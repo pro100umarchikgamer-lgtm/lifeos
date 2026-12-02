@@ -39,6 +39,7 @@ class Settings:
     telegram_pilot_allowlist: tuple[str, ...] = ()
     telegram_login_client_id: str = ''
     telegram_login_client_secret: str = field(default='', repr=False)
+    telegram_login_preview_user_id: str = ''
 
     def telegram_available(self, user_id):
         return self.telegram_pilot_ready() and user_id in self.telegram_pilot_allowlist
@@ -86,6 +87,7 @@ class Settings:
             telegram_pilot_allowlist=tuple(v.strip() for v in e.get('TELEGRAM_PILOT_ALLOWLIST','').split(',') if v.strip()),
             telegram_login_client_id=e.get('TELEGRAM_LOGIN_CLIENT_ID',''),
             telegram_login_client_secret=e.get('TELEGRAM_LOGIN_CLIENT_SECRET',''),
+            telegram_login_preview_user_id=e.get('TELEGRAM_LOGIN_PREVIEW_USER_ID',''),
             registration_allowlist=tuple(v.strip().casefold() for v in e.get('REGISTRATION_ALLOWLIST','').split(',') if v.strip()))
         from urllib.parse import urlsplit
         for origin in (value.site_origin,value.control_origin):
@@ -126,6 +128,11 @@ class Settings:
                 or value.telegram_login_client_id and not re.fullmatch(r'[0-9]{5,20}', value.telegram_login_client_id)
                 or value.telegram_login_client_secret and not re.fullmatch(r'[A-Za-z0-9_-]{16,256}',value.telegram_login_client_secret)):
             raise ValueError('Telegram Login requires separate OIDC client credentials')
+        preview = value.telegram_login_preview_user_id
+        if preview and (not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', preview)
+                        or preview == '00000000-0000-0000-0000-000000000000'
+                        or not value.telegram_login_client_id):
+            raise ValueError('Telegram Login preview requires an exact account UUID and OIDC credentials')
         if value.registration_mode not in ('closed','open'): raise ValueError('Invalid REGISTRATION_MODE')
         if any(len(v)>254 or not re.fullmatch(r'[^\s@,]+@[^\s@,]+\.[^\s@,]+',v) or '*' in v for v in value.registration_allowlist):
             raise ValueError('REGISTRATION_ALLOWLIST requires exact email addresses')
