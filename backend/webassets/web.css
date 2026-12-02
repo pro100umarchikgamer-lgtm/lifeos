@@ -419,7 +419,7 @@ body.product-site.focus-home .product-features .feature-row {
 @media (max-width: 759px) {
   body.product-site.focus-home > header.public-header,
   body.product-site.focus-home #app.landing:has(.product-hero) { width: calc(100% - 32px); padding-inline: 0; }
-  body.product-site.focus-home > header.public-header { min-height: 64px; }
+  body.product-site.focus-home > header.public-header { min-height: 74px; }
   body.product-site.focus-home #app.landing > .product-hero {
     grid-template-columns: minmax(0, 1fr);
     gap: 20px;

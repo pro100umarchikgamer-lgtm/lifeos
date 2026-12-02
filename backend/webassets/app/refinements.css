@@ -368,3 +368,67 @@ body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-no
  body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .today-money-currency{grid-row:span 3;align-self:baseline}
  body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .today-money-row>div{display:grid;grid-template-columns:minmax(0,1fr) max-content;align-items:baseline;gap:0 8px;min-inline-size:0}
 }
+
+body[data-design=clarity][data-reference-layout=b12] #root .today-page{
+ --today-accent-surface:color-mix(in srgb,var(--ux-green) 7%,var(--today-card));
+ --today-note-surface:color-mix(in srgb,light-dark(#d0ba89,#ae895d) 10%,var(--today-card));
+}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .intro h1{
+ color:var(--ux-ink);font-size:clamp(35px,4.2vw,56px);letter-spacing:-.05em;
+}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .intro .eyebrow{
+ color:var(--ux-muted);font-size:clamp(11px,1.3vw,13px);
+}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-grid h2{
+ display:flex;align-items:center;gap:8px;min-width:0;overflow-wrap:anywhere;
+}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-grid h2>.ui-icon{
+ width:17px;height:17px;flex:none;color:var(--ux-green);
+}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-grid .today-tasks{
+ border-block-start:3px solid var(--ux-green);box-shadow:0 3px 12px #17291a0b;
+}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-grid .today-finance-brief{
+ background:var(--today-accent-surface);
+}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-grid .today-notes{
+ background:var(--today-note-surface);
+}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .total .money-display{
+ font-weight:750;color:var(--ux-ink);
+}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .money-display{
+ font-variant-numeric:tabular-nums;
+}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-timeline>li:first-child::after{
+ box-shadow:0 0 0 3px var(--today-accent-surface);
+}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-notes .note-excerpt{
+ color:var(--ux-muted);line-height:1.45;
+}
+@media(min-width:760px){
+ body[data-design=clarity][data-reference-layout=b12] #root .today-page .intro>div{
+  flex-direction:column;align-items:flex-start;gap:5px;
+ }
+ body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-grid{
+  grid-template-areas:'main side' 'notes side' 'details details';
+ }
+ body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-details{
+  border-block-start:1px solid var(--today-rule);padding-block-start:20px;
+ }
+}
+@media(min-width:1180px){
+ body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-details{
+  grid-template-columns:repeat(3,minmax(0,1fr));
+ }
+}
+@media(max-width:759px){
+ body[data-design=clarity][data-reference-layout=b12] #root .today-page>.context-help{
+  order:10;
+ }
+}
+@media(max-width:430px){
+ body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-task-head h2>.ui-icon{
+  display:none;
+ }
+}

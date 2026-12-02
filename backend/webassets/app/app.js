@@ -864,7 +864,12 @@ function today(m){
  const side=E('div',undefined,'today-side');
  const details=E('div',undefined,'today-details');
  m.append(grid);
- const a=card(t('widget_tasks'));
+ function todayCard(label,kind){
+  const section=card(label);
+  section.firstElementChild.prepend(icon(kind));
+  return section;
+ }
+ const a=todayCard(t('widget_tasks'),'tasks');
  a.classList.add('today-tasks');
  const progress=E('progress');progress.max=tasks.length||1;progress.value=done;
  progress.setAttribute('aria-label',t('completed')+' '+done+' / '+tasks.length);
@@ -938,7 +943,6 @@ function today(m){
  for(const [index,r]of [...open,...completed].slice(0,6).entries()){const row=taskRow(r);if(index>=3)row.classList.add('today-task-secondary');a.append(row);}if(!tasks.length)a.append(emptyPanel('tasks',t('empty_tasks')));
  const taskActions=E('div',undefined,'task-actions');
  taskActions.append(button(t('web_all_tasks'),()=>openTabSection('tasks','main h1'),'text-button'));
- if(!pendingCreate&&!draft.operation)taskActions.append(button(t('web_open_task_form'),()=>editRecord('task'),'text-button'));
  const primary=E('div',undefined,'today-primary');
  a.append(taskActions);primary.append(a);append(grid,primary,side);
  const shortcuts=E('nav',undefined,'today-secondary-actions');shortcuts.setAttribute('aria-label',t('today'));
@@ -946,7 +950,7 @@ function today(m){
  const workspaceShortcut=button(referenceCopy(4),()=>referenceNavigate('account','family'),'secondary');workspaceShortcut.prepend(icon('account'));
  append(shortcuts,calendarShortcut,workspaceShortcut);grid.append(shortcuts);
 
- const finance=card(t('finances'));
+ const finance=todayCard(t('web_accounts'),'money');
  finance.classList.add('today-finance');
  const balanceBlock=E('div',undefined,'reference-balance');finance.append(balanceBlock);
  const reportCurrency=currencies[0];
@@ -970,7 +974,7 @@ function today(m){
  details.append(finance);
 
  if(dayEvents.length){
-  const schedule=card(t('web_today_schedule'));
+  const schedule=todayCard(t('web_today_schedule'),'calendar');
   schedule.classList.add('today-schedule');
   const timeline=E('ol',undefined,'today-timeline');
   for(const [index,o]of dayEvents.entries()){
@@ -984,12 +988,12 @@ function today(m){
   if(dayEvents.length>3){const more=button(t('web_calendar')+' · '+dayEvents.length,()=>{state.calendarDay=day;calendarMode='day';referenceNavigate('calendar');},'text-button today-schedule-more');schedule.append(more);}
   side.append(schedule);
  }
- const brief=card(t('finances'));
+ const brief=todayCard(t('finances'),'money');
  brief.classList.add('today-finance-brief');
  summaries(brief,day.slice(0,7),monthly,currencies);
  brief.append(button(t('web_history'),()=>openTabSection('money','#finance-ledger'),'text-button today-finance-history'));
  side.append(brief);
- const agenda=card(t('web_upcoming'));
+ const agenda=todayCard(t('web_upcoming'),'calendar');
  agenda.classList.add('today-agenda');
  const week=E('div',undefined,'today-week');
  const currentDay=new Date(day+'T12:00:00');
@@ -1014,7 +1018,7 @@ function today(m){
  agenda.append(agendaActions);
  details.prepend(agenda);
 
- const latest=card(referenceCopy(10));latest.classList.add('today-transactions');
+ const latest=todayCard(referenceCopy(10),'money');latest.classList.add('today-transactions');
  for(const r of records('transaction').sort((a,b)=>b.data.date.localeCompare(a.data.date)||b.seq-a.seq).slice(0,4)){
   const row=button('',()=>editRecord('transaction',r),'reference-transaction');
   const copy=E('span',undefined,'reference-transaction-copy');append(copy,E('strong',r.data.label||t(r.data.kind)),E('small',r.data.date));
@@ -1022,7 +1026,7 @@ function today(m){
  }
  if(!records('transaction').length)latest.append(E('p',t('empty_money'),'empty'));
  latest.append(button(t('web_all_operations'),()=>openTabSection('money','#finance-ledger'),'text-button'));details.append(latest);
- const notes=card(t('recent_notes'));
+ const notes=todayCard(t('recent_notes'),'notes');
  notes.classList.add('today-notes');
  const recent=records('note').sort((a,b)=>b.seq-a.seq).slice(0,2);
  for(const r of recent){

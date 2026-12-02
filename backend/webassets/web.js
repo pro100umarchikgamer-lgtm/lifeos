@@ -261,7 +261,9 @@ async function refreshPublicEditorial(request){
   if(request.page==='/early-access'){refreshEarlyEditorial?.();return;}
   const search=app.querySelector('#help-search');
   const query=search?.value,focused=search===document.activeElement;
+  const tourFocus=document.activeElement?.closest('#product-tour')?document.activeElement.id:null;
   await renderPublicPage(lastPublicConfig);
+  if(tourFocus&&currentEditorialRequest(request))document.getElementById(tourFocus)?.focus({preventScroll:true});
   if(search&&currentEditorialRequest(request)){
    const next=app.querySelector('#help-search');
    if(next){next.value=query;next.dispatchEvent(new Event('input'));if(focused)next.focus({preventScroll:true});}
@@ -298,6 +300,8 @@ async function renderPublicPage(config={}) {
  }
  document.body.classList.add('product-site');
  publicNavigation(path,config.entry);
+ const language=document.querySelector('header .global-language');
+ if(language)document.querySelector('body > footer').append(language);
  if(path==='/'){await landing(config);return;}
  document.body.classList.add('focus-public');
  app.classList.add('product-content','focus-info');
@@ -315,6 +319,7 @@ async function renderPublicPage(config={}) {
   const first=panel(pageCopy("first-record.title",globalThis.UladimI18n.text("literal_6da878c95d8d",{},"Начните с одной записи")),pageCopy("first-record.body",globalThis.UladimI18n.text("literal_bd5072b2079b",{},"Добавьте задачу, заметку или финансовый счёт в личном пространстве. Если хотите планировать вместе с близкими, создайте семейное пространство и пригласите их.")));
   first.id='first-record';
   add(app,startLink(config),links,first);
+  app.append(homeScenarios());
   installGuide(app);
   importGuide(app);
   return;
@@ -658,50 +663,208 @@ function homeIcon(name) {
  return icon;
 }
 
-function todayPreview() {
- const preview = el('section', undefined, 'workspace-preview');
- preview.setAttribute('aria-label', globalThis.UladimI18n.text("literal_d85805b43c95",{},"Пример интерфейса ULADIM"));
- const rail = el('div', undefined, 'preview-rail');
- rail.setAttribute('aria-hidden', 'true');
- rail.append(el('strong', 'ULADIM'));
- const views = [
-  ['today', globalThis.UladimI18n.text("literal_b688b4c0d783",{},"Сегодня")], ['tasks', globalThis.UladimI18n.text("literal_03cc1c2d5ac2",{},"Задачи")], ['calendar', globalThis.UladimI18n.text("literal_2ea15d96b2d0",{},"Календарь")],
-  ['notes', globalThis.UladimI18n.text("literal_04a18b51cdc2",{},"Заметки")], ['money', globalThis.UladimI18n.text("literal_d833b857223f",{},"Финансы")], ['account', globalThis.UladimI18n.text("literal_7bdb1f26464a",{},"Семья")]
+
+const PUBLIC_TOUR_COPY = {
+ ru: {
+  explore:'Попробовать демо', demo:'Демо-данные', mode:'Тема демо', light:'Светлая', dark:'Тёмная', personal:'Личное пространство',
+  agenda:'Расписание', balance:'Баланс за месяц', paid:'Оплатить интернет', plan:'Подготовить план на неделю', groceries:'Купить продукты',
+  call:'Звонок с командой', meet:'Встреча с семьёй', reminder:'Напоминание', personalTag:'Личное', workTag:'Работа',
+  weekend:'Планы на выходные', weekendNote:'Записать идеи для прогулки и выбрать маршрут.', recipes:'Ужины на неделю', recipesNote:'Собрать рецепты и добавить продукты в семейный список.',
+  spending:'Продукты', transport:'Транспорт', budget:'Бюджет на продукты', operations:'Последние операции', left:'доступно',
+  family:'Семейное пространство', members:'Участники', names:['Анна','Тимур'], sharedTasks:'Общие задачи', tickets:'Купить билеты на выходные',
+  how:'Как это работает', dayStory:'День начинается с одного экрана', dayBody:'Проверьте встречу в календаре, запишите задачу и посмотрите расходы за месяц в «Сегодня».',
+  sharedStory:'Общие планы без пересылок', sharedBody:'Соберите список покупок в семейном пространстве, распределите дела и сверяйтесь с общим бюджетом.',
+  web:'В браузере и на домашнем экране', android:'Клиент для Android', budgetHint:'Расходы по категориям и остаток бюджета.',
+  planHint:'Сроки задач, повторяющиеся события и заметки к планам.',
+  familyHint:'Семейные задачи, участники и общие расходы в отдельном пространстве.'
+ },
+ en: {
+  explore:'Try the demo', demo:'Sample data', mode:'Demo theme', light:'Light', dark:'Dark', personal:'Personal workspace',
+  agenda:'Schedule', balance:'Monthly balance', paid:'Pay the internet bill', plan:'Plan next week', groceries:'Buy groceries',
+  call:'Team call', meet:'Family get-together', reminder:'Reminder', personalTag:'Personal', workTag:'Work',
+  weekend:'Weekend plans', weekendNote:'Save ideas for a walk and choose a route.', recipes:'Dinners for the week', recipesNote:'Collect recipes and add ingredients to the family list.',
+  spending:'Groceries', transport:'Transport', budget:'Grocery budget', operations:'Recent transactions', left:'left',
+  family:'Family workspace', members:'Members', names:['Anna','Timur'], sharedTasks:'Shared tasks', tickets:'Buy weekend tickets',
+  how:'How it works', dayStory:'Start your day on one screen', dayBody:'Check a calendar event, capture a task and review your monthly expenses in Today.',
+  sharedStory:'Make plans together', sharedBody:'Build a shopping list in a family workspace, assign tasks and check the shared budget.',
+  web:'Browser and home screen', android:'Android client', budgetHint:'Spending by category and the budget you have left.',
+  planHint:'Task deadlines, recurring events and notes for your plans.',
+  familyHint:'Family tasks, members and shared expenses in a separate workspace.'
+ },
+ 'uz-Latn': {
+  explore:'Demoni sinab ko‘rish', demo:'Namuna ma’lumotlari', mode:'Demo mavzusi', light:'Yorug‘', dark:'Qorong‘i', personal:'Shaxsiy makon',
+  agenda:'Jadval', balance:'Oylik balans', paid:'Internet haqini to‘lash', plan:'Keyingi haftani rejalash', groceries:'Oziq-ovqat xarid qilish',
+  call:'Jamoa bilan qo‘ng‘iroq', meet:'Oilaviy uchrashuv', reminder:'Eslatma', personalTag:'Shaxsiy', workTag:'Ish',
+  weekend:'Dam olish kunlari rejalari', weekendNote:'Sayr g‘oyalarini yozing va yo‘nalishni tanlang.', recipes:'Haftalik kechki ovqatlar', recipesNote:'Retseptlarni yig‘ing va masalliqlarni oilaviy ro‘yxatga qo‘shing.',
+  spending:'Oziq-ovqat', transport:'Transport', budget:'Oziq-ovqat budjeti', operations:'So‘nggi operatsiyalar', left:'qoldi',
+  family:'Oilaviy makon', members:'A’zolar', names:['Anna','Temur'], sharedTasks:'Umumiy vazifalar', tickets:'Dam olish kuniga chipta olish',
+  how:'Qanday ishlaydi', dayStory:'Kunni bitta ekranda boshlang', dayBody:'«Bugun» bo‘limida kalendardagi tadbirni tekshiring, vazifa yozing va oylik xarajatlarni ko‘ring.',
+  sharedStory:'Rejalarni birga tuzing', sharedBody:'Oilaviy makonda xaridlar ro‘yxatini tuzing, ishlarni taqsimlang va umumiy budjetni kuzating.',
+  web:'Brauzerda va bosh ekranda', android:'Android ilovasi', budgetHint:'Toifalar bo‘yicha xarajatlar va budjet qoldig‘i.',
+  planHint:'Vazifa muddati, takroriy tadbirlar va rejalar uchun qaydlar.',
+  familyHint:'Alohida makonda oilaviy vazifalar, a’zolar va umumiy xarajatlar.'
+ },
+ 'uz-Cyrl': {
+  explore:'Демони синаб кўриш', demo:'Намуна маълумотлари', mode:'Демо мавзуси', light:'Ёруғ', dark:'Қоронғи', personal:'Шахсий макон',
+  agenda:'Жадвал', balance:'Ойлик баланс', paid:'Интернет ҳақини тўлаш', plan:'Кейинги ҳафтани режалаш', groceries:'Озиқ-овқат харид қилиш',
+  call:'Жамоа билан қўнғироқ', meet:'Оилавий учрашув', reminder:'Эслатма', personalTag:'Шахсий', workTag:'Иш',
+  weekend:'Дам олиш кунлари режалари', weekendNote:'Сайр ғояларини ёзинг ва йўналишни танланг.', recipes:'Ҳафталик кечки овқатлар', recipesNote:'Рецептларни йиғинг ва масаллиқларни оилавий рўйхатга қўшинг.',
+  spending:'Озиқ-овқат', transport:'Транспорт', budget:'Озиқ-овқат бюджети', operations:'Сўнгги операциялар', left:'қолди',
+  family:'Оилавий макон', members:'Аъзолар', names:['Анна','Темур'], sharedTasks:'Умумий вазифалар', tickets:'Дам олиш кунига чипта олиш',
+  how:'Қандай ишлайди', dayStory:'Кунни битта экранда бошланг', dayBody:'«Бугун» бўлимида календардаги тадбирни текширинг, вазифа ёзинг ва ойлик харажатларни кўринг.',
+  sharedStory:'Режаларни бирга тузинг', sharedBody:'Оилавий маконда харидлар рўйхатини тузинг, ишларни тақсимланг ва умумий бюджетни кузатинг.',
+  web:'Браузерда ва бош экранда', android:'Android иловаси', budgetHint:'Тоифалар бўйича харажатлар ва бюджет қолдиғи.',
+  planHint:'Вазифа муддати, такрорий тадбирлар ва режалар учун қайдлар.',
+  familyHint:'Алоҳида маконда оилавий вазифалар, аъзолар ва умумий харажатлар.'
+ }
+};
+const publicTourCopy=()=>PUBLIC_TOUR_COPY[authLanguage]||PUBLIC_TOUR_COPY.en;
+let demoView='today', demoTheme=null;
+
+function demoCard(title,children,variant=''){
+ return add(el('div',undefined,'tour-card'+(variant?' tour-card-'+variant:'')),el('h3',title),...children);
+}
+function demoList(items){
+ return add(el('ul',undefined,'tour-list'),...items.map(([title,detail,mark])=>{
+  const row=el('li');
+  if(mark!==undefined){
+   const check=el('span',mark?'✓':'','tour-check'+(mark?' is-done':''));
+   check.setAttribute('role','img');check.setAttribute('aria-label',mark?tr('completed'):
+    globalThis.UladimI18n.text("literal_a26855d237c7",{},"Открыто"));
+   row.append(check);
+  }
+  row.append(el('span',title));
+  if(detail)row.append(el('span',detail,'tour-row-detail'));
+  return row;
+ }));
+}
+function demoAmount(value,currency='RUB'){
+ return new Intl.NumberFormat(authLanguage,{
+  style:'currency',currency,currencyDisplay:'code',maximumFractionDigits:0
+ }).format(value);
+}
+function demoFinance(copy){
+ const budget=el('progress');budget.max=12000;budget.value=7150;budget.setAttribute('aria-label',copy.budget);
+ return [
+  demoCard(copy.budget,[el('strong',demoAmount(7150),'tour-value'),budget,el('p',demoAmount(4850)+' '+copy.left,'tour-muted')],'budget'),
+  demoCard(copy.operations,[demoList([[copy.spending,demoAmount(-3630)],[copy.transport,demoAmount(-54000,'UZS')],[copy.spending,demoAmount(-3520)]])])
  ];
- for (const [icon, label] of views) {
-  rail.append(add(el('div', undefined, 'preview-view'), homeIcon(icon), el('span', label)));
+}
+function demoWeek(){
+ const week=el('ol',undefined,'tour-week');
+ for(let i=9;i<=15;i++){
+  const date=new Date(Date.UTC(2026,10,i));
+  const weekday=date.toLocaleDateString(authLanguage,{weekday:'short',timeZone:'UTC'});
+  const item=add(el('li'),el('span',weekday),el('strong',String(i)));
+  if(i===12)item.setAttribute('aria-current','date');
+  week.append(item);
  }
-
- const desk = el('div', undefined, 'preview-workspace');
- const top = add(el('div', undefined, 'preview-top'),
-  add(el('div'), el('h2', globalThis.UladimI18n.text("literal_b688b4c0d783",{},"Сегодня")), el('p', globalThis.UladimI18n.text("literal_b3dd9eaa6408",{},"Четверг, 12 ноября"))),
-  el('span', globalThis.UladimI18n.text("literal_c77ad94944b7",{},"Пример интерфейса"), 'preview-label'));
-
- const tasks = el('div', undefined, 'preview-tasks');
- const progress = el('span', globalThis.UladimI18n.text("literal_63465cf1638a",{},"2 из 3"));
- progress.setAttribute('aria-label', globalThis.UladimI18n.text("literal_d3e336b32b80",{},"Выполнено 2 из 3 задач"));
- tasks.append(add(el('div', undefined, 'preview-task-heading'), el('h3', globalThis.UladimI18n.text("literal_bda54b51402c",{},"Задачи на сегодня")), progress));
- const list = el('ul', undefined, 'preview-task-list');
- for (const [done, label] of [[true, globalThis.UladimI18n.text("literal_77005228ad4a",{},"Ответить на письма")], [true, globalThis.UladimI18n.text("literal_316a787233b6",{},"Оплатить интернет")], [false, globalThis.UladimI18n.text("literal_b071f5afd6eb",{},"Подготовить план на неделю")]]) {
-  const row = el('li', undefined, 'preview-task');
-  const mark = el('span', undefined, 'preview-check' + (done ? ' checked' : ''));
-  mark.setAttribute('role', 'img');
-  mark.setAttribute('aria-label', done ? globalThis.UladimI18n.text("literal_c045c25ac488",{},"Выполнено") : globalThis.UladimI18n.text("literal_a26855d237c7",{},"Открыто"));
-  list.append(add(row, mark, el(done ? 's' : 'span', label)));
+ return week;
+}
+function demoPanels(labels,copy){
+ const events=[[copy.call,'10:00'],[copy.meet,'18:30']];
+ const tasks=[[copy.paid,copy.personalTag,true],[copy.plan,copy.workTag,false],[copy.groceries,copy.personalTag,false]];
+ const sampleDate=new Date(Date.UTC(2026,10,12)).toLocaleDateString(authLanguage,{
+  weekday:'long',month:'long',day:'numeric',timeZone:'UTC'
+ });
+ return {
+  today:[
+   demoCard(labels.tasks,[demoList(tasks)]),
+   demoCard(copy.agenda,[demoList(events)],'agenda'),
+   demoCard(copy.balance,[el('strong',demoAmount(27450),'tour-value')],'balance')
+  ],
+  tasks:[demoCard(labels.tasks,[demoList(tasks)]),demoCard(copy.reminder,[demoList([[copy.plan,sampleDate]])],'agenda')],
+  calendar:[demoCard(sampleDate,[demoWeek()],'calendar'),demoCard(copy.agenda,[demoList(events)],'agenda')],
+  notes:[
+   demoCard(copy.weekend,[el('p',copy.weekendNote,'tour-muted')],'note'),
+   demoCard(copy.recipes,[el('p',copy.recipesNote,'tour-muted')],'note')
+  ],
+  money:demoFinance(copy),
+  account:[
+   demoCard(copy.members,[add(el('ul',undefined,'tour-members'),...copy.names.map(name=>
+    add(el('li'),el('span',name[0],'tour-avatar'),el('span',name))
+   ))]),
+   demoCard(copy.sharedTasks,[demoList([[copy.groceries,copy.names[0],false],[copy.tickets,copy.names[1],true]])],'agenda')
+  ]
+ };
+}
+function todayPreview(){
+ const copy=publicTourCopy();
+ const labels={
+  today:tr('today'),tasks:tr('widget_tasks'),
+  calendar:globalThis.UladimI18n.text("literal_2ea15d96b2d0",{},"Календарь"),
+  notes:globalThis.UladimI18n.text("literal_04a18b51cdc2",{},"Заметки"),
+  money:tr('finances'),account:globalThis.UladimI18n.text("literal_7bdb1f26464a",{},"Семья")
+ };
+ const preview=el('section',undefined,'workspace-preview product-tour');
+ preview.id='product-tour';preview.tabIndex=-1;
+ preview.setAttribute('aria-label',copy.explore);
+ const modes=el('div',undefined,'tour-modes');modes.setAttribute('role','group');modes.setAttribute('aria-label',copy.mode);
+ const tabs=el('div',undefined,'preview-rail tour-tabs');
+ tabs.setAttribute('role','tablist');tabs.setAttribute('aria-label',copy.explore);
+ const desk=el('div',undefined,'preview-workspace');
+ const modeButtons=[];
+ function setMode(theme){
+  demoTheme=theme;preview.dataset.demoTheme=theme;
+  for(const [key,control] of modeButtons)control.setAttribute('aria-pressed',String(theme===key));
  }
- tasks.append(list);
-
- const time = el('time', '18:30');
- time.dateTime = '18:30';
- const event = add(el('div', undefined, 'preview-event'), homeIcon('calendar'), time, el('strong', globalThis.UladimI18n.text("literal_bf8c74bdefe8",{},"Встреча с семьёй")));
- const finance = add(el('div', undefined, 'preview-finance'), el('h3', globalThis.UladimI18n.text("literal_f03d1eb3692f",{},"Финансы за ноябрь")));
- const totals = el('dl', undefined, 'preview-totals');
- for (const [label, amount] of [[globalThis.UladimI18n.text("literal_384d916bbcef",{},"Доход"), '150 000 ₽'], [globalThis.UladimI18n.text("literal_a3140a45c029",{},"Расход"), '3 520 ₽']]) {
-  totals.append(add(el('div'), el('dt', label), el('dd', amount)));
+ for(const key of ['light','dark']){
+  const control=el('button',copy[key]);control.type='button';control.id='product-tour-mode-'+key;
+  modeButtons.push([key,control]);modes.append(control);
+  control.addEventListener('click',()=>setMode(key));
  }
- finance.append(totals);
- add(desk, top, tasks, event, finance);
- return add(preview, rail, desk);
+ const chosen=document.body.dataset.theme;
+ setMode(demoTheme||(chosen==='dark'||(chosen!=='light'&&matchMedia('(prefers-color-scheme: dark)').matches)?'dark':'light'));
+ const entries=[];
+ function select(index,focus=false){
+  demoView=entries[index].key;
+  for(const [i,{control,panel}] of entries.entries()){
+   control.setAttribute('aria-selected',String(index===i));control.tabIndex=index===i?0:-1;panel.hidden=index!==i;
+  }
+  if(focus)entries[index].control.focus();
+ }
+ const panels=demoPanels(labels,copy);
+ for(const [key,label] of Object.entries(labels)){
+  const index=entries.length;
+  const control=add(el('button',undefined,'preview-view'),homeIcon(key),el('span',label));
+  control.type='button';control.id='product-tour-tab-'+key;control.setAttribute('role','tab');
+  const panel=el('div',undefined,'tour-panel');
+  panel.id='product-tour-panel-'+key;panel.setAttribute('role','tabpanel');panel.tabIndex=0;
+  panel.setAttribute('aria-labelledby',control.id);
+  control.setAttribute('aria-controls',panel.id);
+  const title=add(el('div',undefined,'tour-panel-title'),el('p',key==='account'?copy.family:copy.personal),el('h2',label));
+  panel.append(title,add(el('div',undefined,'tour-cards'),...panels[key]));
+  entries.push({key,control,panel});tabs.append(control);desk.append(panel);
+  control.addEventListener('click',()=>select(index));
+  control.addEventListener('keydown',event=>{
+   const offset=event.key==='ArrowRight'?1:event.key==='ArrowLeft'?-1:0;
+   if(!offset&&event.key!=='Home'&&event.key!=='End')return;
+   event.preventDefault();
+   const target=event.key==='Home'?0:event.key==='End'?entries.length-1:(index+offset+entries.length)%entries.length;
+   select(target,true);
+  });
+ }
+ select(Math.max(0,entries.findIndex(entry=>entry.key===demoView)));
+ const top=add(el('div',undefined,'tour-top'),el('span',copy.demo,'tour-demo-label'),modes);
+ return add(preview,top,tabs,desk);
+}
+function homeScenarios(){
+ const copy=publicTourCopy(),stories=el('section',undefined,'home-scenarios');
+ stories.append(el('h2',copy.how));
+ const grid=el('div',undefined,'scenario-grid');
+ for(const [key,title,description] of [['today',copy.dayStory,copy.dayBody],['account',copy.sharedStory,copy.sharedBody]]){
+  const story=add(el('article',undefined,'home-scenario'),homeIcon(key),el('h3',title),el('p',description));
+  if(location.pathname==='/'){
+   const action=link(copy.explore,'#product-tour',true);
+   action.addEventListener('click',()=>{
+    const control=document.getElementById('product-tour-tab-'+key);
+    control?.click();control?.focus({preventScroll:true});
+   });
+   story.append(action);
+  }
+  grid.append(story);
+ }
+ return add(stories,grid);
 }
 
 async function landing(config) {
@@ -709,14 +872,21 @@ async function landing(config) {
  app.replaceChildren();
  app.classList.add('landing');
  const hero=el('section',undefined,'product-hero');
+ const tour=publicTourCopy();
  const copy=el('div',undefined,'hero-copy');
  const title=add(el('h1'),el('span',pageCopy("title",globalThis.UladimI18n.text("literal_89b6d34cb65a",{},"Важное —"))),' ',el('span',pageCopy("title-accent",globalThis.UladimI18n.text("literal_653aaacf3b2d",{},"в одном месте."))));
  add(copy,el('p',pageCopy("kicker",globalThis.UladimI18n.text("literal_f681e9d89ea8",{},"ULADIM · Личное и семейное пространство")),'hero-eyebrow'),title,
   el('p',pageCopy("lead",globalThis.UladimI18n.text("literal_3b798334ab05",{},"Задачи, заметки, календарь и финансы. Соберите повседневные дела в одном спокойном пространстве.")),'hero-description'));
- const actions=el('div',undefined,'hero-actions');
- actions.append(startLink(config));copy.append(actions);
+ const actions=add(el('div',undefined,'hero-actions'),startLink(config));
+ const demoLink=link(tour.explore,'#product-tour',true);
+ copy.append(add(el('div',undefined,'hero-entry'),actions,demoLink));
  copy.append(el('p',config.entry==='signed-in'?globalThis.UladimI18n.text("literal_91a004c79995",{},"Ваш аккаунт уже открыт в этом браузере."):pageCopy("guest-note",globalThis.UladimI18n.text("literal_6f4d88788598",{},"Сейчас все возможности доступны бесплатно.")),'hero-caption'));
- app.append(add(hero,copy,todayPreview()));
+ const android=el('a',tour.android);android.href='/download#android';
+ copy.append(add(el('ul',undefined,'hero-platforms'),
+  add(el('li'),homeIcon('today'),el('span',tour.web)),
+  add(el('li'),homeIcon('tasks'),android)));
+ const stage=add(el('div',undefined,'tour-stage'),todayPreview());
+ app.append(add(hero,copy,stage));
 
  const overview=el('section',undefined,'welcome-overview');
  overview.setAttribute('aria-label',globalThis.UladimI18n.text("literal_356b36b87ada",{},"Возможности ULADIM"));
@@ -724,8 +894,24 @@ async function landing(config) {
   sourceBlock("calendar",{title:globalThis.UladimI18n.text("literal_736e8b8178ad",{},"Планируйте день"),body:globalThis.UladimI18n.text("literal_df9bf0f7f1a0",{},"Задачи, заметки и события рядом.")}),
   sourceBlock("money",{title:globalThis.UladimI18n.text("literal_e9042c3f5512",{},"Ведите финансы"),body:globalThis.UladimI18n.text("literal_016f5d4e2585",{},"Счета, операции и бюджеты без суеты.")}),
   sourceBlock("account",{title:globalThis.UladimI18n.text("literal_5a0699214354",{},"Делайте вместе"),body:globalThis.UladimI18n.text("literal_f0666a80a518",{},"Личное пространство и общие семейные дела.")})
- ],({id,fields})=>add(el('div',undefined,'welcome-capability'),homeIcon(id),add(el('div'),el('h2',fields.title),el('p',fields.body))));
- app.append(overview);
+ ],({id,fields})=>{
+  const hints={calendar:tour.planHint,money:tour.budgetHint,account:tour.familyHint};
+  const card=add(el('article',undefined,'welcome-capability'),homeIcon(id),
+   add(el('div'),el('h2',fields.title),el('p',fields.body),el('p',hints[id],'capability-hint')));
+  const sample=el('div',undefined,'capability-preview');
+  sample.setAttribute('aria-hidden','true');
+  if(id==='calendar'){
+   const time=el('time','18:30');time.dateTime='18:30';add(sample,time,el('span',tour.meet));
+  }
+  if(id==='money'){
+   const budget=el('progress');budget.max=12000;budget.value=7150;
+   add(sample,el('span',demoAmount(budget.value)),budget);
+  }
+  if(id==='account')add(sample,...tour.names.map(name=>el('span',name[0],'capability-avatar')),el('span',tour.sharedTasks));
+  if(sample.childElementCount)card.append(sample);
+  card.dataset.capability=id;return card;
+ });
+ app.append(overview,homeScenarios());
  const learn=el('nav',undefined,'welcome-resources');learn.setAttribute('aria-label',globalThis.UladimI18n.text("literal_6ed487146e23",{},"Узнать больше"));
  editorialRegion(learn,'resources',[
   sourceBlock("docs",{label:globalThis.UladimI18n.text("literal_04afc09e60bd",{},"Возможности"),href:"/docs"}),
