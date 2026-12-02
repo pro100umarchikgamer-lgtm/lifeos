@@ -1,0 +1,304 @@
+"""Optional single worker for the Telegram pilot. No listening socket."""
+import contextlib
+from http.client import HTTPException
+import json
+import logging
+import os
+import re
+import stat
+import time
+from urllib.error import HTTPError
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
+
+from .telegram_pilot import TelegramPilot, positive_id
+
+log = logging.getLogger('lifeos.telegram')
+WORKER_LOCK = 748934552
+POLL_SECONDS = 20
+BATCH_SIZE = 20
+MAX_RESPONSE = 512 * 1024
+MAX_PROVIDER_WAIT = 300
+TOKEN = re.compile(r'[0-9]{5,20}:[A-Za-z0-9_-]{30,80}')
+OPEN_ULADIM = {'ru': 'Открыть ULADIM', 'en': 'Open ULADIM', 'uz-Latn': 'ULADIMni ochish'}
+
+COPY = {
+    'ru': {
+        'code': 'Код ULADIM: {code}. Введите его в той же вкладке ULADIM. Никому не пересылайте код.',
+        'help': 'Подключите Telegram в настройках ULADIM. Затем отправьте текст или /task Текст. /disconnect отключает связь.',
+        'unlinked': 'Подключите этот чат в настройках ULADIM.',
+        'invite_invalid': 'Приглашение недоступно. Создайте новое в ULADIM.',
+        'created': 'Задача добавлена в личное пространство.',
+        'disconnected': 'Связь с ULADIM отключена.',
+        'stale': 'Отправьте сообщение заново после подключения.',
+        'invalid_task': 'Введите название задачи длиной до 2000 символов.',
+        'workspace_required': 'Для записи нужно одно собственное личное пространство в ULADIM.',
+        'capture_rejected': 'Задачу не удалось добавить. Откройте ULADIM и проверьте личное пространство.',
+    },
+    'en': {
+        'code': 'ULADIM code: {code}. Enter it in the same ULADIM tab. Do not share this code.',
+        'help': 'Connect Telegram in ULADIM settings. Then send text or /task Text. Use /disconnect to unlink.',
+        'unlinked': 'Connect this chat in ULADIM settings.',
+        'invite_invalid': 'This invitation is unavailable. Create a new one in ULADIM.',
+        'created': 'Task added to your personal workspace.',
+        'disconnected': 'Disconnected from ULADIM.',
+        'stale': 'Send a new message now that the chat is connected.',
+        'invalid_task': 'Enter a task title of up to 2,000 characters.',
+        'workspace_required': 'Task capture requires exactly one personal workspace you own in ULADIM.',
+        'capture_rejected': 'The task could not be added. Open ULADIM and check your personal workspace.',
+    },
+    'uz-Latn': {
+        'code': 'ULADIM kodi: {code}. Uni ULADIMning o‘sha varag‘ida kiriting. Kodni hech kimga yubormang.',
+        'help': 'ULADIM sozlamalarida Telegramni ulang. So‘ng matn yoki /task Matn yuboring. Uzish uchun /disconnect yuboring.',
+        'unlinked': 'Bu chatni ULADIM sozlamalarida ulang.',
+        'invite_invalid': 'Taklif yaroqsiz. ULADIMda yangi taklif yarating.',
+        'created': 'Vazifa shaxsiy makoningizga qo‘shildi.',
+        'disconnected': 'ULADIM bilan aloqa uzildi.',
+        'stale': 'Chat ulangandan keyin yangi xabar yuboring.',
+        'invalid_task': '2000 belgigacha bo‘lgan vazifa nomini kiriting.',
+        'workspace_required': 'Vazifa yozish uchun ULADIMda sizga tegishli bitta shaxsiy makon kerak.',
+        'capture_rejected': 'Vazifa qo‘shilmadi. ULADIMni ochib, shaxsiy makoningizni tekshiring.',
+    },
+}
+
+
+class TransportError(Exception):
+    """A known category with no provider text, payload or URL."""
+    def __init__(self, category, *, wait=0, terminal=False):
+        super().__init__(category)
+        self.category = category
+        self.wait = wait
+        self.terminal = terminal
+
+
+class NoRedirect(HTTPRedirectHandler):
+    def redirect_request(self, *args, **kwargs):
+        return None
+
+
+def read_token(path):
+    if not path:
+        raise TransportError('token_file', terminal=True)
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NONBLOCK | os.O_NOFOLLOW)
+        with os.fdopen(fd, 'rb') as file:
+            meta = os.fstat(file.fileno())
+            if not stat.S_ISREG(meta.st_mode) or meta.st_uid != os.geteuid() or meta.st_mode & 0o077 or meta.st_size > 128:
+                raise TransportError('token_file', terminal=True)
+            raw = file.read(128).strip().decode('ascii')
+    except (OSError, UnicodeError):
+        raise TransportError('token_file', terminal=True) from None
+    if not TOKEN.fullmatch(raw):
+        raise TransportError('token_file', terminal=True)
+    return raw
+
+
+class TelegramAPI:
+    def __init__(self, token, opener=None):
+        self.token = token
+        self.opener = opener or build_opener(ProxyHandler({}), NoRedirect())
+
+    @staticmethod
+    def _payload(stream):
+        raw = stream.read(MAX_RESPONSE + 1)
+        if len(raw) > MAX_RESPONSE:
+            raise TransportError('protocol')
+        value = json.loads(raw)
+        if not isinstance(value, dict):
+            raise TransportError('protocol')
+        return value
+
+    @staticmethod
+    def _check(method, status, payload):
+        if status == 401:
+            raise TransportError('unauthorized', terminal=True)
+        if status == 409:
+            raise TransportError('conflict', terminal=True)
+        if status == 429:
+            parameters = payload.get('parameters')
+            wait = parameters.get('retry_after') if isinstance(parameters, dict) else None
+            wait = max(1, wait) if type(wait) is int else 30
+            if wait > MAX_PROVIDER_WAIT:
+                raise TransportError('rate_limit_pause', terminal=True)
+            raise TransportError('rate_limited', wait=wait)
+        if method in ('sendMessage', 'setChatMenuButton') and status in (400, 403):
+            raise TransportError('reply_unavailable')
+        if 300 <= status < 500:
+            raise TransportError('provider_rejected', terminal=True)
+        raise TransportError('provider_unavailable')
+
+    def call(self, method, body):
+        if method not in ('getMe', 'getUpdates', 'sendMessage', 'setChatMenuButton'):
+            raise TransportError('invalid_method', terminal=True)
+        request = Request(
+            f'https://api.telegram.org/bot{self.token}/{method}',
+            data=json.dumps(body).encode(),
+            headers={'Content-Type': 'application/json'}, method='POST')
+        try:
+            try:
+                with self.opener.open(request, timeout=28 if method == 'getUpdates' else 8) as response:
+                    payload = self._payload(response)
+            except HTTPError as error:
+                with error:
+                    payload = {}
+                    if error.code == 429:
+                        try:
+                            payload = self._payload(error)
+                        except (ValueError, OSError, HTTPException, TransportError, RecursionError):
+                            pass
+                self._check(method, error.code, payload)
+        except (OSError, HTTPException, ValueError, RecursionError):
+            raise TransportError('network_or_protocol') from None
+        if payload.get('ok') is not True or 'result' not in payload:
+            code = payload.get('error_code')
+            self._check(method, code if type(code) is int else 502, payload)
+        return payload['result']
+
+
+class Poller:
+    def __init__(self, api, pilot, guard, sleep=time.sleep):
+        self.api, self.pilot, self.guard, self.sleep = api, pilot, guard, sleep
+        self.offset = None
+        self.identity_checked = False
+        self.sweep_at = 0
+
+    def _check_identity(self):
+        info = self.api.call('getMe', {})
+        if (not isinstance(info, dict) or info.get('is_bot') is not True
+                or not isinstance(info.get('username'), str)
+                or info['username'].lower() != self.pilot.bot):
+            raise TransportError('wrong_bot', terminal=True)
+        self.identity_checked = True
+
+    def step(self):
+        self.guard()
+        if not self.identity_checked:
+            self._check_identity()
+        now = time.monotonic()
+        if now >= self.sweep_at:
+            self.pilot.sweep()
+            self.sweep_at = now + 600
+        params = {'timeout': POLL_SECONDS, 'limit': BATCH_SIZE, 'allowed_updates': ['message']}
+        if self.offset is not None:
+            params['offset'] = self.offset
+        batch = self.api.call('getUpdates', params)
+        if (not isinstance(batch, list) or len(batch) > BATCH_SIZE
+                or any(not isinstance(item, dict) or not positive_id(item.get('update_id')) for item in batch)):
+            raise TransportError('protocol')
+        # An empty successful response has acknowledged the old offset. Do not
+        # retain a high watermark across Telegram's idle update-ID reset.
+        if not batch:
+            self.offset = None
+        for update in sorted(batch, key=lambda item: item['update_id']):
+            self.guard()
+            reply = self.pilot.process(update)
+            if reply is not None:
+                self._send(reply)
+            # Telegram confirms this only on the next poll. After restart an
+            # unconfirmed update replays its already-committed receipt.
+            self.offset = update['update_id'] + 1
+
+    def _send(self, reply):
+        text = COPY[reply.locale][reply.kind].format(code=reply.code)
+        if reply.kind in ('created', 'help', 'unlinked', 'workspace_required', 'capture_rejected'):
+            text += '\n' + self.pilot.settings.site_origin + '/app'
+        web_app = {'url': self.pilot.settings.site_origin + '/app?telegram=1&lang=' + reply.locale}
+        launcher = {'text': OPEN_ULADIM[reply.locale], 'web_app': web_app}
+        body = {'chat_id': reply.chat_id, 'text': text, 'link_preview_options': {'is_disabled': True}}
+        if reply.kind in ('help', 'code', 'created'):
+            body['reply_markup'] = {'inline_keyboard': [[launcher]]}
+        try:
+            self.api.call('sendMessage', body)
+        except TransportError as error:
+            if error.category != 'reply_unavailable':
+                raise
+            # The task receipt is durable even if the chat blocks the reply.
+            log.warning('telegram_reply_unavailable')
+            return
+        if reply.kind == 'code':
+            try:
+                self.api.call('setChatMenuButton', {'chat_id': reply.chat_id,
+                                                   'menu_button': {'type': 'web_app', **launcher}})
+            except TransportError as error:
+                if error.category != 'reply_unavailable':
+                    raise
+                log.warning('telegram_menu_unavailable')
+
+    def run(self):
+        failures = 0
+        while True:
+            try:
+                self.step()
+                failures = 0
+            except TransportError as error:
+                if error.terminal:
+                    raise
+                failures += 1
+                log.warning('telegram_retry category=%s', error.category)
+                self.sleep(error.wait or min(30, 2**min(failures, 5)))
+            except Exception:
+                failures += 1
+                log.warning('telegram_retry category=storage_or_runtime')
+                self.sleep(min(30, 2**min(failures, 5)))
+
+
+@contextlib.contextmanager
+def singleton(backend):
+    # Held on one reserved connection, never in the global mutation transaction.
+    db = backend.connect()
+    acquired = False
+    try:
+        acquired = db.execute('SELECT pg_try_advisory_lock(?) AS locked', (WORKER_LOCK,)).fetchone()['locked']
+        if not acquired:
+            raise TransportError('worker_conflict', terminal=True)
+
+        def guard():
+            try:
+                db.execute('SELECT 1')
+            except Exception:
+                raise TransportError('worker_lock_lost', terminal=True) from None
+
+        yield guard
+    finally:
+        if acquired:
+            try:
+                db.execute('SELECT pg_advisory_unlock(?)', (WORKER_LOCK,))
+            except Exception:
+                pass
+        db.close()
+
+
+def main():
+    from cryptography.fernet import Fernet
+    from .config import Settings
+    from .postgres import PostgresBackend
+
+    logging.basicConfig(level=logging.INFO)
+    logging.getLogger('psycopg.pool').setLevel(logging.CRITICAL)
+    backend = None
+    try:
+        settings = Settings.load()
+        if not settings.telegram_pilot_enabled or not settings.telegram_pilot_bot or not settings.telegram_pilot_allowlist:
+            log.info('telegram_pilot_disabled')
+            return 0
+        token = read_token(os.environ.get('TELEGRAM_PILOT_TOKEN_FILE'))
+        backend = PostgresBackend(settings.database_url, Fernet(settings.email_queue_key.encode()), pool_size=2)
+        with singleton(backend) as guard:
+            from .account_erasure import initialize
+            from .record_erasure import initialize as initialize_records
+            initialize(backend, settings.account_erasure_ledger, settings.account_erasure_ack_socket)
+            initialize_records(backend, settings.record_erasure_ledger, settings.record_erasure_ack_socket,
+                               settings.record_erasure_required)
+            Poller(TelegramAPI(token), TelegramPilot(backend, settings), guard).run()
+    except TransportError as error:
+        log.error('telegram_worker_stopped category=%s', error.category)
+        return 1
+    except Exception:
+        log.error('telegram_worker_stopped category=startup_or_storage')
+        return 1
+    finally:
+        if backend is not None:
+            backend.close()
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())

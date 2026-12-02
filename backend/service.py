@@ -428,11 +428,11 @@ class Backend(AccountSessions):
             try: results.append(self._record_operation(actor,wid,op))
             except Failure as error: results.append({'id':op.get('id'),'status':'rejected','error':error.code})
         return {'results':results}
-    def _record_operation(self,actor,wid,op):
+    def _record_operation(self,actor,wid,op,*,connection=None):
         require(isinstance(op,dict));action=op.get('action');require(action in ('record.restore','record.put','record.delete','record.grant','request.fulfill','task.complete','task.review'))
         identifier(op.get('id'))
         rid=identifier(op.get('record_id'))
-        with self.transaction() as db:
+        with (self.transaction() if connection is None else contextlib.nullcontext(connection)) as db:
             space=self._workspace(db,actor,wid)
             if space['kind']=='family':self.check_service(db,actor['id'],'family_write')
             row=db.execute('SELECT * FROM records WHERE id=?',(rid,)).fetchone()

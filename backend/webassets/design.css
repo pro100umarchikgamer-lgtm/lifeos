@@ -3636,6 +3636,31 @@ body[data-design=clarity] .notification-privacy { padding-block-start:18px;margi
  body[data-design=clarity] .notification-status { padding:12px; }
 }
 
+/* Telegram provides visual insets only. The ordinary app owns its layout. */
+html[data-telegram-mini=true] {
+ --mini-top:max(env(safe-area-inset-top),var(--telegram-top,0px));
+ --mini-right:max(env(safe-area-inset-right),var(--telegram-right,0px));
+ --mini-bottom:max(env(safe-area-inset-bottom),var(--telegram-bottom,0px));
+ --mini-left:max(env(safe-area-inset-left),var(--telegram-left,0px));
+}
+html[data-telegram-mini=true] .telegram-browser-action {display:grid;justify-items:start;gap:6px;margin-block:8px}
+html[data-telegram-mini=true] .telegram-browser-action p {margin:0}
+html[data-telegram-mini=true] dialog[open] {max-height:min(90dvh,calc(var(--telegram-visible-height,100dvh) - 16px))}
+html[data-telegram-mini=true] .login {margin-block-start:max(24px,var(--mini-top))}
+@media(max-width:759px) {
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>header {
+  top:var(--mini-top);left:var(--mini-left);right:var(--mini-right)
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>main:not(.login) {
+  margin-block-start:var(--mini-top);padding-inline:max(16px,var(--mini-left)) max(16px,var(--mini-right));
+  padding-block-end:calc(100px + var(--mini-bottom))
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>.reference-sidebar {
+  inset:auto var(--mini-right) var(--mini-bottom) var(--mini-left);width:auto;padding-block-end:5px
+ }
+ html[data-telegram-keyboard=true] #root>.reference-sidebar {visibility:hidden}
+}
+
 /* app/refinements.css */
 /* November 13 recorded feedback: quiet editors, useful reports and bounded lists. */
 /* Shared native control boundary: padding belongs to a stable box, not UA date internals. */

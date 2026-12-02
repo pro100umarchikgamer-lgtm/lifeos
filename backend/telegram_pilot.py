@@ -1,0 +1,298 @@
+"""Opt-in, write-only capture from Telegram into a personal workspace."""
+import hashlib
+import hmac
+import re
+import secrets
+import uuid
+from dataclasses import dataclass
+
+from .request_locale import current_locale
+from .service import Failure, require, token_hash
+
+INVITE_SECONDS = 600
+MAX_ATTEMPTS = 5
+INVITE_TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
+CONFIRMATION = re.compile(r'[0-9]{8}')
+TASK_NAMESPACE = uuid.UUID('67a6ea57-80fc-41a2-8b26-8165bfac3e4c')
+
+
+def forget_in(db, uid, device_id=None):
+    """Called under the existing mutation lock by disconnect, revoke and erase."""
+    if device_id is None:
+        db.execute('DELETE FROM telegram_pilot_links WHERE user_id=?', (uid,))
+        db.execute('DELETE FROM telegram_pilot_invites WHERE user_id=?', (uid,))
+    else:
+        db.execute('DELETE FROM telegram_pilot_links WHERE user_id=? AND device_id=?', (uid, device_id))
+        db.execute('DELETE FROM telegram_pilot_invites WHERE user_id=? AND session_hash IN '
+                   '(SELECT hash FROM web_sessions WHERE device_id=?)', (uid, device_id))
+
+
+def locale_for(value):
+    key = value.lower().split('-', 1)[0] if isinstance(value, str) else ''
+    return {'ru': 'ru', 'uz': 'uz-Latn'}.get(key, 'en')
+
+
+def positive_id(value):
+    # Telegram documents IDs with at most 52 significant bits.
+    return type(value) is int and 0 < value < 2**52
+
+
+@dataclass(frozen=True)
+class PrivateMessage:
+    update_id: int
+    sender: int
+    sent_at: int
+    text: str
+    locale: str
+
+    @classmethod
+    def parse(cls, update):
+        if not isinstance(update, dict) or not positive_id(update.get('update_id')):
+            return None
+        message = update.get('message')
+        if not isinstance(message, dict) or any(key in message for key in (
+                'sender_chat', 'via_bot', 'forward_origin', 'forward_date', 'business_connection_id')):
+            return None
+        chat, sender = message.get('chat'), message.get('from')
+        if not isinstance(chat, dict) or not isinstance(sender, dict):
+            return None
+        chat_id, uid, date = chat.get('id'), sender.get('id'), message.get('date')
+        text = message.get('text')
+        if (chat.get('type') != 'private' or sender.get('is_bot') is not False
+                or not positive_id(uid) or not positive_id(chat_id) or uid != chat_id
+                or not positive_id(date) or not isinstance(text, str) or len(text) > 4096):
+            return None
+        return cls(update['update_id'], uid, date, text.strip(), locale_for(sender.get('language_code')))
+
+
+@dataclass(frozen=True)
+class Reply:
+    chat_id: int
+    kind: str
+    locale: str
+    code: str = ''
+
+
+class TelegramPilot:
+    def __init__(self, backend, settings):
+        self.backend = backend
+        self.settings = settings
+        self.bot = settings.telegram_pilot_bot
+
+    def _mac(self, purpose, *parts):
+        material = ':'.join(('telegram-pilot-v1', purpose, self.bot, *map(str, parts)))
+        return hmac.new(self.settings.rate_limit_key.encode(), material.encode(), hashlib.sha256).digest()
+
+    def _code(self, invite):
+        digest = self._mac('confirmation', invite['digest'], invite['sender_id'], invite['claim_update'])
+        return f'{int.from_bytes(digest[:8], "big") % 100_000_000:08d}'
+
+    def _web_session(self, db, uid, session_hash, now):
+        self.backend._account_available(db, uid)
+        row = db.execute(
+            'SELECT w.device_id FROM web_sessions w JOIN devices d ON d.id=w.device_id AND d.user_id=w.user_id '
+            'JOIN users u ON u.id=w.user_id WHERE w.hash=? AND w.user_id=? AND w.expires_at>? '
+            'AND d.revoked_at=0 AND u.verified=1', (session_hash, uid, now)).fetchone()
+        require(row is not None, 'unauthorized', 401)
+        return row['device_id']
+
+    def _authorize_web(self, db, actor, now):
+        require(self.settings.telegram_available(actor['id']), 'not_found', 404)
+        return self._web_session(db, actor['id'], actor['_auth_hash'], now)
+
+    def _linked(self, db, uid):
+        return db.execute('SELECT 1 FROM telegram_pilot_links WHERE user_id=?', (uid,)).fetchone()
+
+    def _invite_for_web(self, db, actor, now):
+        return db.execute(
+            'SELECT * FROM telegram_pilot_invites WHERE user_id=? AND session_hash=? AND bot_name=? AND expires_at>?',
+            (actor['id'], actor['_auth_hash'], self.bot, now)).fetchone()
+
+    def status(self, actor):
+        now = int(self.backend.clock())
+        with self.backend.connect() as db:
+            self._authorize_web(db, actor, now)
+            if self._linked(db, actor['id']):
+                return {'state': 'linked'}
+            invite = self._invite_for_web(db, actor, now)
+            if invite:
+                return {'state': 'pending' if invite['sender_id'] is not None else 'invited'}
+            return {'state': 'disconnected'}
+
+    def invite(self, actor):
+        uid = actor['id']
+        raw = secrets.token_urlsafe(32)
+        with self.backend.transaction() as db:
+            now = int(self.backend.clock())
+            self._authorize_web(db, actor, now)
+            require(not self._linked(db, uid), 'telegram_already_linked', 409)
+            db.execute('DELETE FROM telegram_pilot_invites WHERE user_id=?', (uid,))
+            db.execute(
+                'INSERT INTO telegram_pilot_invites(user_id,session_hash,bot_name,digest,expires_at,locale) '
+                'VALUES(?,?,?,?,?,?)',
+                (uid, actor['_auth_hash'], self.bot, token_hash(raw), now + INVITE_SECONDS, locale_for(current_locale())))
+        return {'state': 'invited', 'link': f'https://t.me/{self.bot}?start={raw}', 'expires_in': INVITE_SECONDS}
+
+    def confirm(self, actor, code):
+        uid = actor['id']
+        matched = False
+        with self.backend.transaction() as db:
+            now = int(self.backend.clock())
+            device = self._authorize_web(db, actor, now)
+            require(not self._linked(db, uid), 'telegram_already_linked', 409)
+            invite = self._invite_for_web(db, actor, now)
+            if invite and invite['sender_id'] is not None:
+                matched = bool(isinstance(code, str) and CONFIRMATION.fullmatch(code)
+                               and hmac.compare_digest(self._code(invite), code))
+                if matched:
+                    require(not self._link_for_sender(db, invite['sender_id']), 'telegram_already_linked', 409)
+                    db.execute('INSERT INTO telegram_pilot_links VALUES(?,?,?,?,?,?)',
+                               (uid, device, self.bot, invite['sender_id'], now, invite['locale']))
+                if matched or invite['attempts'] + 1 >= MAX_ATTEMPTS:
+                    db.execute('DELETE FROM telegram_pilot_invites WHERE user_id=?', (uid,))
+                else:
+                    db.execute('UPDATE telegram_pilot_invites SET attempts=attempts+1 WHERE user_id=?', (uid,))
+        # An incorrect proof must commit its attempt before responding.
+        require(matched, 'telegram_confirmation_invalid', 400)
+        return {'state': 'linked'}
+
+    def disconnect(self, actor):
+        with self.backend.transaction() as db:
+            self._authorize_web(db, actor, int(self.backend.clock()))
+            forget_in(db, actor['id'])
+        return {'state': 'disconnected'}
+
+    def sweep(self):
+        with self.backend.transaction() as db:
+            db.execute('DELETE FROM telegram_pilot_invites WHERE expires_at<=?', (int(self.backend.clock()),))
+
+    def _link_for_sender(self, db, sender):
+        return db.execute('SELECT * FROM telegram_pilot_links WHERE bot_name=? AND sender_id=?',
+                          (self.bot, sender)).fetchone()
+
+    def _claim(self, db, message, raw, now):
+        if not INVITE_TOKEN.fullmatch(raw):
+            return 'invite_invalid', message.locale
+        invite = db.execute(
+            'SELECT * FROM telegram_pilot_invites WHERE digest=? AND bot_name=? AND expires_at>? AND sender_id IS NULL',
+            (token_hash(raw), self.bot, now)).fetchone()
+        if not invite or not self.settings.telegram_available(invite['user_id']):
+            return 'invite_invalid', message.locale
+        try:
+            self._web_session(db, invite['user_id'], invite['session_hash'], now)
+        except Failure:
+            return 'invite_invalid', message.locale
+        if self._linked(db, invite['user_id']) or self._link_for_sender(db, message.sender):
+            return 'invite_invalid', message.locale
+        db.execute('DELETE FROM telegram_pilot_invites WHERE bot_name=? AND sender_id=? AND expires_at<=?',
+                   (self.bot, message.sender, now))
+        if db.execute('SELECT 1 FROM telegram_pilot_invites WHERE bot_name=? AND sender_id=?',
+                      (self.bot, message.sender)).fetchone():
+            return 'invite_invalid', message.locale
+        db.execute('UPDATE telegram_pilot_invites SET sender_id=?,claim_update=? WHERE digest=?',
+                   (message.sender, message.update_id, invite['digest']))
+        return 'code', invite['locale']
+
+    def _replay_code(self, db, message, now):
+        invite = db.execute(
+            'SELECT * FROM telegram_pilot_invites WHERE bot_name=? AND sender_id=? AND claim_update=? AND expires_at>?',
+            (self.bot, message.sender, message.update_id, now)).fetchone()
+        if not invite or not self.settings.telegram_available(invite['user_id']):
+            return ''
+        try:
+            self._web_session(db, invite['user_id'], invite['session_hash'], now)
+        except Failure:
+            return ''
+        return self._code(invite)
+
+    def _capture(self, db, message, link, title):
+        uid = link['user_id']
+        if not self.settings.telegram_available(uid):
+            return 'unlinked'
+        if message.sent_at <= link['linked_at']:
+            return 'stale'
+        actor = db.execute(
+            'SELECT u.id,u.verified FROM users u JOIN devices d ON d.user_id=u.id '
+            'WHERE d.id=? AND d.revoked_at=0 AND u.id=? AND u.verified=1',
+            (link['device_id'], uid)).fetchone()
+        if not actor:
+            return 'unlinked'
+        try:
+            self.backend._account_available(db, uid)
+        except Failure:
+            return 'unlinked'
+        if not 0 < len(title) <= 2000 or '\x00' in title or any(0xd800 <= ord(c) <= 0xdfff for c in title):
+            return 'invalid_task'
+        spaces = db.execute(
+            "SELECT w.id FROM workspaces w JOIN memberships m ON m.workspace_id=w.id "
+            "WHERE w.creator_id=? AND w.kind='personal' AND w.dissolved=0 AND m.user_id=? "
+            "AND m.role='owner' AND m.active=1 ORDER BY w.id LIMIT 2", (uid, uid)).fetchall()
+        if len(spaces) != 1:
+            return 'workspace_required'
+
+        key = f'{self.bot}:{message.update_id}'
+        operation = {
+            'id': str(uuid.uuid5(TASK_NAMESPACE, 'operation:'+key)),
+            'record_id': str(uuid.uuid5(TASK_NAMESPACE, 'task:'+key)),
+            'action': 'record.put', 'revision': 0, 'kind': 'task', 'visibility': 'private',
+            'audience': [], 'data': {'title': title, 'completed': 0, 'assignment': 'any',
+                                     'assignees': [], 'review': 0},
+        }
+        db.execute('SAVEPOINT telegram_capture')
+        try:
+            receipt = self.backend._record_operation(actor, spaces[0]['id'], operation, connection=db)
+            require(receipt['status'] == 'accepted' and receipt['id'] == operation['id']
+                    and receipt['record_id'] == operation['record_id'] and receipt['revision'] == 1,
+                    'telegram_task_not_accepted')
+        except Failure:
+            db.execute('ROLLBACK TO SAVEPOINT telegram_capture')
+            result = 'capture_rejected'
+        else:
+            result = 'created'
+        db.execute('RELEASE SAVEPOINT telegram_capture')
+        return result
+
+    def _reply_for(self, db, message, now):
+        parts = message.text.split(maxsplit=1)
+        command = parts[0] if parts else ''
+        argument = parts[1] if len(parts) == 2 else ''
+        if command == '/start' and argument:
+            return self._claim(db, message, argument, now)
+        link = self._link_for_sender(db, message.sender)
+        locale = link['locale'] if link else message.locale
+        if command == '/disconnect':
+            if link:
+                if message.sent_at <= link['linked_at']:
+                    return 'stale', locale
+                forget_in(db, link['user_id'])
+            db.execute('DELETE FROM telegram_pilot_invites WHERE bot_name=? AND sender_id=?',
+                       (self.bot, message.sender))
+            return 'disconnected', locale
+        if command in ('/start', '/help') or command.startswith('/') and command != '/task':
+            return 'help', locale
+        if not link:
+            return 'unlinked', locale
+        return self._capture(db, message, link, argument if command == '/task' else message.text), locale
+
+    def process(self, update):
+        if not self.settings.telegram_pilot_enabled or not self.settings.telegram_pilot_allowlist or not self.bot:
+            return None
+        message = PrivateMessage.parse(update)
+        if not message:
+            return None
+        receipt_digest = self._mac('update', message.update_id, message.sender).hex()
+        # The same transaction serializes revocation, unlink, domain write and
+        # receipt. Neither provider I/O nor retries are performed in this lock.
+        with self.backend.transaction() as db:
+            now = int(self.backend.clock())
+            previous = db.execute('SELECT reply,locale FROM telegram_pilot_receipts WHERE digest=?',
+                                  (receipt_digest,)).fetchone()
+            if previous:
+                kind, locale = previous['reply'], previous['locale']
+            else:
+                kind, locale = self._reply_for(db, message, now)
+                db.execute('INSERT INTO telegram_pilot_receipts VALUES(?,?,?)', (receipt_digest, kind, locale))
+            code = self._replay_code(db, message, now) if kind == 'code' else ''
+            if kind == 'code' and not code:
+                kind = 'invite_invalid'
+            return Reply(message.sender, kind, locale, code)

@@ -95,6 +95,8 @@ jobs:
         if: steps.frontend_evidence.outputs.reused != 'true'
         run: |
           python -m tool.check_welcome_browser
+          python -m tool.check_telegram_pilot_browser --engine chromium
+          python -m tool.check_telegram_pilot_browser --engine webkit
           python -m tool.check_session_experience
           python -m tool.check_web_push_browser
           python -m tool.check_budget_input_browser

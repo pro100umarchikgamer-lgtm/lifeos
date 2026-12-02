@@ -1,0 +1,203 @@
+"""Real HTTPS fixture and browser with simulated native Telegram window events."""
+import argparse
+from dataclasses import replace
+import os
+from urllib.parse import parse_qs, urlsplit
+from unittest.mock import patch
+
+from playwright.sync_api import expect, sync_playwright
+
+from backend.production import Application
+from backend.telegram_pilot import TelegramPilot
+from tool.check_web_platform import fixture, PASSWORD
+from tool.check_web_personal_import import upload
+from tool.web_browser_navigation import open_settings, open_tab
+
+BOT = 'uladim_fixture_bot'
+SENDER = 1_334_441_222
+NATIVE = """(() => {
+ window.nativeEvents = [];
+ window.TelegramWebviewProxy = {postEvent(name, data) {
+     window.nativeEvents.push({name, data: JSON.parse(data)});
+ }};
+ const viewport = window.visualViewport;
+ if (viewport) {
+     const height = viewport.height;
+     Object.defineProperty(viewport, 'height', {get: () => window.syntheticHeight || height});
+ }
+})()"""
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--engine', choices=('chromium', 'webkit'), default='chromium')
+    args = parser.parse_args()
+    configuration = {}
+
+    def configured(backend, settings):
+        with backend.connect() as db:
+            uid = db.execute("SELECT id FROM users WHERE email='web@example.test'").fetchone()['id']
+        configuration['value'] = replace(
+            settings, telegram_pilot_enabled=True, telegram_pilot_bot=BOT, telegram_pilot_allowlist=(uid,),
+            google_client_id='synthetic-fixture.apps.googleusercontent.com', google_client_secret='synthetic-unused')
+        return Application(backend, configuration['value'])
+
+    with patch('tool.check_web_platform.Application', side_effect=configured), fixture(https=True) as (origin, backend, actor, workspace), sync_playwright() as runtime:
+        opts = {'executable_path': os.environ['ULADIM_CHROMIUM']} if args.engine == 'chromium' and os.environ.get('ULADIM_CHROMIUM') else {}
+        browser = getattr(runtime, args.engine).launch(**opts)
+        context = browser.new_context(viewport={'width': 390, 'height': 844}, locale='ru-RU',
+                                      service_workers='block', ignore_https_errors=True, reduced_motion='reduce')
+        context.add_init_script(NATIVE)
+        page = context.new_page()
+        errors, posts = [], []
+        page.on('pageerror', lambda error: errors.append(str(error)))
+        page.on('request', lambda request: posts.append(urlsplit(request.url).path) if request.method == 'POST' else None)
+
+        def native_event(name, details=None):
+            page.evaluate("args => Telegram.WebView.receiveEvent(args[0], args[1])", [name, details or {}])
+
+        def events(name):
+            return page.evaluate("name => nativeEvents.filter(event => event.name === name).map(event => event.data)", name)
+
+        def task_count(title):
+            return len([row for row in backend.pull(actor,workspace,0)['records']
+                        if row['kind']=='task' and row['data']['title']==title])
+
+        page.goto(origin+'/app?telegram=1&lang=ru#tgWebAppData=synthetic-untrusted')
+        expect(page.locator('html')).to_have_attribute('data-telegram-mini','true')
+        expect(page.get_by_role('button',name='Войти',exact=True)).to_be_visible()
+        assert page.evaluate("location.hash")=='' and events('web_app_ready') and events('web_app_expand')
+        assert page.request.get(origin+'/account/api/session',headers={'X-Telegram-Init-Data':'synthetic-untrusted'}).status==401
+        page.get_by_role('button',name='Войти через Google в браузере',exact=True).click()
+        assert events('web_app_open_link')[-1]['url']==origin+'/app?lang=ru'
+        assert '/account/api/google/start' not in posts
+        page.locator('input[name=email]').fill(actor['email'])
+        page.locator('input[name=password]').fill(PASSWORD)
+        page.get_by_role('button',name='Войти',exact=True).click()
+        expect(page.get_by_role('heading',name='Сегодня',exact=True)).to_be_visible()
+        assert page.request.get(origin+'/account/api/session').json()['user_id']==actor['id']
+
+        native_event('safe_area_changed',{'top':22,'bottom':20,'left':0,'right':0})
+        native_event('content_safe_area_changed',{'top':7,'bottom':4})
+        native_event('viewport_changed',{'height':844,'is_state_stable':True})
+        expect(page.locator('html')).to_have_attribute('data-telegram-viewport','stable')
+        head,nav=page.locator('#root>header').bounding_box(),page.locator('.nav').bounding_box()
+        assert head['y']>=28 and nav['y']+nav['height']<=844-23,(head,nav)
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        page.locator('.today-task-title').get_by_role('button',name='Добавить задачу',exact=True).click()
+        editor=page.get_by_role('dialog')
+        field=editor.get_by_label('Название задачи',exact=True)
+        field.fill('Синтетический черновик')
+        field.focus()
+        page.evaluate("()=>{window.syntheticHeight=420;visualViewport.dispatchEvent(new Event('resize'));}")
+        native_event('viewport_changed',{'height':420})
+        expect(page.locator('html')).to_have_attribute('data-telegram-keyboard','true')
+        assert editor.bounding_box()['height']<=405
+        assert events('web_app_setup_closing_behavior')[-1]=={'need_confirmation':True}
+        native_event('back_button_pressed')
+        expect(editor.get_by_role('button',name='Продолжить редактирование',exact=True)).to_be_visible()
+        expect(field).to_have_value('Синтетический черновик')
+        editor.get_by_role('button',name='Не сохранять',exact=True).click()
+        expect(editor).to_have_count(0)
+        page.evaluate("()=>{window.syntheticHeight=0;visualViewport.dispatchEvent(new Event('resize'));}")
+        native_event('viewport_changed',{'height':844,'is_state_stable':True})
+        expect(page.locator('html')).to_have_attribute('data-telegram-keyboard','false')
+        assert task_count('Синтетический черновик')==0
+
+        open_tab(page,'Профиль')
+        open_settings(page,'notifications')
+        panel=page.locator('.telegram-settings')
+        panel.get_by_role('button',name='Создать ссылку',exact=True).click()
+        link=panel.get_by_role('link',name='Открыть Telegram',exact=True)
+        expect(link).to_be_visible()
+        token=parse_qs(urlsplit(link.get_attribute('href')).query)['start'][0]
+        pilot=TelegramPilot(backend,configuration['value'])
+        def update(identifier,text):
+            return {'update_id': identifier, 'message': {'chat': {'type':'private','id':SENDER},
+                    'from': {'id':SENDER,'is_bot':False,'language_code':'ru'}, 'date':int(backend.clock())+1,
+                    'text':text}}
+        code=pilot.process(update(1,'/start '+token)).code
+        expect(panel.locator('input[name=code]')).to_be_visible()
+        panel.locator('input[name=code]').fill(code)
+        panel.get_by_role('button',name='Подтвердить подключение',exact=True).click()
+        expect(panel.get_by_role('button',name='Отключить Telegram',exact=True)).to_be_visible()
+        title='Веб-задача из чата · O‘zbekcha'
+        receipt=pilot.process(update(2,title))
+        assert receipt.kind=='created' and task_count(title)==1
+        assert TelegramPilot(backend,configuration['value']).process(update(2,title))==receipt
+        page.reload()
+        open_tab(page,'Задачи')
+        expect(page.get_by_text(title,exact=True)).to_be_visible()
+        for label,css in [('Календарь','.calendar-layout'),('Заметки','.notes-page'),('Финансы','.finance-page')]:
+            open_tab(page,label)
+            expect(page.locator(css)).to_be_visible()
+        open_tab(page,'Профиль')
+        open_settings(page,'family')
+        expect(page.locator('.reference-space-grid')).to_be_visible()
+        native_event('back_button_pressed')
+        expect(page.locator('.profile-summary')).to_be_visible()
+
+        open_settings(page,'personal-import')
+        fallback=page.get_by_role('link',name='Открыть в браузере',exact=True)
+        expect(fallback).to_be_visible()
+        fallback.click()
+        assert events('web_app_open_link')[-1]['url']==origin+'/app?view=account&section=personal-import&lang=ru'
+        page.get_by_role('button',name='Импортировать заметки',exact=True).click()
+        importer=page.get_by_role('dialog')
+        with page.expect_file_chooser():
+            importer.locator('input[type=file]').click()
+        importer.locator('input[type=file]').set_input_files(upload('mini-note.txt','Синтетическая заметка Mini App'))
+        importer.get_by_role('button',name='Импортировать',exact=True).click()
+        expect(importer.get_by_text('Сохранено: 1')).to_be_visible()
+        native_event('back_button_pressed')
+        expect(importer).to_have_count(0)
+        open_tab(page,'Заметки')
+        expect(page.get_by_text('Синтетическая заметка Mini App',exact=True)).to_be_visible()
+
+        open_tab(page,'Финансы')
+        page.locator('button:visible').filter(has_text='Импортировать выписку').first.click()
+        bank=page.get_by_role('dialog')
+        expect(bank.locator('input[type=file]')).to_be_visible()
+        bank.get_by_role('link',name='Открыть в браузере',exact=True).click()
+        assert events('web_app_open_link')[-1]['url']==origin+'/app?view=money&section=ledger&lang=ru'
+        with page.expect_file_chooser():
+            bank.locator('input[type=file]').click()
+        bank.locator('input[type=file]').set_input_files(upload(
+            'mini.csv','Дата;Сумма;Валюта;Описание\n10.11.2026;-123,45;RUB;Синтетическая выписка\n'))
+        expect(bank.locator('tbody tr').first).to_be_visible()
+        native_event('back_button_pressed')
+        expect(bank).to_have_count(0)
+
+        open_tab(page,'Профиль')
+        open_settings(page,'security')
+        page.get_by_role('button',name='Google',exact=True).click()
+        assert events('web_app_open_link')[-1]['url']==origin+'/app?settings=security&lang=ru'
+        assert '/account/api/google/link' not in posts
+        page.goto(origin+'/app?telegram=1&settings=deletion')
+        expect(page.locator('.account-deletion-panel')).to_be_visible()
+        assert '/account/api/deletion' not in posts
+        for path in ('/app','/app?telegram=1&telegram=1'):
+            response=page.request.get(origin+path)
+            assert 'data-telegram-mini=' not in response.text()
+            assert "frame-ancestors 'none'" in response.headers['content-security-policy']
+        page.goto(origin+'/app?telegram=1&view=today')
+        expect(page.get_by_role('heading',name='Сегодня',exact=True)).to_be_visible()
+        native_event('back_button_pressed')
+        assert events('web_app_close')
+        assert not errors,errors
+        context.close()
+
+        for language,label in [('en','Open in browser'),('uz-Latn','Brauzerda ochish')]:
+            with browser.new_context(ignore_https_errors=True,service_workers='block') as isolated:
+                page=isolated.new_page()
+                page.goto(origin+'/app?telegram=1&lang='+language)
+                external=page.get_by_role('link',name=label,exact=True)
+                expect(external).to_have_attribute('href',origin+'/app?lang='+language)
+                expect(page.locator('html')).to_have_attribute('lang',language)
+        print('TELEGRAM_MINI_BROWSER_PASS',args.engine,browser.version,
+              'login, locale, viewport, Back/Close, real sync, Web sections, files, Google handoff')
+        browser.close()
+
+
+if __name__=='__main__':
+    main()

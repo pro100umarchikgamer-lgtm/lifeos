@@ -29,6 +29,8 @@ def erase_in(backend, db, uid, now):
     """Erase one subject in the caller's serialized transaction; safe to repeat."""
     from .referrals import erase_in as erase_referrals
     erase_referrals(db, uid)
+    from .telegram_pilot import forget_in
+    forget_in(db, uid)
     # Confirmed record UUID suppression survives account cleanup; pending owner
     # consent metadata does not need to survive this whole-account erasure.
     db.execute('DELETE FROM record_erasure_intents WHERE user_id=?', (uid,))

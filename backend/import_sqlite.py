@@ -20,6 +20,9 @@ OPTIONAL_TABLES |= {'account_identity','staff_permission_restrictions','staff_in
 OPTIONAL_TABLES |= {'public_page_revisions', 'public_page_states', 'public_page_media',
                    'public_page_revision_media', 'android_releases', 'android_release_current', 'android_release_cleanup'}
 
+TELEGRAM_TABLES={'telegram_pilot_links','telegram_pilot_invites','telegram_pilot_receipts'}
+OPTIONAL_TABLES |= TELEGRAM_TABLES
+
 def import_server(backend,source,apply=False):
     path=Path(source).resolve()
     with sqlite3.connect(path.as_uri()+'?mode=ro',uri=True) as old:
@@ -28,6 +31,8 @@ def import_server(backend,source,apply=False):
         names={row[0] for row in old.execute("SELECT name FROM sqlite_master WHERE type='table' AND name NOT LIKE 'sqlite_%'")}
         if not set(TABLES)-OPTIONAL_TABLES<=names or not names<=set(TABLES):raise ValueError('Source must be a compatible LifeOS development server database')
         if old.execute('PRAGMA foreign_key_check').fetchone():raise ValueError('Source foreign-key integrity check failed')
+        if any(old.execute('SELECT 1 FROM '+name+' LIMIT 1').fetchone() for name in TELEGRAM_TABLES & names):
+            raise ValueError('Disconnect and clear Telegram pilot metadata before importing a development database')
         counts={name:old.execute('SELECT COUNT(*) FROM '+name).fetchone()[0] if name in names else 0 for name in TABLES}
         if not apply:return counts
         with backend.transaction() as db:

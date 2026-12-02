@@ -52,6 +52,7 @@ function importStatement() {
  }
  const ensureContext=()=>{if(closed||privateEpoch!==epoch||state.space!==workspace||state.session?.user_id!==user)throw {code:'view_changed'};};
  const d=dialog(copy('title'),container=>{
+  if(window.UladimTelegramShell)container.append(telegramBrowser('statements',true));
   container.classList.add('statement-dialog');
   const steps=E('ol',undefined,'statement-steps');
   for(const label of [chooseStep,reviewStep,resultStep])steps.append(E('li',label));

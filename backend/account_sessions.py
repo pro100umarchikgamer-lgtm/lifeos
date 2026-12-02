@@ -52,12 +52,16 @@ class AccountSessions:
                 'expires_in': ACCESS_SECONDS, 'refresh_expires_in': max(0, until - now), 'verified': bool(verified)}
 
     def _revoke_device(self, db, uid, did):
+        from .telegram_pilot import forget_in
+        forget_in(db, uid, did)
         now = max(1, int(self.clock()))
         db.execute('DELETE FROM sessions WHERE user_id=? AND hash IN (SELECT hash FROM session_devices WHERE device_id=?)', (uid, did))
         db.execute('UPDATE refresh_tokens SET revoked_at=? WHERE user_id=? AND device_id=?', (now, uid, did))
         db.execute('UPDATE devices SET revoked_at=? WHERE user_id=? AND id=?', (now, uid, did))
 
     def revoke_all_in(self, db, uid):
+        from .telegram_pilot import forget_in
+        forget_in(db, uid)
         now = max(1, int(self.clock()))
         db.execute('DELETE FROM oauth_challenges WHERE user_id=?', (uid,))
         db.execute('DELETE FROM account_reauth_grants WHERE user_id=?', (uid,))

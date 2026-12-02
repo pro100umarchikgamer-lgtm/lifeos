@@ -33,12 +33,20 @@ class Settings:
     record_erasure_ledger: str = ''
     record_erasure_ack_socket: str = ''
     record_erasure_required: bool = False
+    telegram_pilot_enabled: bool = False
+    telegram_pilot_bot: str = ''
+    telegram_pilot_allowlist: tuple[str, ...] = ()
+
+    def telegram_available(self, user_id):
+        return bool(self.telegram_pilot_enabled and self.telegram_pilot_bot and user_id in self.telegram_pilot_allowlist)
 
     @classmethod
     def load(cls, env=None):
         e = os.environ if env is None else env
         if e.get('REQUIRE_HTTPS','true') not in ('true','false'):raise ValueError('Invalid REQUIRE_HTTPS')
         if e.get('RECORD_ERASURE_REQUIRED','false') not in ('true','false'):raise ValueError('Invalid RECORD_ERASURE_REQUIRED')
+        if e.get('TELEGRAM_PILOT_ENABLED','false') not in ('true','false'):
+            raise ValueError('Invalid TELEGRAM_PILOT_ENABLED')
         def required(name):
             value = e.get(name, '')
             if not value.strip(): raise ValueError('Missing configuration: '+name)
@@ -62,6 +70,9 @@ class Settings:
             record_erasure_ledger=e.get('RECORD_ERASURE_LEDGER',''),
             record_erasure_ack_socket=e.get('RECORD_ERASURE_ACK_SOCKET',''),
             record_erasure_required=e.get('RECORD_ERASURE_REQUIRED','false')=='true',
+            telegram_pilot_enabled=e.get('TELEGRAM_PILOT_ENABLED','false')=='true',
+            telegram_pilot_bot=e.get('TELEGRAM_PILOT_BOT','').strip().lower(),
+            telegram_pilot_allowlist=tuple(v.strip() for v in e.get('TELEGRAM_PILOT_ALLOWLIST','').split(',') if v.strip()),
             registration_allowlist=tuple(v.strip().casefold() for v in e.get('REGISTRATION_ALLOWLIST','').split(',') if v.strip()))
         from urllib.parse import urlsplit
         for origin in (value.site_origin,value.control_origin):
@@ -94,6 +105,10 @@ class Settings:
                     or value.record_erasure_ledger==value.account_erasure_ledger
                     or value.record_erasure_ack_socket==value.account_erasure_ack_socket):
                 raise ValueError('Record erasure paths must be separate from account erasure')
+        if value.telegram_pilot_bot and not re.fullmatch(r'[a-z][a-z0-9_]{1,28}bot', value.telegram_pilot_bot):
+            raise ValueError('TELEGRAM_PILOT_BOT requires a Telegram bot username without @')
+        if any(not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', uid) for uid in value.telegram_pilot_allowlist):
+            raise ValueError('TELEGRAM_PILOT_ALLOWLIST requires exact account UUIDs')
         if value.registration_mode not in ('closed','open'): raise ValueError('Invalid REGISTRATION_MODE')
         if any(len(v)>254 or not re.fullmatch(r'[^\s@,]+@[^\s@,]+\.[^\s@,]+',v) or '*' in v for v in value.registration_allowlist):
             raise ValueError('REGISTRATION_ALLOWLIST requires exact email addresses')

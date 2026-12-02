@@ -1,0 +1,56 @@
+# Telegram pilot
+
+## What a participant can do
+
+Open **Profile → Notifications → Telegram** in a verified, active ULADIM account. The Telegram card explains what Telegram processes. Create a link, start the bot in a private chat, then enter the eight-digit code in the same ULADIM web session. Only the original session can confirm it. The invite expires in ten minutes and allows five incorrect attempts. Creating a new link cancels the previous one.
+
+After confirmation, send a new message or `/task <text>`. The worker writes a normal private task using the same validation, operation receipt and sync as Web. It requires exactly one active personal workspace owned by the user, regardless of the space displayed in Web. The reply links to ULADIM and omits the task title. Use **Disconnect Telegram** or `/disconnect` to unlink. Revoking the issuing device or all account sessions also unlinks it.
+
+The bot passes the chat identifier and the submitted text to the task integration. The task is stored as a ULADIM record. Telegram handles its own copy of the chat. Disconnecting removes the ULADIM binding and pending invite. Account erasure removes those associations. Opaque update digests and result categories remain to prevent replay. They contain no title, account ID or chat ID.
+
+## Operator setup and rollback
+
+1. Apply the normal additive backend migration `028_telegram_pilot.sql`. It has SQLite parity for development. Keep PostgreSQL and existing restore safeguards in use.
+2. Leave `TELEGRAM_PILOT_ENABLED=false` until release approval. Set `TELEGRAM_PILOT_BOT` to the public bot username without `@` and `TELEGRAM_PILOT_ALLOWLIST` to comma-separated, exact ULADIM account UUIDs. Empty allowlists fail closed. Pass the same values to Web and the worker.
+3. Supply the worker-only `TELEGRAM_PILOT_TOKEN_FILE` path as a private, service-owned regular file, mode 0400 or 0600. The API container and clients need no bot token. Keep the file and its contents out of command-line arguments, source, logs and screenshots.
+4. Run one supervised instance of `python -m backend.telegram_worker` with the same normal backend settings and restore journals as Web. It opens no port. It uses a separate PostgreSQL singleton lock and verifies the token's bot name before polling. Configure the supervisor to avoid a restart loop after a permanent credential or poll conflict. An old webhook or second poller requires operator investigation.
+5. The operator should run the release checks with an explicitly authorised isolated test account. A valid claim sets a localized private-chat menu button for the same HTTPS ULADIM app. No user ID, invite, task title or session credential is included in that URL.
+
+For an immediate stop, shut down the worker and set the flag false in both processes before restarting Web. Existing tasks stay in the database. To require fresh consent after a rollback, remove only pilot bindings and invites under the same PostgreSQL mutation lock and keep the durable update receipts:
+
+```sql
+BEGIN;
+SELECT pg_advisory_xact_lock(748934510);
+DELETE FROM telegram_pilot_invites;
+DELETE FROM telegram_pilot_links;
+COMMIT;
+```
+
+These are operator rollback instructions for a stopped worker. A binary rollback can leave the additive tables present. Already acknowledged tasks remain ordinary sync records. Telegram controls retention of upstream messages, including the period it will queue updates while the worker is offline.
+
+## Mini App Web parity
+
+The native menu points to `/app?telegram=1&lang=<locale>`. It opens the ordinary HTTPS application in a top-level WebView. The first-party bridge handles window events only. ULADIM uses the ordinary password and 2FA session. Google sign-in and Google account management open the ordinary site in a browser, and Google-only deletion reauthentication follows the same rule. A new browser cookie jar may require sign-in. The bridge does not exchange credentials or read Telegram identity data. Embedded third-party frames remain forbidden.
+
+| Real Web surface | Mini App behavior | Automated evidence |
+|---|---|---|
+| Login and account session | Same password, 2FA, CSRF and session. Google goes to the ordinary browser. | Real synthetic password login, session check, forged launch data has no authority, sanitized browser handoff. |
+| Today and tasks | Same personal and selected space screens, editor, and write model. | Real task captured through the bot service appears after Web sync. Editor Back preserves a draft and allows explicit discard. |
+| Calendar and notes | Same navigation, views and data. | Calendar opens, imported note is saved and visible. |
+| Finance and statements | Same views, parser and review. Browser fallback leads to Operations. | CSV file chooser and preview, safe fallback URL. Existing Web tests cover exact ledger saves and retry. |
+| Personal import | Same parser and sync. Browser fallback opens the import panel. | File chooser and saved synthetic text upload. |
+| Family | Same permission checks and selected space. Chat capture ignores family selection. | Family screen, ordinary navigation and core tests that keep task writes out of family. |
+| Profile, notifications and devices | Same account and settings. Telegram capture is a distinct opt-in. | Real Telegram pilot UI confirmation in the original session. |
+| Security and deletion | Same reauthentication and scope. Browser handoff for Google. | Security and deletion screens open without mutations. Google handoff carries no provider proof. |
+| Viewport, safe area and close | Native insets are bounded visual hints. Back uses the app's dialog guards. | Native event simulation in Chromium and WebKit, keyboard geometry, safe areas, dirty editor Back and root close. |
+| Files opened outside the WebView | Explicit browser fallback for imports. The OS determines which browser opens links. | Verify outgoing URLs are same-origin and omit Telegram data and credentials. |
+
+The browser tests simulate Telegram window events and use loopback HTTPS. A real iPhone/iPad test remains necessary for the installed Telegram menu, Apple keyboard, native file/download UI and Safari selection. Browser-level 2FA and statement-save coverage uses the existing ULADIM suites. This pilot does not implement Telegram login, finance capture or notification delivery in chat.
+
+```sh
+python -m unittest backend.tests.test_telegram_pilot -v
+python -m tool.check_telegram_pilot_browser --engine chromium
+python -m tool.check_telegram_pilot_browser --engine webkit
+```
+
+For PostgreSQL test coverage, set `LIFEOS_TEST_DATABASE_URL` to an isolated database named `lifeos_test`. No Telegram account or secret is used by these tests.

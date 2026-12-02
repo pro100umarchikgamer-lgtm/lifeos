@@ -115,7 +115,11 @@ class Web:
         if not staff:
             headers = [(key, value.replace("form-action 'self'", "form-action 'self' " + self.staff) if key == 'Content-Security-Policy' else value) for key, value in headers]
         if not staff and method == 'GET' and (path in ('/app', '/app/') or path.startswith('/app/assets/') or path == '/app/sw.js'):
-            return self.app_asset(path, headers)
+            query = parse_qs(env.get('QUERY_STRING', ''), keep_blank_values=True)
+            mini = (path in ('/app', '/app/') and query.get('telegram') == ['1']
+                    and self.settings.telegram_pilot_enabled and self.settings.telegram_pilot_bot
+                    and bool(self.settings.telegram_pilot_allowlist))
+            return self.app_asset(path, headers, telegram=mini)
         if method == 'GET' and path in ('/assets/public-pages.js', '/assets/control-publishing.css'):
             headers[0] = ('Content-Type', 'text/javascript; charset=utf-8' if path.endswith('.js') else 'text/css; charset=utf-8')
             return (ASSETS / path.rsplit('/', 1)[-1]).read_bytes(), headers
@@ -250,7 +254,10 @@ class Web:
             if staff:
                 from .staff_permissions import authority
                 return dict({'staff_id': actor.id, 'user_id': actor.user_id, 'roles': list(actor.roles), 'csrf': self.csrf(token)}, **authority(actor)), headers
-            return {'user_id': actor['id'], 'email': actor['email'], 'verified': bool(actor['verified']), 'csrf': self.csrf(token), 'control_available': self.admission.available(actor), 'record_recovery_available': bool(actor['verified']), 'interface_flags': self.control.flags(actor['id'])}, headers
+            value = {'user_id': actor['id'], 'email': actor['email'], 'verified': bool(actor['verified']), 'csrf': self.csrf(token), 'control_available': self.admission.available(actor), 'record_recovery_available': bool(actor['verified']), 'interface_flags': self.control.flags(actor['id'])}
+            if actor['verified'] and self.settings.telegram_available(actor['id']):
+                value['telegram_pilot_available'] = True
+            return value, headers
         if action == 'logout' and method == 'POST':
             if staff: self.control.logout(token)
             else:
@@ -419,6 +426,22 @@ class Web:
         raise Failure('not_found', 404)
 
     def account_action(self, actor, action, method, b, q):
+        if action in ('telegram', 'telegram/invite', 'telegram/confirm', 'telegram/disconnect'):
+            from .telegram_pilot import TelegramPilot
+            require(not q, 'invalid_fields')
+            pilot = TelegramPilot(self.backend, self.settings)
+            if action == 'telegram' and method == 'GET':
+                return pilot.status(actor)
+            if method == 'POST':
+                if action == 'telegram/confirm':
+                    require(set(b) == {'code'}, 'invalid_fields')
+                    return pilot.confirm(actor, b['code'])
+                require(not b, 'invalid_fields')
+                if action == 'telegram/invite':
+                    return pilot.invite(actor)
+                if action == 'telegram/disconnect':
+                    return pilot.disconnect(actor)
+            raise Failure('not_found', 404)
         if action == 'identity' and method in ('GET', 'POST'):
             from .account_identity import AccountIdentity
             require(not q, 'invalid_fields')
@@ -551,7 +574,7 @@ class Web:
             if action == 'support/reply': return self.support.reply(actor, b.get('ticket_id'), b.get('message'), b.get('state', 'open'))
         raise Failure('not_found', 404)
 
-    def app_asset(self, path, headers):
+    def app_asset(self, path, headers, *, telegram=False):
         """An explicit static allowlist; no API, cookie or user data is cached."""
         import mimetypes
         root = ASSETS / 'app'
@@ -563,7 +586,7 @@ class Web:
         allowed.update({'i18n.js', 'translations.json', 'record-erasure.js'})
 
         allowed.update({'recovery.js', 'recovery.css'})
-        allowed.update({'account-deletion.js', 'account-deletion.css'})
+        allowed.update({'account-deletion.js', 'account-deletion.css', 'telegram-shell.js'})
         require(relative in allowed and (root / relative).is_file(), 'not_found', 404)
         mime = {'.js': 'text/javascript', '.mjs': 'text/javascript', '.webmanifest': 'application/manifest+json', '.json': 'application/json'}.get(Path(relative).suffix, mimetypes.guess_type(relative)[0] or 'application/octet-stream')
         result = dict(headers)
@@ -575,5 +598,8 @@ class Web:
         # only, never a path/query, for the app document.
         if relative == 'index.html': result['Referrer-Policy'] = 'strict-origin'
         if relative == 'sw.js': result['Service-Worker-Allowed'] = '/app'
-        return (root / relative).read_bytes(), list(result.items())
+        raw = (root / relative).read_bytes()
+        if telegram and relative == 'index.html':
+            raw = raw.replace(b'<html lang="ru">', b'<html lang="ru" data-telegram-mini="true">', 1)
+        return raw, list(result.items())
 
