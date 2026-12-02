@@ -36,7 +36,7 @@ def main():
                 results.append({'case':name,'status':'failed','error':str(error),'page_errors':errors})
             finally: context.close()
         def task(page):
-            page.locator('.intro').get_by_role('button',name='Добавить задачу',exact=True).click()
+            page.locator('.today-task-title').get_by_role('button',name='Добавить задачу',exact=True).click()
             editor=page.get_by_role('dialog'); expect(editor.get_by_label('Дата задачи',exact=True)).to_be_visible(); return editor
         def dates(page):
             page.set_viewport_size({'width':820,'height':1000});open_tab(page,'Финансы');open_finance_section(page,'ledger')
