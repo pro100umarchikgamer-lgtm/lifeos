@@ -317,14 +317,17 @@ class PostgresGoogleIdentityTests(GoogleIdentityScenarios, unittest.TestCase):
             'kind':'account','visibility':'private','audience':[],
             'data':{'name':'Retained account','currency':'KWD','opening_minor':123456789012345}}])
         with self.backend.transaction() as db:
-            for name in ('oauth_web_results','oauth_challenges','google_identities','account_credentials'):
+            # Rewind the dependent Telegram migration as well when simulating a
+            # schema from before the shared password-credentials table existed.
+            for name in ('telegram_login_identities','oauth_web_results','oauth_challenges','google_identities','account_credentials'):
                 db.execute('DROP TABLE '+name)
-            db.execute("DELETE FROM schema_migrations WHERE version='011_google_identity.sql'")
+            db.execute("DELETE FROM schema_migrations WHERE version IN ('011_google_identity.sql','029_telegram_login.sql')")
         self.backend.migrate()
         with self.backend.connect() as db:
             self.assertEqual(db.execute('SELECT id FROM users WHERE email=?',(actor['email'],)).fetchone()['id'],actor['id'])
             self.assertEqual(db.execute('SELECT opening_minor FROM accounts WHERE id=?',(rid,)).fetchone()['opening_minor'],123456789012345)
             self.assertEqual(db.execute("SELECT COUNT(*) AS n FROM schema_migrations WHERE version='011_google_identity.sql'").fetchone()['n'],1)
+            self.assertEqual(db.execute('SELECT COUNT(*) AS n FROM telegram_login_identities').fetchone()['n'],0)
 
 
 import test_control_admission as admissionfixtures
