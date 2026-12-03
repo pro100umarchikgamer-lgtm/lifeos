@@ -227,25 +227,52 @@ def main():
         native_event('content_safe_area_changed',{'top':7,'bottom':4})
         native_event('viewport_changed',{'height':844,'is_state_stable':True})
         expect(page.locator('html')).to_have_attribute('data-telegram-viewport','stable')
-        head,nav=page.locator('#root>header').bounding_box(),page.locator('.nav').bounding_box()
-        assert head['y']>=28 and nav['y']+nav['height']<=844-23,(head,nav)
+        sidebar=page.locator('#root>.reference-sidebar')
+        workspace_picker=sidebar.locator('.reference-workspace .field-menu-trigger')
+        head,nav=page.locator('#root>header').bounding_box(),sidebar.bounding_box()
+        assert head['y']>=29 and workspace_picker.bounding_box()['y']>=29,(head,nav)
+        assert nav['y']+nav['height']==844,nav
+        current_tab=sidebar.locator('button[aria-current=page]').bounding_box()
+        assert current_tab['y']+current_tab['height']<=844-24,current_tab
+        assert page.evaluate("document.elementFromPoint(innerWidth/2,innerHeight-2).closest('.reference-sidebar') !== null")
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+
+        page.set_viewport_size({'width':820,'height':1024})
+        native_event('safe_area_changed',{'top':22,'bottom':20,'left':12,'right':10})
+        native_event('viewport_changed',{'height':1024,'is_state_stable':True})
+        head,nav=page.locator('#root>header').bounding_box(),sidebar.bounding_box()
+        identity=sidebar.locator('.reference-identity').bounding_box()
+        assert head['y']>=29 and head['x']>=nav['x']+nav['width'] and head['x']+head['width']<=810,(head,nav)
+        assert nav['x']>=12 and identity['y']+identity['height']<=1024-24,(nav,identity)
+        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
+        page.set_viewport_size({'width':390,'height':844})
+        native_event('safe_area_changed',{'top':22,'bottom':20,'left':0,'right':0})
+        native_event('viewport_changed',{'height':844,'is_state_stable':True})
+
         page.locator('.today-task-title').get_by_role('button',name='Добавить задачу',exact=True).click()
         editor=page.get_by_role('dialog')
         field=editor.get_by_label('Название задачи',exact=True)
         field.fill('Синтетический черновик')
         field.focus()
-        page.evaluate("()=>{window.syntheticHeight=420;visualViewport.dispatchEvent(new Event('resize'));}")
+        page.evaluate("""()=>{
+            window.syntheticHeight=420;
+            Object.defineProperty(visualViewport,'offsetTop',{configurable:true,get:()=>window.syntheticOffsetTop||0});
+            window.syntheticOffsetTop=27;
+            visualViewport.dispatchEvent(new Event('resize'));
+        }""")
         native_event('viewport_changed',{'height':420})
         expect(page.locator('html')).to_have_attribute('data-telegram-keyboard','true')
-        assert editor.bounding_box()['height']<=405
+        bounds=editor.bounding_box()
+        assert bounds['y']>=27+29+8 and bounds['y']+bounds['height']<=27+420-24-8,bounds
+        focused=field.bounding_box()
+        assert focused['y']>=bounds['y'] and focused['y']+focused['height']<=27+420,focused
         assert events('web_app_setup_closing_behavior')[-1]=={'need_confirmation':True}
         native_event('back_button_pressed')
         expect(editor.get_by_role('button',name='Продолжить редактирование',exact=True)).to_be_visible()
         expect(field).to_have_value('Синтетический черновик')
         editor.get_by_role('button',name='Не сохранять',exact=True).click()
         expect(editor).to_have_count(0)
-        page.evaluate("()=>{window.syntheticHeight=0;visualViewport.dispatchEvent(new Event('resize'));}")
+        page.evaluate("()=>{window.syntheticHeight=0;delete visualViewport.offsetTop;visualViewport.dispatchEvent(new Event('resize'));}")
         native_event('viewport_changed',{'height':844,'is_state_stable':True})
         expect(page.locator('html')).to_have_attribute('data-telegram-keyboard','false')
         assert task_count('Синтетический черновик')==0

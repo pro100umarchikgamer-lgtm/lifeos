@@ -153,18 +153,68 @@ html[data-telegram-mini=true] {
 }
 html[data-telegram-mini=true] .telegram-browser-action {display:grid;justify-items:start;gap:6px;margin-block:8px}
 html[data-telegram-mini=true] .telegram-browser-action p {margin:0}
-html[data-telegram-mini=true] dialog[open] {max-height:min(90dvh,calc(var(--telegram-visible-height,100dvh) - 16px))}
+html[data-telegram-mini=true] dialog[open] {
+ --mini-dialog-top:calc(var(--mini-top) + 8px);
+ --mini-dialog-bottom:calc(var(--mini-bottom) + 8px);
+ --mini-dialog-viewport:var(--telegram-visible-height,100dvh);
+ --mini-dialog-offset:var(--telegram-viewport-offset-top,0px);
+ inset-block-start:calc(var(--mini-dialog-offset) + var(--mini-dialog-top));
+ inset-block-end:calc(100% - var(--mini-dialog-offset) - var(--mini-dialog-viewport) + var(--mini-dialog-bottom));
+ max-height:min(90dvh,calc(var(--mini-dialog-viewport) - var(--mini-dialog-top) - var(--mini-dialog-bottom)));
+}
 html[data-telegram-mini=true] .login {margin-block-start:max(24px,var(--mini-top))}
+html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root {
+ padding-left:var(--mini-left);padding-right:var(--mini-right);
+}
+html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>header {
+ top:var(--mini-top);right:var(--mini-right);
+}
+html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>header::before {
+ content:"";position:absolute;inset:auto 0 100%;height:var(--mini-top);background:inherit;pointer-events:none;
+}
+html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>main:not(.login) {
+ margin-block-start:var(--mini-top);min-height:calc(100dvh - var(--mini-top));
+}
 @media(max-width:759px) {
  html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>header {
-  top:var(--mini-top);left:var(--mini-left);right:var(--mini-right)
+  left:var(--mini-left);
  }
  html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>main:not(.login) {
-  margin-block-start:var(--mini-top);padding-inline:max(16px,var(--mini-left)) max(16px,var(--mini-right));
-  padding-block-end:calc(100px + var(--mini-bottom))
+  padding-block-end:calc(100px + var(--mini-bottom));
  }
  html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>.reference-sidebar {
-  inset:auto var(--mini-right) var(--mini-bottom) var(--mini-left);width:auto;padding-block-end:5px
+  inset:auto var(--mini-right) 0 var(--mini-left);width:auto;
+  height:calc(76px + var(--mini-bottom));max-height:calc(76px + var(--mini-bottom));
+  padding-block-end:calc(5px + var(--mini-bottom));
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root .reference-sidebar .reference-workspace {
+  top:calc(4px + var(--mini-top));left:calc(14px + var(--mini-left));
+  width:calc(100% - var(--header-controls-width,105px) - 38px - var(--mini-left) - var(--mini-right));
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root .reference-sidebar .workspace-sync {
+  top:calc(55px + var(--mini-top));left:calc(16px + var(--mini-left));right:calc(16px + var(--mini-right));
  }
  html[data-telegram-keyboard=true] #root>.reference-sidebar {visibility:hidden}
+}
+@media(max-width:379px) {
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root .reference-workspace .reference-avatar {display:none}
+}
+@media(min-width:760px) {
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root {
+  --mini-sidebar-width:200px;--mini-sidebar-top-padding:24px;--mini-main-bottom-padding:40px;
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>header {
+  left:calc(var(--mini-sidebar-width) + var(--mini-left));
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>.reference-sidebar {
+  left:var(--mini-left);padding-block:calc(var(--mini-sidebar-top-padding) + var(--mini-top)) calc(12px + var(--mini-bottom));
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>main:not(.login) {
+  padding-block-end:calc(var(--mini-main-bottom-padding) + var(--mini-bottom));
+ }
+}
+@media(min-width:1100px) {
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root {
+  --mini-sidebar-width:248px;--mini-sidebar-top-padding:28px;--mini-main-bottom-padding:48px;
+ }
 }

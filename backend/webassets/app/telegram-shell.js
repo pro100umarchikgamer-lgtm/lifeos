@@ -35,7 +35,9 @@
   for(const side of sides){
    html.style.setProperty('--telegram-'+side,Math.min(160,size(safe[side])+size(content[side]))+'px');
   }
-  const visual=root.visualViewport?.height||root.innerHeight;
+  const visualViewport=root.visualViewport;
+  const visual=visualViewport?.height||root.innerHeight;
+  html.style.setProperty('--telegram-viewport-offset-top',Math.floor(Math.max(0,visualViewport?.offsetTop||0))+'px');
   const browserHeight=Math.min(root.innerHeight,visual);
   const height=Math.min(browserHeight,viewport||browserHeight);
   if(height>0)html.style.setProperty('--telegram-visible-height',Math.floor(height)+'px');
