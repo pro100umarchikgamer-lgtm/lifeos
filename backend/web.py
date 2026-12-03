@@ -191,6 +191,9 @@ class Web:
             require(path in allowed, 'not_found', 404)
             page = (ASSETS / 'index.html').read_text().replace('__SURFACE__', 'control' if staff else 'site')
             if not staff:
+                if path == '/' and self.settings.telegram_pilot_ready():
+                    page = page.replace('<body class="surface-loading">',
+                                        f'<body class="surface-loading" data-telegram-bot="{escape(self.settings.telegram_pilot_bot)}">', 1)
                 metadata = PUBLIC_PAGE_METADATA.get(path)
                 if metadata:
                     title, description = metadata

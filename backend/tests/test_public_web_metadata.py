@@ -95,3 +95,12 @@ class PublicWebMetadataTests(unittest.TestCase):
         self.assertIn('<title>ULADIM</title>', raw)
         self.assertNotIn('rel="canonical"', raw)
         self.assertNotIn('name="description"', raw)
+
+    def test_public_home_advertises_only_the_ready_pilot_bot(self):
+        self.assertNotIn('data-telegram-bot=', self.request('/')[2])
+        self.app.web.settings = replace(self.app.web.settings, telegram_pilot_bot_id=900000003)
+        status, _, raw = self.request('/')
+        self.assertEqual(status, 200)
+        self.assertIn('data-telegram-bot="ULADIMFixtureBot"', raw)
+        self.assertNotIn('data-telegram-bot=', self.request('/docs')[2])
+        self.assertNotIn('data-telegram-bot=', self.request('/app?telegram=1')[2])

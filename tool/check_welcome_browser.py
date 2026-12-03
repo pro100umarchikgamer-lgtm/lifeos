@@ -83,7 +83,10 @@ def main():
         settings=Settings.load({'DATABASE_URL':'postgresql://example/db','EMAIL_QUEUE_KEY':Fernet.generate_key().decode(),'RATE_LIMIT_KEY':'synthetic-welcome-rate-key-'+'x'*32,'SMTP_HOST':'127.0.0.1','SMTP_TLS':'none','EMAIL_FROM':'fixture@example.test'})
         server=make_server('127.0.0.1',0,lambda e,s:[],handler_class=Quiet)
         site='http://localhost:'+str(server.server_port)
-        application=Application(backend,replace(settings,site_origin=site,control_origin='http://control.localhost:'+str(server.server_port),require_https=False,registration_mode='open'))
+        application=Application(backend,replace(
+            settings,site_origin=site,control_origin='http://control.localhost:'+str(server.server_port),
+            require_https=False,registration_mode='open',telegram_pilot_enabled=True,
+            telegram_pilot_bot='uladimfixturebot',telegram_pilot_bot_id=900000003,telegram_pilot_allowlist=('fixture',)))
         root=Path('backend/webassets')
         layer_names=['app/focus.css','app/workspace-sections.css','public-focus.css','app/import-presentation.css','app/reference.css','app/reference-workspaces.css','app/reference-account.css','app/reference-auth.css']
         css=root.joinpath('design.css').read_text().split('/* FOCUS_VISUAL_LAYERS */')[0].rstrip()+'\n\n/* FOCUS_VISUAL_LAYERS */\n'+'\n'.join('/* '+name+' */\n'+(root/name).read_text() for name in layer_names)
@@ -126,6 +129,7 @@ def main():
                     ios=platforms.get_by_role('link',name='Установка на iPhone и iPad',exact=True)
                     expect(ios).to_have_attribute('href','/download#installation')
                     expect(platforms.get_by_role('link',name='Клиент для Android',exact=True)).to_have_attribute('href','/download#android')
+                    expect(platforms.get_by_role('link',name='Telegram · закрытый тест',exact=True)).to_have_attribute('href','https://t.me/uladimfixturebot')
                     assert page.locator('main .plan-comparison, main .product-faq, main .install-guide,dialog').count()==0
                     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),(width,theme)
                     assert page.locator('.welcome-resources a').count()==5
