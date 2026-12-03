@@ -22,7 +22,7 @@ OPTIONAL_TABLES |= {'public_page_revisions', 'public_page_states', 'public_page_
 
 TELEGRAM_TABLES={'telegram_pilot_links','telegram_pilot_invites','telegram_pilot_receipts','telegram_login_identities',
                  'telegram_finance_settings','telegram_finance_drafts',
-                 'notification_channel_routes','telegram_alert_consents','telegram_alert_queue'}
+                 'notification_channel_routes','telegram_alert_consents','telegram_alert_queue','telegram_mini_launches'}
 OPTIONAL_TABLES |= TELEGRAM_TABLES
 
 def import_server(backend,source,apply=False):
