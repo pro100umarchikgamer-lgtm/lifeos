@@ -4,17 +4,30 @@
 (function(root){
  const document=root.document,html=document.documentElement;
  if(html.dataset.telegramMini!=='true')return;
- if([...new URLSearchParams(root.location.hash.slice(1)).keys()].some(key=>key.startsWith('tgWebApp'))){
-  root.history.replaceState(root.history.state,'',root.location.pathname+root.location.search);
+ const fragment=new URLSearchParams(root.location.hash.slice(1));
+ const envelopes=fragment.getAll('tgWebAppData');
+ const suppliedLaunch=envelopes.length>0;
+ let launchData=envelopes.length===1&&envelopes[0].length<=16384&&envelopes[0].includes('=')?envelopes[0]:'';
+ const signedLaunch=Boolean(launchData||root.history?.state?.uladimTelegramLaunch);
+ if([...fragment.keys()].some(key=>key.startsWith('tgWebApp'))){
+  // Only a UI marker survives reload. Telegram proof is kept in memory until exchange.
+  const state=signedLaunch?{...root.history.state,uladimTelegramLaunch:true}:root.history.state;
+  root.history.replaceState(state,'',root.location.pathname+root.location.search);
  }
  const proxy=root.TelegramWebviewProxy;
  const native=typeof proxy?.postEvent==='function';
+ const framed=Boolean(root.parent&&root.parent!==root);
+ const telegramWeb='https://web.telegram.org';
  function post(name,data={}){
-  if(!native)return false;
-  try{proxy.postEvent(name,JSON.stringify(data));return true;}catch{return false;}
+  try{
+   if(native)proxy.postEvent(name,JSON.stringify(data));
+   else if(framed)root.parent.postMessage(JSON.stringify({eventType:name,eventData:data}),telegramWeb);
+   else return false;
+   return true;
+  }catch{return false;}
  }
  const routes={
-  app:'',signup:'?action=signup',profile:'?view=account&section=profile',import:'?view=account&section=personal-import',
+  app:'',pair:'?view=account&section=notifications',signup:'?action=signup',profile:'?view=account&section=profile',import:'?view=account&section=personal-import',
   statements:'?view=money&section=ledger&statementFallback=1',security:'?settings=security',deletion:'?settings=deletion'
  };
  function url(target,language){
@@ -67,6 +80,12 @@
   }else return;
   update();
  }
+ if(framed){
+  root.addEventListener('message',event=>{
+   if(event.source!==root.parent||event.origin!==telegramWeb||typeof event.data!=='string')return;
+   try{const message=JSON.parse(event.data);receive(message.eventType,message.eventData);}catch{}
+  });
+ }
  if(native){
   root.Telegram={WebView:{receiveEvent:receive}};
   root.TelegramGameProxy={receiveEvent:receive};
@@ -77,9 +96,10 @@
  document.addEventListener('focusin',update);
  document.addEventListener('focusout',()=>root.requestAnimationFrame(update));
  update();
- root.UladimTelegramShell={native,url,open,openBotInvite,close:()=>post('web_app_close'),start(onBack,needsGuard){
+ root.UladimTelegramShell={native,framed,signedLaunch,suppliedLaunch,url,open,openBotInvite,
+  takeLaunchData(){const value=launchData;launchData='';return value;},close:()=>post('web_app_close'),start(onBack,needsGuard){
   back=onBack;
-  if(!native)return;
+  if(!native&&!framed)return;
   let guarded=false;
   const setGuard=()=>{
    const next=needsGuard();

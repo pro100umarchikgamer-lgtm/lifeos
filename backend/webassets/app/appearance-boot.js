@@ -10,7 +10,7 @@
   current={theme:mode,palette,appearanceIntensity:value};
   const colors={page:mix(dark?'#171717':'#f6f6f6',tint,amount*(dark?.18:.22)),surface:mix(dark?'#242424':'#ffffff',tint,amount*(dark?.14:.12)),input:mix(dark?'#292929':'#ffffff',tint,amount*(dark?.08:.07)),soft:mix(dark?'#303030':'#f1f1f1',tint,amount*(dark?.20:.10))},html=document.documentElement;
   html.dataset.bootTheme=dark?'dark':'light';html.dataset.bootPalette=palette;html.dataset.bootIntensity=String(value);html.style.colorScheme=dark?'dark':'light';html.style.backgroundColor=colors.page;html.style.color=dark?'#f2f0f8':'#25242d';
-  html.style.setProperty('--boot-page',colors.page);html.style.setProperty('--boot-ink',dark?'#f2f0f8':'#25242d');
+  html.style.setProperty('--appearance-accent-color',tint);html.style.setProperty('--boot-page',colors.page);html.style.setProperty('--boot-ink',dark?'#f2f0f8':'#25242d');
   for(const [key,color]of Object.entries(colors))html.style.setProperty('--appearance-'+key+'-color',color);
   return colors;
  }

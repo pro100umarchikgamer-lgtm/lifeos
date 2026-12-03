@@ -2,6 +2,7 @@
 window.UladimReferrals?.captureInvite();
 const root=document.querySelector('#root'),alerts=document.querySelector('#alerts');
 const telegramShell=window.UladimTelegramShell;
+let miniSessionToken='';
 const telegramWebFrame=Boolean(telegramShell&&window.parent!==window);
 const TELEGRAM_WEB_COPY={
  ru:['Откройте ULADIM в отдельной вкладке, чтобы войти и продолжить работу.','Открыть ULADIM в браузере'],
@@ -9,6 +10,13 @@ const TELEGRAM_WEB_COPY={
  'uz-Latn':['Kirish va ishlashni davom ettirish uchun ULADIM’ni alohida varaqda oching.','ULADIM’ni brauzerda ochish'],
  'uz-Cyrl':['Кириш ва ишлашни давом эттириш учун ULADIM’ни алоҳида варақда очинг.','ULADIM’ни браузерда очиш']
 };
+const TELEGRAM_ENTRY_COPY={
+ ru:{pair:'Свяжите Telegram с ULADIM',steps:'Откройте настройки ULADIM и создайте ссылку в разделе Telegram. Введите на сайте код из чата, затем откройте мини-приложение снова.',settings:'Открыть настройки ULADIM',reopen:'Откройте ULADIM из бота ещё раз',fresh:'Закройте это окно и снова нажмите кнопку мини-приложения в чате. Telegram подтвердит ваш аккаунт при новом запуске.',back:'Вернуться в чат',load:'Не удалось загрузить ULADIM',retry:'Проверьте подключение и повторите попытку.',linkEffect:'После подтверждения кода мини-приложение будет открывать ваш аккаунт без ввода пароля.',push:'Чтобы получать уведомления на устройстве через браузер, откройте эти настройки в самом браузере.'},
+ en:{pair:'Connect Telegram to ULADIM',steps:'Open ULADIM settings and create a link in the Telegram section. Enter the code from the chat on the website, then reopen the Mini App.',settings:'Open ULADIM settings',reopen:'Open ULADIM from the bot again',fresh:'Close this window and tap the Mini App in the bot chat again. Telegram will confirm your account on the new launch.',back:'Return to chat',load:'Could not load ULADIM',retry:'Check your connection and try again.',linkEffect:'After you confirm the code, the Mini App will open your account without asking for your password.',push:'To receive browser notifications on this device, open these settings in your browser.'},
+ 'uz-Latn':{pair:'Telegramni ULADIM bilan ulang',steps:'ULADIM sozlamalaridagi Telegram bo‘limida havola yarating. Chatdagi kodni saytda kiriting, keyin mini-ilovani qayta oching.',settings:'ULADIM sozlamalarini ochish',reopen:'ULADIMni botdan qayta oching',fresh:'Bu oynani yoping va bot chatidagi mini-ilova tugmasini yana bosing. Telegram yangi seansda hisobingizni tasdiqlaydi.',back:'Chatga qaytish',load:'ULADIM yuklanmadi',retry:'Internet aloqasini tekshiring va qayta urinib ko‘ring.',linkEffect:'Kodni tasdiqlaganingizdan so‘ng mini-ilova hisobingizni parolsiz ochadi.',push:'Qurilmada brauzer bildirishnomalarini olish uchun bu sozlamalarni brauzerda oching.'},
+ 'uz-Cyrl':{pair:'Telegram’ни ULADIM билан уланг',steps:'ULADIM созламаларидаги Telegram бўлимида ҳавола яратинг. Чатдаги кодни сайтда киритинг, кейин мини-иловани қайта очинг.',settings:'ULADIM созламаларини очиш',reopen:'ULADIM’ни ботдан қайта очинг',fresh:'Бу ойнани ёпинг ва бот чатидаги мини-илова тугмасини яна босинг. Telegram янги сеансда ҳисобингизни тасдиқлайди.',back:'Чатга қайтиш',load:'ULADIM юкланмади',retry:'Интернет алоқасини текширинг ва қайта уриниб кўринг.',linkEffect:'Кодни тасдиқлаганингиздан сўнг мини-илова ҳисобингизни паролсиз очади.',push:'Қурилмада браузер билдиришномаларини олиш учун бу созламаларни браузерда очинг.'}
+};
+function telegramEntryCopy(){return TELEGRAM_ENTRY_COPY[state.lang]||TELEGRAM_ENTRY_COPY.en;}
 const TELEGRAM_SHELL_COPY={
  ru:{browser:'Открыть в браузере',google:'Войти через Google в браузере',googleLink:'Подключить Google в браузере',telegramLink:'Подключить вход в браузере',unlinkHint:'Отключение завершит все сеансы ULADIM. Войдите снова с паролем. Если был подключён чат с ботом, подключите его заново.',hint:'Если Telegram не открывает файл, перейдите в Safari или другой браузер. Там может потребоваться вход.'},
  en:{browser:'Open in browser',google:'Sign in with Google in your browser',googleLink:'Connect Google in your browser',telegramLink:'Connect sign-in in your browser',unlinkHint:'Disconnecting signs you out of all ULADIM sessions. Sign in again with your password. If you connected the bot chat, reconnect it afterwards.',hint:'If Telegram cannot open a file, switch to Safari or another browser. You may need to sign in there.'},
@@ -28,7 +36,7 @@ const state={session:null,csrf:'',spaces:[],space:null,roster:null,records:[],fi
 let calendarMode='month',savedLanguage='';
 let packs={},alertTimer,navObserver,privateEpoch=0,redrawFinance=null,backgroundDirty=false;
 const personalLayoutCache=new Map(),personalLayoutMounts=new Set();
-const sessionEvents=typeof BroadcastChannel==='function'?new BroadcastChannel('uladim-session'):null;
+const sessionEvents=!telegramShell?.signedLaunch&&typeof BroadcastChannel==='function'?new BroadcastChannel('uladim-session'):null;
 sessionEvents?.addEventListener('message',event=>{if(event.data==='signed-out'){window.UladimReferrals?.forget();clearIdentity();login();}});
 const pendingDeletes=new Map();
 const quickTasks=new Map();
@@ -71,7 +79,7 @@ function writeWorkspaceRoute(){
  url.searchParams.delete('selectedspace');if(ROUTE_UUID.test(state.space||'')&&state.spaces.some(space=>space.id===state.space))url.searchParams.set('selectedspace',state.space);
  if(tab==='account'&&section==='recovery'&&ROUTE_UUID.test(state.recoveryCaseId||'')){url.searchParams.set('settings','recovery');url.searchParams.set('case',state.recoveryCaseId);}
  else{if(['security','deletion','recovery'].includes(url.searchParams.get('settings')))url.searchParams.delete('settings');url.searchParams.delete('case');state.recoveryCaseId='';}
- const target=url.pathname+url.search+url.hash;if(target!==location.pathname+location.search+location.hash)history.replaceState(null,'',target);
+ const target=url.pathname+url.search+url.hash;if(target!==location.pathname+location.search+location.hash)history.replaceState(telegramShell?.signedLaunch?{uladimTelegramLaunch:true}:null,'',target);
 }
 function validWorkspaceSection(tab,section){return typeof section==='string'&&WORKSPACE_ROUTES[tab].includes(section);}
 function telegramWebHandoff(){
@@ -81,9 +89,47 @@ function telegramWebHandoff(){
  if(route.section)destination.searchParams.set('section',route.section);
  const link=anchor(label,destination.href);
  link.target='_blank';link.rel='noopener noreferrer';
- const panel=E('section',undefined,'card');
+ const panel=E('section',undefined,'telegram-entry-panel');
  append(panel,E('h1','ULADIM'),E('p',hint),link);
- root.replaceChildren(append(E('main',undefined,'login'),panel));
+ root.replaceChildren(append(E('main',undefined,'telegram-entry'),panel));
+}
+function telegramEntry(reason,retry){
+ delete document.body.dataset.referenceLayout;
+ const copy=telegramEntryCopy(),unlinked=reason==='telegram_mini_unlinked';
+ const panel=E('section',undefined,'telegram-entry-panel');
+ const title=E('h1',retry?copy.load:unlinked?copy.pair:copy.reopen);
+ append(panel,title,E('p',retry?copy.retry:unlinked?copy.steps:copy.fresh));
+ if(retry)panel.append(button(t('retry'),retry,'primary'));
+ else if(unlinked){
+  const link=anchor(copy.settings,telegramShell.url('pair',state.lang));
+  link.target='_blank';link.rel='noopener noreferrer';
+  if(telegramShell.native)link.addEventListener('click',event=>{event.preventDefault();telegramShell.open('pair',state.lang);});
+  panel.append(link);
+ }else if(telegramShell.native||telegramShell.framed){
+  panel.append(button(copy.back,()=>telegramShell.close(),'primary'));
+ }
+ root.replaceChildren(append(E('main',undefined,'telegram-entry'),panel));
+}
+async function startTelegramSession(){
+ let proof=telegramShell.takeLaunchData();
+ const epoch=privateEpoch;
+ async function attempt(){
+  try{
+   if(!miniSessionToken){
+    if(!proof){telegramEntry('reopen');return;}
+    const result=await call('telegram-mini/session',{init_data:proof});
+    proof='';
+    if(result.authenticated!==true||typeof result.session_token!=='string'||!result.session_token.startsWith('tm_')){telegramEntry('reopen');return;}
+    miniSessionToken=result.session_token;
+   }
+   await loadAccountConfig();await start();
+  }catch(error){
+   if(epoch!==privateEpoch)return;
+   if(error.code==='offline'||error.status>=500||error.status===429){telegramEntry(error.code,attempt);return;}
+   proof='';clearIdentity();telegramEntry(error.code);
+  }
+ }
+ await attempt();
 }
 function interfaceFlag(name){const flag=state.session?.interface_flags?.[name];if(typeof flag?.active==='boolean')return flag.active;if(typeof flag?.enabled==='boolean'&&flag.enabled===false)return false;return name==='chart_styles';}
 function feedbackText(key,fallback){return globalThis.UladimI18n.text('web_feedback_'+key,{},fallback);}
@@ -324,7 +370,12 @@ async function call(path,body){
  const epoch=privateEpoch,account=state.session?.user_id;
  const changed=()=>epoch!==privateEpoch||account!==state.session?.user_id;
  const viewChanged=()=>Object.assign(new Error('view_changed'),{code:'view_changed',uncertain:body!==undefined});
- let response;try{response=await fetch('/account/api/'+path,{method:body===undefined?'GET':'POST',credentials:'same-origin',cache:'no-store',headers:body===undefined?{'Accept-Language':state.lang}:{'Content-Type':'application/json','X-CSRF-Token':state.csrf,'Accept-Language':state.lang},body:body===undefined?undefined:JSON.stringify(body)});}catch{throw Object.assign(new Error('offline'),{code:'offline',uncertain:body!==undefined});}
+ const headers={'Accept-Language':state.lang};
+ if(body!==undefined){headers['Content-Type']='application/json';headers['X-CSRF-Token']=state.csrf;}
+ // The embedded session is tab-local. Never mix it with an existing browser login.
+ if(miniSessionToken)headers.Authorization='Bearer '+miniSessionToken;
+ const transport=telegramShell&&(telegramShell.signedLaunch||path==='config')?{credentials:'omit',redirect:'error'}:{credentials:'same-origin'};
+ let response;try{response=await fetch('/account/api/'+path,{...transport,method:body===undefined?'GET':'POST',cache:'no-store',headers,body:body===undefined?undefined:JSON.stringify(body)});}catch{throw Object.assign(new Error('offline'),{code:'offline',uncertain:body!==undefined});}
  let value;try{value=await response.json();}catch{throw Object.assign(new Error('server_error'),{code:'server_error',status:response.status,uncertain:body!==undefined});}
  if(changed())throw viewChanged();
  if(!response.ok&&value.error==='account_unavailable'&&account){
@@ -333,7 +384,7 @@ async function call(path,body){
   let selfUnavailable=path==='session';
   if(!selfUnavailable){
    try{
-    const own=await fetch('/account/api/session',{credentials:'same-origin',cache:'no-store'}),session=await own.json();
+    const own=await fetch('/account/api/session',{...transport,cache:'no-store',headers:miniSessionToken?{Authorization:'Bearer '+miniSessionToken}:{}}),session=await own.json();
     if(changed())throw viewChanged();
     selfUnavailable=own.ok?session.user_id!==account:['account_unavailable','unauthorized'].includes(session.error);
    }catch(error){if(changed()||error.code==='view_changed')throw viewChanged();}
@@ -617,7 +668,7 @@ function signoutPage(host){
  host.append(panel);
 }
 
-function clearIdentity(){clearPersonalLayoutMounts();personalLayoutCache.clear();clearNoteDrafts();clearTaskActions();privateDeletion?.clear();privateRecovery?.clear();inboxCenter().clear();redrawFinance=null;backgroundDirty=false;refreshTail=Promise.resolve();privateEpoch++;state.generation++;for(const job of pendingDeletes.values())clearTimeout(job.timer);pendingDeletes.clear();quickTasks.clear();taskChanges.clear();alerts.replaceChildren();Object.assign(state,{session:null,csrf:'',space:null,spaces:[],roster:null,records:[],financeFilters:{},financeReportFilters:{},taskQuery:'',taskStatus:'all',settingsTab:'',referenceSection:'',recoveryCaseId:'',lastRead:0,syncState:'idle',syncSpace:null,syncCursor:0,syncEpoch:'',tab:'today',busy:false});document.querySelectorAll('dialog').forEach(d=>{d.close();d.remove();});}
+function clearIdentity(){miniSessionToken='';clearPersonalLayoutMounts();personalLayoutCache.clear();clearNoteDrafts();clearTaskActions();privateDeletion?.clear();privateRecovery?.clear();inboxCenter().clear();redrawFinance=null;backgroundDirty=false;refreshTail=Promise.resolve();privateEpoch++;state.generation++;for(const job of pendingDeletes.values())clearTimeout(job.timer);pendingDeletes.clear();quickTasks.clear();taskChanges.clear();alerts.replaceChildren();Object.assign(state,{session:null,csrf:'',space:null,spaces:[],roster:null,records:[],financeFilters:{},financeReportFilters:{},taskQuery:'',taskStatus:'all',settingsTab:'',referenceSection:'',recoveryCaseId:'',lastRead:0,syncState:'idle',syncSpace:null,syncCursor:0,syncEpoch:'',tab:'today',busy:false});document.querySelectorAll('dialog').forEach(d=>{d.close();d.remove();});}
 function money(value,currency){return ULADIMMoney.format(value,currency,state.lang);}
 function moneyParts(value,currency,prefix=''){
  const full=prefix+money(value,currency);
@@ -690,6 +741,10 @@ function updateSyncStatus(){
  node.dataset.status=index===1?'error':index===3?'offline':'read';
 }
 function refresh(preferredSpace){const epoch=privateEpoch;const run=async()=>{if(epoch!==privateEpoch)return;state.busy=true;state.syncState='loading';updateSyncStatus();try{const result=await call('spaces');state.spaces=result.spaces;if(typeof preferredSpace==='string'&&state.spaces.some(s=>s.id===preferredSpace))state.space=preferredSpace;if(!state.spaces.some(s=>s.id===state.space))state.space=state.spaces[0]?.id||null;await readSpace();if(epoch===privateEpoch&&(!state.space||state.syncSpace===state.space)){state.lastRead=Date.now();state.syncState='read';}}catch(error){if(epoch===privateEpoch)state.syncState='error';throw error;}finally{if(epoch===privateEpoch){state.busy=false;updateSyncStatus();}}};const pending=refreshTail.then(run,run);refreshTail=pending.catch(()=>{});return pending;}
+async function loadAccountConfig(){
+ const config=await call('config');state.googleEnabled=Boolean(config.google_enabled);state.telegramLoginEnabled=config.telegram_login_enabled===true;
+ return config;
+}
 async function start(){
  const session=await call('session');if(state.session&&state.session.user_id!==session.user_id)clearIdentity();state.session=session;state.csrf=session.csrf;
  const route=readWorkspaceRoute(),url=new URL(location.href),section=url.searchParams.getAll('settings').length===1?url.searchParams.get('settings'):'',explicit=['security','deletion','recovery'].includes(section),notification=['calendar','task'].includes(url.searchParams.get('notification'));
@@ -701,6 +756,7 @@ async function start(){
  render();if(taskNotification)editRecord('task',taskNotification);inboxCenter().refresh();refreshNotificationTimezone();
 }
 function login(emailHint=''){
+ if(telegramShell?.signedLaunch){telegramEntry('reopen');return;}
  delete document.body.dataset.referenceLayout;
  root.replaceChildren();
  const m=E('main',undefined,'login focus-login');
@@ -768,9 +824,9 @@ async function beginGoogle(invitation,{fromSignup=false}={}){
  location.assign(result.authorization_url);
 }
 const TELEGRAM_LOGIN_COPY={
- ru:{title:'Вход через Telegram',signIn:'Войти через Telegram',external:'Войти через Telegram в браузере',consent:'Разрешить использовать этот Telegram-аккаунт для входа в ULADIM',link:'Подключить вход',unlink:'Отключить вход',password:'Для подключения входа через Telegram сначала установите пароль. Выберите «Забыли пароль?» и используйте ту же почту, с которой входите через Google.',help:'Подключение входа отдельно от задач в чате.',linked:'Вход через Telegram подключён.',error:'Не удалось подтвердить вход через Telegram. Проверьте подключение в настройках ULADIM.'},
- en:{title:'Telegram sign-in',signIn:'Sign in with Telegram',external:'Sign in with Telegram in your browser',consent:'Allow this Telegram account to sign in to ULADIM',link:'Connect sign-in',unlink:'Disconnect sign-in',password:'Set a password before connecting Telegram sign-in. Choose “Forgot password?” and enter the email you use for Google sign-in.',help:'Sign-in is separate from task capture in chat.',linked:'Telegram sign-in is connected.',error:'Could not confirm Telegram sign-in. Check the connection in ULADIM settings.'},
- 'uz-Latn':{title:'Telegram orqali kirish',signIn:'Telegram orqali kirish',external:'Brauzerda Telegram orqali kirish',consent:'Bu Telegram hisobi orqali ULADIMga kirishga ruxsat berish',link:'Kirishni ulash',unlink:'Kirishni uzish',password:'Telegram orqali kirishni ulashdan oldin parol belgilang. «Parolni unutdingizmi?» tugmasini bosing va Google orqali kirishda ishlatgan emailingizni kiriting.',help:'Kirish chatdan vazifa yozishdan alohida.',linked:'Telegram orqali kirish ulandi.',error:'Telegram orqali kirish tasdiqlanmadi. ULADIM sozlamalaridagi ulanishni tekshiring.'}
+ ru:{title:'Вход через Telegram',signIn:'Войти через Telegram',external:'Войти через Telegram в браузере',consent:'Разрешить использовать этот Telegram-аккаунт для входа в ULADIM',link:'Подключить вход',unlink:'Отключить вход',password:'Для подключения входа через Telegram сначала установите пароль. Выберите «Забыли пароль?» и используйте ту же почту, с которой входите через Google.',help:'Эта настройка отвечает за вход на сайте. Для мини-приложения достаточно привязать чат кодом.',linked:'Вход через Telegram подключён.',error:'Не удалось подтвердить вход через Telegram. Проверьте подключение в настройках ULADIM.'},
+ en:{title:'Telegram sign-in',signIn:'Sign in with Telegram',external:'Sign in with Telegram in your browser',consent:'Allow this Telegram account to sign in to ULADIM',link:'Connect sign-in',unlink:'Disconnect sign-in',password:'Set a password before connecting Telegram sign-in. Choose “Forgot password?” and enter the email you use for Google sign-in.',help:'This setting controls sign-in on the website. Linking the chat by code lets you enter the Mini App.',linked:'Telegram sign-in is connected.',error:'Could not confirm Telegram sign-in. Check the connection in ULADIM settings.'},
+ 'uz-Latn':{title:'Telegram orqali kirish',signIn:'Telegram orqali kirish',external:'Brauzerda Telegram orqali kirish',consent:'Bu Telegram hisobi orqali ULADIMga kirishga ruxsat berish',link:'Kirishni ulash',unlink:'Kirishni uzish',password:'Telegram orqali kirishni ulashdan oldin parol belgilang. «Parolni unutdingizmi?» tugmasini bosing va Google orqali kirishda ishlatgan emailingizni kiriting.',help:'Bu sozlama saytga kirish uchun. Mini-ilovaga kirish uchun chatni kod bilan ulang.',linked:'Telegram orqali kirish ulandi.',error:'Telegram orqali kirish tasdiqlanmadi. ULADIM sozlamalaridagi ulanishni tekshiring.'}
 };
 const telegramLoginCopy=()=>TELEGRAM_LOGIN_COPY[state.lang]||TELEGRAM_LOGIN_COPY.en;
 async function beginTelegram(credentials){
@@ -2306,6 +2362,7 @@ const NOTIFICATION_COPY=globalThis.UladimI18n.copy("grp_bbeb8b1c1b93",{
 });
 for(const [locale,copy]of Object.entries(NOTIFICATION_COPY))WORKSPACE_COPY[locale].web_notifications=copy.title;
 function notificationSupport(){
+ if(telegramShell?.signedLaunch)return 'telegram';
  const ios=/iP(ad|hone|od)/.test(navigator.userAgent)||(navigator.platform==='MacIntel'&&navigator.maxTouchPoints>1);
  if(ios&&!navigator.standalone&&!matchMedia('(display-mode: standalone)').matches)return 'install';
  return window.isSecureContext===true&&'Notification'in window&&'serviceWorker'in navigator&&'PushManager'in window?'supported':'unavailable';
@@ -2350,7 +2407,11 @@ async function notificationPage(content){
  append(panel,E('p',copy.intro,'notification-intro'));
  const status=E('p',copy.loading,'notification-status');status.setAttribute('role','status');panel.append(status);
  const support=notificationSupport();
- if(support!=='supported'){status.textContent=copy[support];status.dataset.state='attention';return;}
+ if(support!=='supported'){
+  status.textContent=support==='telegram'?telegramEntryCopy().push:copy[support];status.dataset.state='attention';
+  if(support==='telegram')panel.append(telegramBrowser('pair'));
+  return;
+ }
  const controls=E('div',undefined,'notification-actions'),feedback=E('p','','notification-feedback');feedback.setAttribute('role','status');
  const diagnostics=E('details',undefined,'notification-diagnostics');diagnostics.hidden=true;
  const delivery=E('section',undefined,'notification-delivery');delivery.setAttribute('aria-live','polite');
@@ -2626,7 +2687,7 @@ async function telegramPanel(content){
  const copy=TELEGRAM_SETTINGS_COPY[state.lang]||TELEGRAM_SETTINGS_COPY.en,epoch=privateEpoch;
  const panel=card('Telegram');panel.classList.add('notification-panel','telegram-settings');
  const controls=E('div'),channels=E('div'),status=E('p',t('web_loading'),'small');status.setAttribute('role','status');
- append(panel,E('p',copy.intro),E('p',copy.privacy,'small'),status,controls,channels);
+ append(panel,E('p',copy.intro),E('p',telegramEntryCopy().linkEffect),E('p',copy.privacy,'small'),status,controls,channels);
  if(telegramShell)content.prepend(panel);else content.append(panel);
  const active=()=>epoch===privateEpoch&&panel.isConnected&&state.tab==='account'&&state.settingsTab==='notifications';
  function draw(value,focus=false){
@@ -2635,7 +2696,11 @@ async function telegramPanel(content){
   status.textContent=value.state==='linked'?copy.linked:'';
   const actions=E('div',undefined,'notification-actions');
   if(value.state==='linked'){
-   const disconnect=button(copy.disconnect,async()=>draw(await call('telegram/disconnect',{}),true),'secondary');
+   const disconnect=button(copy.disconnect,async()=>{
+    const value=await call('telegram/disconnect',{});
+    if(telegramShell?.signedLaunch){clearIdentity();telegramEntry('telegram_mini_unlinked');return;}
+    draw(value,true);
+   },'secondary');
    actions.append(disconnect);controls.append(actions);
    telegramFinanceSettings(controls);
    if(focus)disconnect.focus();
@@ -2687,7 +2752,7 @@ async function consumeNotificationLink(){
  const url=new URL(location.href),kind=url.searchParams.get('notification');if(!['calendar','task'].includes(kind))return;
  const workspace=url.searchParams.get('workspace'),day=url.searchParams.get('day'),task=url.searchParams.get('task');
  const keys=[...url.searchParams.keys()],allowed=kind==='task'?['notification','workspace','task']:['notification','workspace','day'];
- for(const key of ['notification','workspace','day','task'])url.searchParams.delete(key);history.replaceState(null,'',url.pathname+url.search+url.hash);
+ for(const key of ['notification','workspace','day','task'])url.searchParams.delete(key);history.replaceState(telegramShell?.signedLaunch?{uladimTelegramLaunch:true}:null,'',url.pathname+url.search+url.hash);
  const uuid=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
  if(keys.length!==3||new Set(keys).size!==3||keys.some(key=>!allowed.includes(key))||!uuid.test(workspace||'')||!state.spaces.some(space=>space.id===workspace))return;
  if(kind==='task'){
@@ -2868,7 +2933,7 @@ function enrollStaff(){dialog('ULADIM Control',container=>{
     const session=await call('session');
     if(session.user_id!==state.session?.user_id)throw {code:'view_changed'};
     state.session=session;state.csrf=session.csrf;
-    if(session.control_available===true){const url=new URL(location.href);url.searchParams.delete('setup');history.replaceState(null,'',url.pathname+url.search+url.hash);}
+    if(session.control_available===true){const url=new URL(location.href);url.searchParams.delete('setup');history.replaceState(telegramShell?.signedLaunch?{uladimTelegramLaunch:true}:null,'',url.pathname+url.search+url.hash);}
     render();
    }catch{if(container.isConnected)container.append(E('p',t('web_control_refresh')));}
   });
@@ -2954,9 +3019,12 @@ telegramShell?.start(()=>{
    if(useHint)preferences();
   }
   await globalThis.UladimI18n.load(packs);globalThis.UladimI18n.setLanguage(state.lang);window.UladimReferrals?.configureCopies(packs);applyTheme();
-  // The account session is SameSite=Strict, so the Telegram Web frame can't use it.
+  if(telegramShell?.signedLaunch){await startTelegramSession();return;}
+  // Without Telegram proof, a cross-site frame cannot use the ordinary Strict cookie.
   if(telegramWebFrame){telegramWebHandoff();return;}
-  const config=await call('config');state.googleEnabled=Boolean(config.google_enabled);state.telegramLoginEnabled=config.telegram_login_enabled===true;
+  const config=await loadAccountConfig();
+  if(config.telegram_mini_enabled===true&&telegramShell?.native){telegramEntry('reopen');return;}
+  if(telegramShell?.suppliedLaunch){login();return;}
   try{
    const callback=new URLSearchParams(location.search);
    if(!telegramShell&&callback.get('telegramLogin')==='return')await telegramReturn();

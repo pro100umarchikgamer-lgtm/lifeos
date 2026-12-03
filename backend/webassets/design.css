@@ -3723,6 +3723,34 @@ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b1
  }
 }
 
+/* The host can expose only the compact part of a full-height WebView. */
+@media(max-width:759px) {
+ html[data-telegram-mini=true] {
+  --mini-hidden-bottom:max(0px,calc(100dvh - var(--telegram-visible-height,100dvh) - var(--telegram-viewport-offset-top,0px)));
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>.reference-sidebar {
+  bottom:var(--mini-hidden-bottom);
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>main:not(.login) {
+  padding-block-end:calc(100px + var(--mini-bottom) + var(--mini-hidden-bottom));
+ }
+}
+html[data-telegram-mini=true] #root main.telegram-entry {
+ display:grid;place-items:center;box-sizing:border-box;width:100%;margin:0;
+ min-height:var(--telegram-visible-height,100dvh);background:var(--boot-page);color:var(--boot-ink);
+ padding:max(20px,var(--mini-top)) max(16px,var(--mini-right)) max(20px,var(--mini-bottom)) max(16px,var(--mini-left));
+}
+html[data-telegram-mini=true] #root .telegram-entry-panel {
+ display:grid;gap:16px;width:min(100%,27rem);padding:clamp(20px,5vw,36px);
+ background:var(--appearance-surface-color);border:1px solid color-mix(in srgb,var(--boot-ink) 15%,transparent);border-radius:16px;
+}
+html[data-telegram-mini=true] #root .telegram-entry-panel :is(h1,p) {margin:0;color:inherit;overflow-wrap:anywhere;line-height:1.55}
+html[data-telegram-mini=true] #root .telegram-entry-panel h1 {font-size:clamp(25px,6.2vw,32px);line-height:1.15}
+html[data-telegram-mini=true] #root .telegram-entry-panel :is(button,.button) {
+ display:flex;align-items:center;justify-content:center;min-height:48px;white-space:normal;text-align:center;
+ background:var(--appearance-accent-color);color:light-dark(#fff,#17151e);border:0;border-radius:10px;
+}
+
 /* app/refinements.css */
 /* November 13 recorded feedback: quiet editors, useful reports and bounded lists. */
 /* Shared native control boundary: padding belongs to a stable box, not UA date internals. */

@@ -5,7 +5,7 @@ import { runInNewContext } from 'node:vm';
 
 const shell = readFileSync(new URL('../backend/webassets/app/telegram-shell.js', import.meta.url), 'utf8');
 
-function launch(width = 390, height = 844) {
+function launch(width = 390, height = 844, { hash = '', parent = null, previousState = null } = {}) {
   const dataset = { telegramMini: 'true' };
   const styles = new Map();
   const document = new EventTarget();
@@ -15,7 +15,10 @@ function launch(width = 390, height = 844) {
   visualViewport.height = height;
   const host = {
     URLSearchParams,
-    location: new URL('https://uladim.example/app?telegram=1'),
+    location: new URL('https://uladim.example/app?telegram=1' + hash),
+    history: { state: previousState, replaceState(state, _title, url) { this.state = state; host.location = new URL(url, host.location); } },
+    parent,
+    URL,
     document,
     visualViewport,
     innerWidth: width,
@@ -23,12 +26,14 @@ function launch(width = 390, height = 844) {
     screen: { orientation: { angle: 0 } },
     addEventListener: windowEvents.addEventListener.bind(windowEvents),
     requestAnimationFrame: callback => callback(),
-    TelegramWebviewProxy: { postEvent() {} },
+    TelegramWebviewProxy: parent ? undefined : { postEvent() {} },
   };
   runInNewContext(shell, host);
 
   return {
     styles,
+    host,
+    windowEvents,
     keyboard: () => dataset.telegramKeyboard === 'true',
     focus(editable) {
       document.activeElement = editable ? { matches: () => true } : null;
@@ -94,4 +99,45 @@ test('does not infer a keyboard from tablet focus, rotation or native compact he
   assert.equal(shell.keyboard(), false);
   shell.resize(590, 590, 1154, 90);
   assert.equal(shell.keyboard(), true);
+});
+
+
+test('removes launch proof from the URL and transfers it once without retaining it in history', () => {
+  const proof = 'user=fixture&auth_date=123&signature=test';
+  const { host } = launch(390, 844, { hash: '#tgWebAppData=' + encodeURIComponent(proof) });
+  assert.equal(host.location.hash, '');
+  assert.equal(host.UladimTelegramShell.signedLaunch, true);
+  assert.equal(JSON.stringify(host.history.state), '{"uladimTelegramLaunch":true}');
+  assert.equal(host.UladimTelegramShell.takeLaunchData(), proof);
+  assert.equal(host.UladimTelegramShell.takeLaunchData(), '');
+  assert.equal(host.UladimTelegramShell.url('pair', 'ru'), 'https://uladim.example/app?view=account&section=notifications&lang=ru');
+  const reload = launch(390, 844, { previousState: host.history.state }).host.UladimTelegramShell;
+  assert.equal(reload.signedLaunch, true);
+  assert.equal(reload.takeLaunchData(), '');
+});
+
+test('duplicate and oversized launch parameters do not reach the exchange', () => {
+  for (const hash of ['#tgWebAppData=user%3D1&tgWebAppData=user%3D2', '#tgWebAppData=user%3D' + 'a'.repeat(16384)]) {
+    const { host } = launch(390, 844, { hash });
+    assert.equal(host.UladimTelegramShell.suppliedLaunch, true);
+    assert.equal(host.UladimTelegramShell.takeLaunchData(), '');
+    assert.equal(host.location.hash, '');
+  }
+});
+
+test('only the official frame parent can drive the viewport or receive shell events', () => {
+  const posts = [];
+  const parent = { postMessage: (body, target) => posts.push([JSON.parse(body), target]) };
+  const { host, styles, windowEvents } = launch(390, 844, { parent });
+  function update(origin, source) {
+    const event = Object.assign(new Event('message'), { origin, source, data: JSON.stringify({ eventType: 'viewport_changed', eventData: { height: 622 } }) });
+    windowEvents.dispatchEvent(event);
+  }
+  update('https://unrelated.example', parent);
+  update('https://web.telegram.org', {});
+  assert.equal(styles.get('--telegram-visible-height'), '844px');
+  update('https://web.telegram.org', parent);
+  assert.equal(styles.get('--telegram-visible-height'), '622px');
+  host.UladimTelegramShell.close();
+  assert.deepEqual(posts, [[{ eventType: 'web_app_close', eventData: {} }, 'https://web.telegram.org']]);
 });

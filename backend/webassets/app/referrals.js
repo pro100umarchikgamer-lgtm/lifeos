@@ -17,7 +17,7 @@
  function pending(){try{const x=JSON.parse(sessionStorage.getItem(KEY)||'null');if(CODE.test(x?.code||'')&&Number.isFinite(x.at)&&Date.now()-x.at<7*86400000&&x.at<=Date.now()+300000)return x.code;sessionStorage.removeItem(KEY);}catch{}return null;}
  function forget(){try{sessionStorage.removeItem(KEY);}catch{}}
  function captureInvite(){
-  try{const url=new URL(location.href),values=url.searchParams.getAll('ref');if(!values.length)return;url.searchParams.delete('ref');history.replaceState(null,'',url.pathname+url.search+url.hash);if(values.length===1&&CODE.test(values[0]))sessionStorage.setItem(KEY,JSON.stringify({code:values[0],at:Date.now()}));}catch{}
+  try{const url=new URL(location.href),values=url.searchParams.getAll('ref');if(!values.length)return;url.searchParams.delete('ref');history.replaceState(history.state,'',url.pathname+url.search+url.hash);if(values.length===1&&CODE.test(values[0]))sessionStorage.setItem(KEY,JSON.stringify({code:values[0],at:Date.now()}));}catch{}
  }
  function failure(error,c){return ({referral_self:c.self,referral_already_attributed:c.claimed,referral_invalid:c.invalid})[error?.code]||c.failed;}
  function invitation(container,{request,session,lang='ru',done=()=>{}}){

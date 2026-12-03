@@ -239,6 +239,15 @@ def main():
         assert page.evaluate("document.elementFromPoint(innerWidth/2,innerHeight-2).closest('.reference-sidebar') !== null")
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
 
+        # Telegram may expose a compact area while innerHeight remains full-screen.
+        native_event('viewport_changed',{'height':622,'is_state_stable':True})
+        nav=sidebar.bounding_box()
+        assert nav['y']+nav['height']==622,nav
+        for tab in sidebar.locator('.reference-nav-item:visible').all():
+            target=tab.bounding_box()
+            assert target['height']>=44 and target['y']+target['height']<=622-24,target
+        evidence(page,'05-mini-navigation-compact')
+
         page.set_viewport_size({'width':820,'height':1024})
         native_event('safe_area_changed',{'top':22,'bottom':20,'left':12,'right':10})
         native_event('viewport_changed',{'height':1024,'is_state_stable':True})
