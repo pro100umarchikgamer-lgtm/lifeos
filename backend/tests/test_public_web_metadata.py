@@ -4,6 +4,7 @@ import unittest
 from dataclasses import replace
 from unittest.mock import patch
 from urllib.parse import urlsplit
+from xml.etree import ElementTree
 
 from cryptography.fernet import Fernet
 
@@ -104,3 +105,20 @@ class PublicWebMetadataTests(unittest.TestCase):
         self.assertIn('data-telegram-bot="ULADIMFixtureBot"', raw)
         self.assertNotIn('data-telegram-bot=', self.request('/docs')[2])
         self.assertNotIn('data-telegram-bot=', self.request('/app?telegram=1')[2])
+
+    def test_sitemap_points_to_only_canonical_public_pages(self):
+        status, headers, raw = self.request('/sitemap.xml')
+        self.assertEqual(status, 200)
+        self.assertEqual(headers['Content-Type'], 'application/xml; charset=utf-8')
+        root = ElementTree.fromstring(raw)
+        namespace = '{http://www.sitemaps.org/schemas/sitemap/0.9}'
+        self.assertEqual(root.tag, namespace + 'urlset')
+        self.assertEqual([loc.text for loc in root.findall(f'{namespace}url/{namespace}loc')],
+                         [self.site + page for page in ('/', '/docs', '/download', '/faq', '/privacy')])
+
+        status, headers, raw = self.request('/robots.txt')
+        self.assertEqual(status, 200)
+        self.assertEqual(headers['Content-Type'], 'text/plain; charset=utf-8')
+        self.assertEqual(raw, f'User-agent: *\nDisallow:\nSitemap: {self.site}/sitemap.xml\n')
+        self.assertEqual(self.request('/sitemap.xml', host=self.control_host)[0], 404)
+        self.assertEqual(self.request('/robots.txt', host=self.control_host)[0], 404)

@@ -129,6 +129,16 @@ class Web:
                    ('Content-Security-Policy', "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; form-action 'self'; base-uri 'none'; frame-ancestors 'none'"), ('X-Content-Type-Options', 'nosniff'), ('Referrer-Policy', 'no-referrer')]
         if not staff:
             headers = [(key, value.replace("form-action 'self'", "form-action 'self' " + self.staff) if key == 'Content-Security-Policy' else value) for key, value in headers]
+        if not staff and method == 'GET' and path == '/robots.txt':
+            headers[0] = ('Content-Type', 'text/plain; charset=utf-8')
+            return f'User-agent: *\nDisallow:\nSitemap: {self.site}/sitemap.xml\n'.encode(), headers
+        if not staff and method == 'GET' and path == '/sitemap.xml':
+            headers[0] = ('Content-Type', 'application/xml; charset=utf-8')
+            entries = '\n'.join(f'  <url><loc>{escape(self.site + page)}</loc></url>' for page in PUBLIC_PAGE_METADATA)
+            xml = ('<?xml version="1.0" encoding="UTF-8"?>\n'
+                   '<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">\n'
+                   f'{entries}\n</urlset>\n')
+            return xml.encode(), headers
         if not staff and method == 'GET' and (path in ('/app', '/app/') or path.startswith('/app/assets/') or path == '/app/sw.js'):
             query = parse_qs(env.get('QUERY_STRING', ''), keep_blank_values=True)
             mini = (path in ('/app', '/app/') and query.get('telegram') == ['1']
