@@ -58,7 +58,8 @@ class BudgetInboxPostgresTests(BudgetInboxScenarios, InboxPostgresTests):
             for name in ('telegram_alert_queue','telegram_alert_consents','notification_channel_routes',
                          'budget_inbox_notifications','inbox_settings'):
                 db.execute('DROP TABLE '+name)
-            db.execute("DELETE FROM schema_migrations WHERE version IN ('016_budget_inbox.sql','031_telegram_alert_routing.sql')")
+            db.execute("DELETE FROM schema_migrations WHERE version IN "
+                       "('016_budget_inbox.sql','031_telegram_alert_routing.sql','032_telegram_calendar_lead.sql')")
         self.backend.migrate()
         self.backend.migrate()
         self.assertEqual(self.customer()[1]['notifications'][0]['id'], item['id'])

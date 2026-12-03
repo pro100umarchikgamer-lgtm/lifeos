@@ -2336,8 +2336,14 @@ const CHANNEL_COPY={
  en:{title:'Where to send notifications',intro:'The notification center keeps the history. Telegram gets short reminders without names or amounts.',tasks:'Tasks',calendar:'Calendar',finances:'Finances',web:'Browser',telegram:'Telegram',both:'Browser and Telegram',off:'History only',consent:'Allow alerts in this Telegram chat',link:'Connect Telegram to receive chat alerts.',saved:'Notification channels saved.'},
  'uz-Latn':{title:'Bildirishnomalarni qayerga yuborish',intro:'Tarix bildirishnomalar markazida saqlanadi. Telegramga nomsiz va summasiz qisqa eslatmalar yuboriladi.',tasks:'Vazifalar',calendar:'Taqvim',finances:'Moliya',web:'Brauzerga',telegram:'Telegramga',both:'Brauzer va Telegramga',off:'Faqat tarixga',consent:'Shu Telegram chatida bildirishnomalarga ruxsat berish',link:'Chatdagi bildirishnomalar uchun Telegramni ulang.',saved:'Bildirishnoma kanallari saqlandi.'}
 };
+const TELEGRAM_CALENDAR_LEAD_COPY={
+ ru:{label:'Когда напоминать о событии в Telegram',default:'По умолчанию',start:'К началу события',before:minutes=>`За ${minutes} мин.`,hint:'По умолчанию Telegram напоминает к началу события, а при доставке в оба канала использует время активной подписки браузера. О событиях на весь день Telegram напоминает в 09:00.'},
+ en:{label:'When Telegram should remind you about events',default:'Default',start:'At the start of the event',before:minutes=>`${minutes} min before`,hint:'By default, Telegram reminds you at the event start. With both channels, it follows your active browser subscription. All-day events are sent at 9:00 AM.'},
+ 'uz-Latn':{label:'Telegramda tadbirni qachon eslatish',default:'Standart',start:'Tadbir boshlanganda',before:minutes=>`${minutes} daqiqa oldin`,hint:'Odatda Telegram tadbir boshlanganda eslatadi. Ikkala kanal tanlansa, faol brauzer obunasi sozlamasi qo‘llanadi. Kun bo‘yi davom etadigan tadbirlar soat 09:00 da eslatiladi.'}
+};
 async function telegramAlertSettings(parent){
  const copy=CHANNEL_COPY[state.lang]||CHANNEL_COPY.en;
+ const timing=TELEGRAM_CALENDAR_LEAD_COPY[state.lang]||TELEGRAM_CALENDAR_LEAD_COPY.en;
  const panel=E('section',undefined,'telegram-alert-settings');
  panel.append(E('h3',copy.title),E('p',copy.intro,'small'));
  parent.append(panel);
@@ -2347,13 +2353,26 @@ async function telegramAlertSettings(parent){
   if(!value.telegram_linked)panel.append(E('p',copy.link,'small'));
   form(panel,'',host=>{
    const options=['off','web','telegram','both'].map(key=>[key,copy[key]]);
-   const routes=Object.fromEntries(Object.keys(value.routes).map(key=>
-    [key,select(host,'alert-route-'+key,copy[key],options,value.routes[key])]));
+   const routes={};
+   let calendarLead;
+   for(const [key,route] of Object.entries(value.routes)){
+    routes[key]=select(host,'alert-route-'+key,copy[key],options,route);
+    if(key!=='calendar')continue;
+    const calendarTiming=E('div');host.append(calendarTiming);
+    const minutes=[['',timing.default],[0,timing.start],...[5,15,30,60].map(minutes=>[minutes,timing.before(minutes)])];
+    calendarLead=select(calendarTiming,'telegram-calendar-lead',timing.label,minutes,value.telegram_calendar_lead_minutes??'');
+    const hint=E('p',timing.hint,'small');hint.id=calendarLead.id+'-hint';
+    calendarLead.setAttribute('aria-describedby',hint.id);calendarTiming.append(hint);
+    const showTiming=()=>{calendarTiming.hidden=!['telegram','both'].includes(routes.calendar.value);};
+    routes.calendar.addEventListener('change',showTiming);showTiming();
+   }
    const consent=input(host,'telegram-alert-consent',copy.consent,'checkbox');
    consent.checked=value.telegram_opt_in;consent.disabled=!value.telegram_linked;
-   return {routes,consent};
+   return {routes,consent,calendarLead};
   },async controls=>{
+   const lead=controls.calendarLead.value;
    await call('telegram/alert-routes',{telegram_opt_in:controls.consent.checked,
+    telegram_calendar_lead_minutes:lead===''?null:Number(lead),
     routes:Object.fromEntries(Object.entries(controls.routes).map(([key,field])=>[key,field.value]))});
    toast(copy.saved);
   },t('save'));

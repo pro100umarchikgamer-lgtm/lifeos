@@ -1,7 +1,8 @@
 """Synthetic scheduler coverage for Telegram delivery independently of Web Push."""
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from types import SimpleNamespace
 from uuid import uuid4
+from zoneinfo import ZoneInfo
 
 from backend.budget_inbox import BudgetInbox
 from backend.inbox import Inbox
@@ -19,8 +20,8 @@ class RoutingScenarios:
         self.assertEqual(receipt['status'],'accepted')
         return rid
 
-    def routes(self, *, opt_in=True, tasks='telegram', calendar='telegram', finances='telegram'):
-        body = {'telegram_opt_in':opt_in,'routes':{'tasks':tasks,'calendar':calendar,'finances':finances}}
+    def routes(self, *, opt_in=True, tasks='telegram', calendar='telegram', finances='telegram', **preferences):
+        body = {'telegram_opt_in':opt_in,'routes':{'tasks':tasks,'calendar':calendar,'finances':finances},**preferences}
         return self.request(self.owner,'telegram/alert-routes','POST',body)
 
     def event(self, after, device_zone=None):
@@ -31,11 +32,16 @@ class RoutingScenarios:
     def test_telegram_only_scheduler_and_cancellation_keep_inbox(self):
         self.assertEqual(self.routes()[0],403)
         self.link()
-        self.assertFalse(self.request(self.owner,'telegram/alert-routes')[1]['telegram_opt_in'])
+        initial = self.request(self.owner,'telegram/alert-routes')[1]
+        self.assertFalse(initial['telegram_opt_in'])
+        self.assertIsNone(initial['telegram_calendar_lead_minutes'])
         self.assertEqual(self.routes()[0],200)
         self.event(60)
-        self.now += 61
         scheduler = WebPush(self.backend)
+        self.now += 59
+        scheduler.scan()
+        self.assertIsNone(self.job())
+        self.now += 2
         scheduler.scan()
         scheduler.scan()
         with self.backend.connect() as db:
@@ -57,6 +63,68 @@ class RoutingScenarios:
         self.assertEqual(self.request(self.owner,'telegram/disconnect','POST')[0],200)
         self.link(number=4)
         self.assertFalse(self.request(self.owner,'telegram/alert-routes')[1]['telegram_opt_in'])
+
+    def test_calendar_lead_setting_validates_preserves_omission_and_supports_reset(self):
+        self.link()
+        for value in (False, 1, -5, '30', 5.0):
+            with self.subTest(value=value):
+                self.assertEqual(self.routes(telegram_calendar_lead_minutes=value)[0],400)
+        status, saved = self.routes(telegram_calendar_lead_minutes=30)
+        self.assertEqual(status,200)
+        self.assertEqual(saved['telegram_calendar_lead_minutes'],30)
+        self.assertEqual(self.routes()[1]['telegram_calendar_lead_minutes'],30)
+        self.assertEqual(self.routes(telegram_calendar_lead_minutes=0)[1]['telegram_calendar_lead_minutes'],0)
+        self.assertIsNone(self.routes(telegram_calendar_lead_minutes=None)[1]['telegram_calendar_lead_minutes'])
+        self.assertIsNone(self.request(self.owner,'telegram/alert-routes')[1]['telegram_calendar_lead_minutes'])
+
+    def test_telegram_only_calendar_sends_at_configured_lead(self):
+        self.link()
+        self.assertEqual(self.routes(telegram_calendar_lead_minutes=30)[0],200)
+        start = self.now + 31*60
+        self.event(start-self.now)
+        scheduler = WebPush(self.backend)
+        self.now += 59
+        scheduler.scan()
+        self.assertIsNone(self.job())
+        self.now += 1
+        scheduler.scan()
+        self.assertEqual(self.job()['occurrence'],start)
+        self.assertEqual(self.job()['next_attempt'],start-30*60)
+        telegram = []
+        self.assertTrue(self.pilot.alerts.deliver(lambda *args:telegram.append(args)))
+        self.now = start
+        scheduler.scan()
+        self.assertFalse(self.pilot.alerts.deliver(lambda *args:telegram.append(args)))
+        self.assertEqual(telegram,[(pilot_tests.SENDER,'ru','calendar')])
+        self.assertEqual(len(Inbox(self.backend).list(self.owner)['notifications']),1)
+
+    def test_all_day_telegram_uses_nine_in_account_timezone_at_any_lead(self):
+        self.link()
+        self.assertEqual(self.routes(telegram_calendar_lead_minutes=60)[0],200)
+        zone = ZoneInfo('Asia/Tashkent')
+        with self.backend.transaction() as db:
+            BudgetInbox(self.backend).settings(db,self.owner['id'],{'timezone':zone.key})
+        next_day = datetime.fromtimestamp(self.now,zone).date() + timedelta(days=1)
+        start = int(datetime.fromisoformat(next_day.isoformat()).replace(hour=9,tzinfo=zone).timestamp())
+        self.record('event',{'title':'An all-day event','schedule':{
+            'localStart':next_day.isoformat(),'timezone':'UTC','allDay':True,'repeat':'none','interval':1,'until':None}})
+        scheduler = WebPush(self.backend)
+        self.now = start - 60*60
+        scheduler.scan()
+        self.assertIsNone(self.job())
+        self.now = start
+        scheduler.scan()
+        self.assertEqual(self.job()['occurrence'],start)
+        self.assertEqual(self.job()['next_attempt'],start)
+
+    def test_configured_lead_does_not_send_a_reminder_due_before_consent(self):
+        self.link()
+        self.assertEqual(self.routes(opt_in=False,telegram_calendar_lead_minutes=5)[0],200)
+        self.event(6*60)
+        self.now += 61
+        self.assertEqual(self.routes()[0],200)
+        WebPush(self.backend).scan()
+        self.assertIsNone(self.job())
 
     def budget(self):
         return self.record('budget',{'name':'Never send this budget','currency':'RUB','period':'month',
@@ -247,8 +315,6 @@ class RoutingScenarios:
         self.assertEqual(len(Inbox(self.backend).list(self.owner)['notifications']),1)
 
     def test_both_channels_share_one_history_source(self):
-        from zoneinfo import ZoneInfo
-
         self.link()
         self.assertEqual(self.routes(calendar='both')[0],200)
         sent=[]
@@ -262,6 +328,43 @@ class RoutingScenarios:
         self.assertTrue(self.pilot.alerts.deliver(lambda *args:telegram.append(args)))
         self.assertEqual(telegram,[(pilot_tests.SENDER,'ru','calendar')])
         self.assertEqual(len(Inbox(self.backend).list(self.owner)['notifications']),1)
+
+    def assert_independent_calendar_leads(self, telegram_lead):
+        self.link()
+        self.assertEqual(self.routes(calendar='both',telegram_calendar_lead_minutes=telegram_lead)[0],200)
+        zone = ZoneInfo('Asia/Tashkent')
+        browser, telegram = [], []
+        scheduler = WebPush(self.backend,transport=lambda *args:browser.append(args) or 201)
+        self.subscribe_browser(scheduler,timezone=zone.key)
+        start = self.now + 31*60
+        self.event(start-self.now,device_zone=zone)
+        send_telegram = lambda *args:telegram.append(args)
+        first, second = sorted((start-15*60,start-telegram_lead*60))
+        self.now = first
+        self.assertEqual(scheduler.tick(),telegram_lead<15)
+        self.assertEqual(self.pilot.alerts.deliver(send_telegram),telegram_lead>15)
+        self.assertEqual(len(Inbox(self.backend).list(self.owner)['notifications']),1)
+        self.now = second
+        self.assertEqual(scheduler.tick(),telegram_lead>15)
+        self.assertEqual(self.pilot.alerts.deliver(send_telegram),telegram_lead<15)
+        self.now = start
+        scheduler.scan()
+        self.assertFalse(scheduler.tick())
+        self.assertFalse(self.pilot.alerts.deliver(send_telegram))
+        self.assertEqual(len(browser),1)
+        self.assertEqual(telegram,[(pilot_tests.SENDER,'ru','calendar')])
+        self.assertEqual(len(Inbox(self.backend).list(self.owner)['notifications']),1)
+        with self.backend.connect() as db:
+            browser_occurrences = db.execute('SELECT occurrence_at FROM web_push_deliveries').fetchall()
+            telegram_occurrences = db.execute('SELECT occurrence FROM telegram_alert_queue').fetchall()
+            self.assertEqual([row[0] for row in browser_occurrences],[start])
+            self.assertEqual([row[0] for row in telegram_occurrences],[start])
+
+    def test_telegram_can_remind_before_browser_without_a_second_history_entry(self):
+        self.assert_independent_calendar_leads(30)
+
+    def test_browser_can_remind_before_telegram_without_a_second_history_entry(self):
+        self.assert_independent_calendar_leads(5)
 
     def test_task_route_rechecks_task_on_delivery(self):
         from backend.task_reminders import TaskReminders

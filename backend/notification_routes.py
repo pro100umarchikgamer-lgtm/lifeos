@@ -5,6 +5,8 @@ from .service import Failure, require
 CATEGORIES = ('tasks','calendar','finances')
 ROUTES = ('web','telegram','both','off')
 DEFAULTS = {'tasks':'web','calendar':'web','finances':'off'}
+CALENDAR_LEADS = frozenset({5, 15, 30, 60})
+TELEGRAM_CALENDAR_LEADS = CALENDAR_LEADS | {0}
 
 
 def route_for(db, uid, category):
@@ -20,11 +22,11 @@ def main_category(record):
     return {'task':'tasks','event':'calendar','budget':'finances'}[record['kind']]
 
 
-def queue_telegram(db, uid, category, source_id, revision, occurrence, now):
+def queue_telegram(db, uid, category, source_id, revision, occurrence, now, *, due_at=None):
     if not allows(db,uid,category,'telegram'):
         return
     consent = db.execute('SELECT since_at FROM telegram_alert_consents WHERE user_id=?',(uid,)).fetchone()
-    if consent is None or occurrence < consent['since_at']:
+    if consent is None or (occurrence if due_at is None else due_at) < consent['since_at']:
         return
     db.execute("""INSERT INTO telegram_alert_queue(user_id,category,source_id,revision,occurrence,expires_at,next_attempt,state)
         VALUES(?,?,?,?,?,?,?,'queued') ON CONFLICT(user_id,category,source_id,occurrence)
@@ -44,21 +46,27 @@ class NotificationRoutes:
             self.pilot._authorize_web(db,actor,now)
             row = db.execute('SELECT * FROM notification_channel_routes WHERE user_id=?',(uid,)).fetchone()
             routes = {key:row[key] for key in CATEGORIES} if row else DEFAULTS.copy()
+            lead = row['telegram_calendar_lead_minutes'] if row else None
             linked = db.execute('SELECT 1 FROM telegram_pilot_links WHERE bot_id=? AND user_id=?',
                                 (self.pilot.bot_id,uid)).fetchone() is not None
             opted_in = linked and db.execute('SELECT 1 FROM telegram_alert_consents WHERE user_id=?',
                                               (uid,)).fetchone() is not None
             if body is not None:
                 candidate, consent = body.get('routes'), body.get('telegram_opt_in')
-                require(set(body)=={'routes','telegram_opt_in'} and type(consent) is bool
+                lead = body.get('telegram_calendar_lead_minutes', lead)
+                require(set(body)<={'routes','telegram_opt_in','telegram_calendar_lead_minutes'} and type(consent) is bool
                         and isinstance(candidate,dict) and set(candidate)==set(CATEGORIES)
-                        and all(value in ROUTES for value in candidate.values()), 'notification_routing_invalid')
+                        and all(value in ROUTES for value in candidate.values())
+                        and (lead is None or type(lead) is int and lead in TELEGRAM_CALENDAR_LEADS),
+                        'notification_routing_invalid')
                 require(not consent or linked, 'telegram_not_linked',403)
                 BudgetInbox(self.backend).settings(db,uid,{})
-                db.execute("""INSERT INTO notification_channel_routes(user_id,tasks,calendar,finances,enabled_at,scanned_until) VALUES(?,?,?,?,?,?)
+                db.execute("""INSERT INTO notification_channel_routes
+                    (user_id,tasks,calendar,finances,enabled_at,scanned_until,telegram_calendar_lead_minutes)
+                    VALUES(?,?,?,?,?,?,?)
                     ON CONFLICT(user_id) DO UPDATE SET tasks=excluded.tasks,calendar=excluded.calendar,
-                    finances=excluded.finances""",
-                    (uid,*(candidate[key] for key in CATEGORIES),now,now))
+                    finances=excluded.finances,telegram_calendar_lead_minutes=excluded.telegram_calendar_lead_minutes""",
+                    (uid,*(candidate[key] for key in CATEGORIES),now,now,lead))
                 if consent:
                     db.execute('INSERT INTO telegram_alert_consents VALUES(?,?) ON CONFLICT(user_id) DO NOTHING',(uid,now))
                     if candidate['finances'] in ('telegram','both') and (not opted_in or routes['finances'] not in ('telegram','both')):
@@ -70,7 +78,8 @@ class NotificationRoutes:
                 else:
                     db.execute('DELETE FROM telegram_alert_consents WHERE user_id=?',(uid,))
                 routes,opted_in = candidate,consent
-            return {'routes':routes,'telegram_opt_in':opted_in,'telegram_linked':linked}
+            return {'routes':routes,'telegram_opt_in':opted_in,'telegram_linked':linked,
+                    'telegram_calendar_lead_minutes':lead}
 
     def deliver(self, send):
         if not self.pilot.settings.telegram_pilot_ready():

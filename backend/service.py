@@ -89,6 +89,9 @@ class Backend(AccountSessions):
                 db.execute("ALTER TABLE transactions ADD COLUMN category TEXT CHECK(category IS NULL OR category IN ('food','transport','shopping','housing','health','leisure','education','transfers','other'))")
             if 'format_version' not in {row['name'] for row in db.execute('PRAGMA table_info(control_audit)')}:
                 db.execute('ALTER TABLE control_audit ADD COLUMN format_version BIGINT NOT NULL DEFAULT 1')
+            if 'telegram_calendar_lead_minutes' not in {row['name'] for row in db.execute('PRAGMA table_info(notification_channel_routes)')}:
+                db.execute('ALTER TABLE notification_channel_routes ADD COLUMN telegram_calendar_lead_minutes INTEGER '
+                           'CHECK (telegram_calendar_lead_minutes IN (0, 5, 15, 30, 60))')
         os.chmod(self.path,0o600)
     def connect(self):
         db=sqlite3.connect(self.path,timeout=10,factory=ManagedConnection);db.row_factory=sqlite3.Row

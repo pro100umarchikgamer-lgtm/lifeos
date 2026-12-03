@@ -29,11 +29,10 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from .service import Failure, canonical, identifier, require, token_hash
-from .notification_routes import BUDGET_ALERT, allows, main_category, queue_telegram
+from .notification_routes import BUDGET_ALERT, CALENDAR_LEADS, allows, main_category, queue_telegram
 from .task_reminders import TaskReminders
 
 PROVIDERS = frozenset({'fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com'})
-LEADS = frozenset({5, 15, 30, 60})
 UTC = dt.timezone.utc
 log = logging.getLogger('lifeos.web_push')
 
@@ -189,7 +188,7 @@ class WebPush:
         # It does not renew opt-in or discard pending reminders.
         subscription['locale']=locale
         lead, priority, timezone = body.get('lead_minutes', 15), body.get('priority', 'high'), body.get('timezone')
-        require(type(lead) is int and lead in LEADS and priority in ('high', 'normal'), 'push_preferences_invalid')
+        require(type(lead) is int and lead in CALENDAR_LEADS and priority in ('high', 'normal'), 'push_preferences_invalid')
         require(isinstance(timezone, str) and len(timezone) <= 100, 'push_timezone_invalid')
         try: ZoneInfo(timezone)
         except (ValueError, ZoneInfoNotFoundError): raise Failure('push_timezone_invalid')
@@ -344,7 +343,7 @@ class WebPush:
                     if at - lead < sub['enabled_at']: continue
                     if inbox_only:
                         self._append_history(db,sub,now,None,row,at,day)
-                        queue_telegram(db,sub['user_id'],main_category(row),row['id'],row['revision'],at,now)
+                        queue_telegram(db,sub['user_id'],main_category(row),row['id'],row['revision'],at,now,due_at=at-lead)
                     else:
                         self._enqueue(db,sub,now,row,at,day)
             except (Failure, ValueError, TypeError, KeyError, ZoneInfoNotFoundError):
@@ -369,8 +368,9 @@ class WebPush:
         for entry in batch:
             uid = entry['user_id']
             with self.backend.transaction() as db:
-                routes = db.execute('SELECT r.*,s.timezone FROM notification_channel_routes r '
-                                    'JOIN inbox_settings s ON s.user_id=r.user_id WHERE r.user_id=?',(uid,)).fetchone()
+                routes = db.execute('SELECT r.*,s.timezone,c.since_at AS telegram_consent_at FROM notification_channel_routes r '
+                                    'JOIN inbox_settings s ON s.user_id=r.user_id '
+                                    'LEFT JOIN telegram_alert_consents c ON c.user_id=r.user_id WHERE r.user_id=?',(uid,)).fetchone()
                 actor = db.execute('SELECT id,email,verified FROM users WHERE id=? AND verified=1',(uid,)).fetchone()
                 if not routes or not actor:
                     continue
@@ -386,6 +386,11 @@ class WebPush:
                         ORDER BY s.updated_at DESC,s.id LIMIT 1""",(uid,)).fetchone()
                     if preferences:
                         virtual.update(lead_minutes=preferences['lead_minutes'],timezone=preferences['timezone'])
+                lead = routes['telegram_calendar_lead_minutes']
+                if routes['calendar'] in ('telegram','both') and routes['telegram_consent_at'] is not None and lead is not None:
+                    # Preserve the shared occurrence key for floating and all-day events.
+                    # Only the routed scan advances independently of browser subscriptions.
+                    virtual['lead_minutes'] = lead
                 if seen := self._scan_due(db,actor,virtual,now,inbox_only=True):
                     db.execute('UPDATE notification_channel_routes SET scanned_until=? WHERE user_id=?',(seen,uid))
                 else:

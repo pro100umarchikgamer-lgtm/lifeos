@@ -437,7 +437,8 @@ CREATE TABLE IF NOT EXISTS notification_channel_routes (
     finances TEXT NOT NULL CHECK (finances IN ('web','telegram','both','off')),
     enabled_at BIGINT NOT NULL,
     scanned_until BIGINT NOT NULL,
-    budget_scanned_at BIGINT NOT NULL DEFAULT 0
+    budget_scanned_at BIGINT NOT NULL DEFAULT 0,
+    telegram_calendar_lead_minutes INTEGER CHECK (telegram_calendar_lead_minutes IN (0, 5, 15, 30, 60))
 );
 
 CREATE TABLE IF NOT EXISTS telegram_alert_consents (
