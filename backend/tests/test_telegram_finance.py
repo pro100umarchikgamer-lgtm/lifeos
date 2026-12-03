@@ -142,12 +142,17 @@ class FinanceScenarios:
         for update in (help_update,fresh_help):
             reply=self.pilot.process(update)
             self.assertEqual(reply.kind,'finance_help')
+            api.reset_mock()
             poller._send(reply)
-            body=api.call.call_args.args[1]
+            sent, menu = (call.args for call in api.call.call_args_list)
+            self.assertEqual(sent[0], 'sendMessage')
+            body = sent[1]
             self.assertIn('кофе 300 ₽',body['text'])
             self.assertIn('/task Позвонить врачу',body['text'])
             button,=body['reply_markup']['inline_keyboard'][0]
             self.assertEqual(button['web_app']['url'],self.settings.site_origin+'/app?telegram=1&lang=ru')
+            self.assertEqual(menu, ('setChatMenuButton', {
+                'chat_id': reply.chat_id, 'menu_button': {'type': 'web_app', **button}}))
 
         for number,text,kind in ((4,'/task','invalid_task'),(5,'Позвонить врачу','finance_format')):
             reply=self.pilot.process(self.update(number,text))

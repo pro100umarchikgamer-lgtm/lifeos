@@ -191,6 +191,14 @@ def check_linked_launch(browser, evidence_dir):
                                                         animations='disabled')
             open_tab(frame, 'Задачи')
             expect(frame.get_by_text('Подготовить план на неделю', exact=True).first).to_be_visible()
+            if width == 820:
+                document_time = frame_page.frames[-1].evaluate('performance.timeOrigin')
+                frame.get_by_role('navigation', name='ULADIM').get_by_role(
+                    'button', name='ULADIM', exact=True).click()
+                expect(frame.get_by_role('heading', name='Сегодня', exact=True)).to_be_visible()
+                expect(frame.locator('input[name=password]')).to_have_count(0)
+                assert frame_page.frames[-1].evaluate('performance.timeOrigin') == document_time
+                assert account_paths.count('/account/api/telegram-mini/session') == 1
             frame_page.close()
 
             # An independently opened copy of the exact old launch must receive no authenticated data.

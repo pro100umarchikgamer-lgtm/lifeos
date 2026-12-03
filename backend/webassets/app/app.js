@@ -1023,7 +1023,11 @@ function shell(){
  const keepMenu=previousMenu?.open&&previousMenu.dataset.tab===state.tab;
  navObserver?.disconnect();root.replaceChildren();document.body.dataset.referenceLayout='b12';
  const header=E('header'),nav=E('nav',undefined,'nav reference-sidebar');nav.setAttribute('aria-label','ULADIM');
- const brand=E('a','ULADIM','brand');brand.href='/app';nav.append(brand);
+ const brand=telegramShell?.signedLaunch
+  ?button('ULADIM',()=>referenceNavigate('today'),'brand')
+  :E('a','ULADIM','brand');
+ if(brand.tagName==='A')brand.href='/app';
+ nav.append(brand);
  const spaces=select(E('div'),'workspace','',state.spaces.map(s=>[s.id,s.name]),state.space);spaces.setAttribute('aria-label',t('family_account'));spaces.classList.add('workspace');spaces.choiceField?.querySelector('button').setAttribute('aria-label',t('family_account'));spaces.title=currentSpace()?.name||t('family_account');spaces.addEventListener('change',async()=>{document.querySelectorAll('dialog').forEach(d=>d.close());state.generation++;state.lastRead=0;state.syncState='loading';state.space=spaces.value;state.records=[];state.syncSpace=null;state.syncCursor=0;state.syncEpoch='';state.roster=null;render();try{await refresh();render();}catch(e){report(e);}});
  const workspaceCard=E('div',undefined,'reference-workspace');
  if(spaces.choiceField)spaces.choiceField.querySelector('button').title=spaces.title;
