@@ -220,15 +220,23 @@ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b1
 }
 
 /* The host can expose only the compact part of a full-height WebView. */
+html[data-telegram-mini=true] {
+ --mini-hidden-bottom:max(0px,calc(100dvh - var(--telegram-visible-height,100dvh) - var(--telegram-viewport-offset-top,0px)));
+}
 @media(max-width:759px) {
- html[data-telegram-mini=true] {
-  --mini-hidden-bottom:max(0px,calc(100dvh - var(--telegram-visible-height,100dvh) - var(--telegram-viewport-offset-top,0px)));
- }
  html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>.reference-sidebar {
   bottom:var(--mini-hidden-bottom);
  }
  html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>main:not(.login) {
   padding-block-end:calc(100px + var(--mini-bottom) + var(--mini-hidden-bottom));
+ }
+}
+@media(min-width:760px) {
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>.reference-sidebar {
+  height:var(--telegram-visible-height,100dvh);max-height:var(--telegram-visible-height,100dvh);
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>main:not(.login) {
+  padding-block-end:calc(var(--mini-main-bottom-padding) + var(--mini-bottom) + var(--mini-hidden-bottom));
  }
 }
 html[data-telegram-mini=true] #root main.telegram-entry {

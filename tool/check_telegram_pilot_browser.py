@@ -255,6 +255,10 @@ def main():
         identity=sidebar.locator('.reference-identity').bounding_box()
         assert head['y']>=29 and head['x']>=nav['x']+nav['width'] and head['x']+head['width']<=810,(head,nav)
         assert nav['x']>=12 and identity['y']+identity['height']<=1024-24,(nav,identity)
+        native_event('viewport_changed',{'height':622,'is_state_stable':True})
+        sidebar.locator('.reference-identity').scroll_into_view_if_needed()
+        nav,identity=sidebar.bounding_box(),sidebar.locator('.reference-identity').bounding_box()
+        assert nav['y']+nav['height']==622 and 0<=identity['y']<=622-identity['height'],(nav,identity)
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         page.set_viewport_size({'width':390,'height':844})
         native_event('safe_area_changed',{'top':22,'bottom':20,'left':0,'right':0})
@@ -761,11 +765,12 @@ def main():
 
             for provider,label in (('accounts.google.com','Продолжить с Google'),('oauth.telegram.org','Войти через Telegram')):
                 page.route('https://'+provider+'/**',cancel_statement_login)
-                with page.expect_response(lambda response: response.url.endswith('/complete')):
-                    page.get_by_role('button',name=label,exact=True).click()
-                expect(page.get_by_role('button',name='Войти',exact=True)).to_be_visible()
-                assert parse_qs(urlsplit(page.url).query)=={
-                    'view':['money'],'section':['ledger'],'statementFallback':['1']}
+                for query in ('view=account&section=notifications','view=money&section=ledger&statementFallback=1'):
+                    page.goto(fallback_origin+'/app?'+query)
+                    with page.expect_response(lambda response: response.url.endswith('/complete')):
+                        page.get_by_role('button',name=label,exact=True).click()
+                    expect(page.get_by_role('button',name='Войти',exact=True)).to_be_visible()
+                    assert parse_qs(urlsplit(page.url).query)==parse_qs(query)
 
             page.locator('input[name=email]').fill(fallback_actor['email'])
             page.locator('input[name=password]').fill(PASSWORD)
