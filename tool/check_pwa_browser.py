@@ -8,7 +8,7 @@ import uuid
 from pathlib import Path
 from wsgiref.simple_server import make_server, WSGIRequestHandler
 from cryptography.fernet import Fernet
-from tool.web_browser_navigation import open_tab, open_settings, choose_field
+from tool.web_browser_navigation import open_task_filters, open_tab, open_settings, choose_field
 from playwright.sync_api import sync_playwright, expect
 from backend.config import Settings
 from backend.production import Application
@@ -103,8 +103,10 @@ def main():
                 # Completed tasks move into a collapsed group in the All view.
                 expect(page.locator('details.task-group[aria-labelledby="tasks-completed"]')).to_be_visible()
                 expect(page.get_by_role('checkbox',name='Новая задача из веба',exact=True)).to_have_count(0)
+                open_task_filters(page)
                 choose_field(page.get_by_label('Статус задачи',exact=True), 'open')
                 expect(page.get_by_role('checkbox',name='Новая задача из веба',exact=True)).to_have_count(0)
+                open_task_filters(page)
                 choose_field(page.get_by_label('Статус задачи',exact=True), 'done')
                 expect(page.get_by_role('checkbox',name='Новая задача из веба',exact=True)).to_be_visible()
                 expect(page.get_by_role('checkbox',name='Новая задача из веба',exact=True)).to_be_checked()
@@ -114,6 +116,7 @@ def main():
                 page.reload()
                 expect(page.get_by_role('heading',name='Задачи',exact=True,level=1)).to_be_visible()
                 open_tab(page,'Задачи')
+                open_task_filters(page)
                 choose_field(page.get_by_label('Статус задачи',exact=True), 'done')
                 expect(page.get_by_role('checkbox',name='Новая задача из веба',exact=True)).to_be_visible()
                 expect(page.get_by_role('checkbox',name='Новая задача из веба',exact=True)).to_be_checked()

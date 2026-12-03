@@ -2,7 +2,7 @@
 from pathlib import Path
 import json
 from uuid import uuid4
-from tool.web_browser_navigation import open_tab, open_settings
+from tool.web_browser_navigation import open_task_filters, open_tab, open_settings
 from playwright.sync_api import sync_playwright, expect
 from tool.check_web_platform import PASSWORD, fixture, login
 OUT=Path('web_evidence/clarity');OUT.mkdir(parents=True,exist_ok=True)
@@ -39,6 +39,7 @@ with fixture() as (origin,backend,actor,wid),sync_playwright() as p:
     expect(page.locator('.quick-capture input')).to_have_attribute('readonly','')
     expect(page.locator('.quick-capture button')).to_be_enabled()
     open_tab(page,'Задачи')
+    open_task_filters(page)
     page.get_by_role('searchbox',name='Поиск задач').fill('Проверка потерянного ответа')
     open_tab(page,'Сегодня')
     expect(page.locator('.quick-capture input')).to_have_value('Проверка потерянного ответа')
@@ -92,6 +93,7 @@ with fixture() as (origin,backend,actor,wid),sync_playwright() as p:
     task=page.locator('.task-row').filter(has_text=task_title)
     task.get_by_role('checkbox').click()
     expect(task.get_by_role('button',name='Повторить',exact=True)).to_be_enabled()
+    open_task_filters(page)
     search=page.get_by_role('searchbox',name='Поиск задач')
     search.fill('Нет такой задачи')
     expect(task).to_have_count(0)
@@ -102,6 +104,7 @@ with fixture() as (origin,backend,actor,wid),sync_playwright() as p:
     page.unroute('**/account/api/sync',lose_response)
     page.reload()
     open_tab(page,'Задачи')
+    open_task_filters(page)
     search.fill(task_title)
     expect(task.get_by_role('button',name='Повторить',exact=True)).to_be_enabled()
     with page.expect_request(lambda request: request.url.endswith('/account/api/sync') and request.method=='POST') as completion_retry:

@@ -7,7 +7,7 @@ from pathlib import Path
 import json, os, sys, tempfile, threading, uuid
 from wsgiref.simple_server import make_server
 from cryptography.fernet import Fernet
-from tool.web_browser_navigation import open_tab, open_settings, open_finance_section, choose_field
+from tool.web_browser_navigation import open_task_filters, open_tab, open_settings, open_finance_section, choose_field
 from playwright.sync_api import sync_playwright, expect
 from backend.config import Settings
 from backend.production import Application
@@ -132,6 +132,7 @@ def main():
             assert len(writes) == 1, writes
             checks.append('accepted_editor_locks_fields_until_refresh')
 
+            open_task_filters(page)
             page.get_by_label('Поиск задач',exact=True).fill('заказ')
             expect(page.get_by_text('Забрать заказ',exact=True)).to_be_visible()
             expect(page.get_by_text('Подготовить план на неделю',exact=True)).to_have_count(0)
@@ -196,6 +197,7 @@ def main():
                             if label_span.count():
                                 assert label_span.evaluate('(s)=>{const a=s.getBoundingClientRect(),b=s.closest("button").getBoundingClientRect();return a.left>=b.left&&a.right<=b.right&&a.top>=b.top&&a.bottom<=b.bottom}'),(width,tab,'nav-label-clipped')
                         if tab=='tasks':
+                            open_task_filters(page)
                             page.locator('[name=task-search]').fill('');page.locator('[name=task-status]').select_option('all')
                         if tab=='calendar':
                             page.locator('[name=calendar-day]').fill('2026-11-12')

@@ -950,7 +950,7 @@ function contextHelp(host,topic){
  const details=E('details',undefined,'context-help'),summary=E('summary',copy.title),mark=E('span','?','context-help-mark');mark.setAttribute('aria-hidden','true');summary.prepend(mark);
  const action=telegramShell?button(copy.more,()=>openMiniHelp(topic,copy.title,text,{opener:action}),'text-button context-help-action'):E('a',copy.more);
  if(!telegramShell){action.href='/faq#'+topic;action.target='_blank';action.rel='noopener';}
- append(details,summary,E('p',text),action);const intro=host.querySelector('.intro');if(intro)intro.after(details);else host.append(details);
+ append(details,summary,E('p',text),action);const intro=host.querySelector('.intro');if(intro&&!['tasks','finances'].includes(topic))intro.after(details);else host.append(details);
 }
 function workspaceContextHelp(host){const section=state.settingsTab||'profile';contextHelp(host,state.tab==='money'?'finances':state.tab==='account'?({profile:'account',appearance:'installation',devices:'security','personal-import':'import',plan:'plans',signout:'account'}[section]||section):state.tab==='inbox'?'notifications':state.tab);}
 
@@ -1245,14 +1245,17 @@ function today(m){
   const line=E('div');append(line,E('span',referenceCopy(13),'small'),moneyElement(sum,currency));balanceBlock.append(line);
  }
  if(!balanceBlock.children.length)balanceBlock.append(E('p',t('empty_money'),'empty'));
- const financeCanvas=E('canvas',undefined,'reference-finance-chart');financeCanvas.width=720;financeCanvas.height=320;
- financeCanvas.setAttribute('aria-label',t('income')+' · '+t('expense'));financeCanvas.setAttribute('role','img');
- if(reportCurrency&&monthly.some(r=>r.data.currency===reportCurrency)){
-  finance.append(financeCanvas);
-  redrawFinance=()=>drawChart(financeCanvas,reportCurrency,monthly,'smooth');requestAnimationFrame(redrawFinance);
+ const dates=new Set(monthly.filter(r=>r.data.currency===reportCurrency).map(r=>r.data.date));
+ if(dates.size){
+  if(dates.size>1){
+   const canvas=E('canvas',undefined,'reference-finance-chart');canvas.width=720;canvas.height=320;canvas.setAttribute('role','img');
+   finance.append(canvas);redrawFinance=()=>drawChart(canvas,reportCurrency,monthly,'smooth');requestAnimationFrame(redrawFinance);
+  }else{
+   const [day]=dates,caption=E('time',displayDate(day),'small today-finance-date');caption.dateTime=day;finance.append(caption);
+  }
   const totals=financeTotals(monthly,reportCurrency),legend=E('div',undefined,'reference-finance-legend');
   for(const kind of ['income','expense']){const line=E('span',undefined,kind);append(line,document.createTextNode(t(kind)+' · '),moneyElement(totals[kind],reportCurrency,'','','span'));legend.append(line);}finance.append(legend);
- }else finance.append(E('p',t('empty_money'),'empty'));
+ }else if(currencies.length)finance.append(E('p',t('empty_money'),'empty'));
 
  finance.append(button(t('web_add_operation'),()=>editRecord('transaction'),'text-button today-add-operation'));
  details.append(finance);
@@ -1423,23 +1426,21 @@ function listTasks(m){
  append(workspace,primary,overview);m.append(workspace);
  const filters=E('div',undefined,'task-filters'),queryBox=E('div'),statusBox=E('div');append(filters,queryBox,statusBox);
  const activeFilters=E('span',undefined,'task-filter-scope');
- if(telegramShell){
-  filters.id='task-filters';
-  const toggle=E('button',undefined,'secondary task-filter-toggle');toggle.type='button';
-  toggle.addEventListener('click',()=>{
-   const opening=toggle.getAttribute('aria-expanded')==='false';
-   toggle.setAttribute('aria-expanded',String(opening));
-   if(!opening)toggle.focus({preventScroll:true});
-  });
-  toggle.setAttribute('aria-controls',filters.id);
-  toggle.setAttribute('aria-expanded','false');
-  append(toggle,E('span',t('web_filters')),activeFilters);
-  primary.append(toggle);
-  filters.addEventListener('keydown',event=>{
-   if(event.key!=='Escape'||!toggle.getClientRects().length)return;
-   event.preventDefault();toggle.click();
-  });
- }
+ filters.id='task-filters';
+ const toggle=E('button',undefined,'secondary task-filter-toggle');toggle.type='button';
+ toggle.addEventListener('click',()=>{
+  const opening=toggle.getAttribute('aria-expanded')==='false';
+  toggle.setAttribute('aria-expanded',String(opening));
+  if(!opening)toggle.focus({preventScroll:true});
+ });
+ toggle.setAttribute('aria-controls',filters.id);
+ toggle.setAttribute('aria-expanded','false');
+ append(toggle,E('span',t('web_filters')),activeFilters);
+ primary.append(toggle);
+ filters.addEventListener('keydown',event=>{
+  if(event.key!=='Escape'||!toggle.getClientRects().length)return;
+  event.preventDefault();toggle.click();
+ });
  primary.append(filters);
  const query=input(queryBox,'task-search',t('web_task_search'),'search',state.taskQuery,false);
  const status=select(statusBox,'task-status',t('web_task_status'),[['all',t('web_all')],['open',t('open_tasks')],['done',t('completed')]],state.taskStatus);
@@ -2116,9 +2117,11 @@ function finance(m,previousTabScroll){
   append(toolbar,add,button(statementCopy('title'),importStatement,'secondary finance-import-shortcut'));
  }
  m.querySelector('.intro').append(toolbar);
+ const overviewTab={ru:'Обзор',en:'Overview','uz-Latn':'Sharh','uz-Cyrl':'Шарҳ'}[state.lang]||copy.overview;
  const sections=E('nav',undefined,'finance-navigation');sections.setAttribute('aria-label',t('finances'));
  for(const [id,label] of [['',copy.overview],['ledger',t('web_finance_transactions')],['accounts',t('web_accounts')],['budgets',t('web_finance_budgets')]]){
-  const item=button(label,()=>referenceNavigate('money',id),'secondary finance-view-tab');item.dataset.section=id;
+  const item=button(id?label:overviewTab,()=>referenceNavigate('money',id),'secondary finance-view-tab');item.dataset.section=id;
+  if(!id)item.setAttribute('aria-label',label);
   if((view==='overview'&&id==='')||view===id||(view==='report'&&id==='accounts'))item.setAttribute('aria-current','page');
   sections.append(item);
  }
@@ -2168,6 +2171,13 @@ function finance(m,previousTabScroll){
  const chart=card(t('web_analysis'));chart.classList.add('finance-analysis');chart.id='finance-analysis';
  const chartControls=E('div',undefined,'chart-controls'),chartCurrency=E('div'),chartMode=E('div');chart.append(append(chartControls,chartCurrency,chartMode));
  const currencies=[...new Set([...records('transaction'),...accountRecords].map(r=>r.data.currency))];
+ if(!currencies.length&&!records('transfer').length&&['overview','ledger'].includes(view)){
+  const panel=card(t('empty_money'),t('ux_empty_accounts'));
+  panel.classList.add('finance-first-account');
+  const createLabel={ru:'Добавить счёт',en:'Add account','uz-Latn':'Hisob qo‘shish','uz-Cyrl':'Ҳисоб қўшиш'}[state.lang]||t('family_kind_account');
+  panel.append(addButton(createLabel,()=>editRecord('account')));
+  grid.append(panel);return;
+ }
  const currency=select(chartCurrency,'chart-currency',t('currency'),currencies.map(c=>[c,c]),reportAccount?.data.currency||(currencies.includes(financeFilters.currency)?financeFilters.currency:currencies[0]));
  const chartStyles=interfaceFlag('chart_styles');
  const mode=select(chartMode,'chart-mode',t('web_chart_type'),chartStyles?[['categories',categoriesTitle],['bar',t('web_bar')],['line',t('web_line')],['smooth',t('web_smooth')],['donut',t('web_donut')],['compact',t('web_compact')]]:[['bar',t('web_bar')]],chartStyles?state.financeChartMode||'categories':'bar');chartMode.hidden=!chartStyles;
@@ -2192,10 +2202,9 @@ function finance(m,previousTabScroll){
  const categoryHint=E('p',categoriesHint,'small finance-category-hint');chart.append(categoryHint);
  const budgets=view==='budgets'?renderFinanceBudgets(m):null;
  if(['overview','ledger','analysis','report'].includes(view)){
-  grid.before(filterPanel,summary);
-  if(view==='ledger')grid.append(ledger);
-  else if(view==='analysis')grid.append(chart);
-  else append(grid,chart,ledger);
+  grid.before(filterPanel);
+  if(view==='ledger'){grid.append(ledger);grid.after(summary);}
+  else{grid.before(summary);if(view==='analysis')grid.append(chart);else append(grid,chart,ledger);}
  }else if(view==='accounts'){
   grid.append(accounts);mountPersonalLayout(accounts,'account',accountRecords.map((record,index)=>({id:record.id,label:record.data.name,element:accounts.querySelectorAll('.account-balance')[index]})));
  }else{
@@ -2209,9 +2218,11 @@ function finance(m,previousTabScroll){
   state[filterState]={'finance-search':search.value,'finance-from':from.value,'finance-to':to.value,account:accountFilter.value,currency:currency.value};
   const active=[search.value,from.value,to.value,accountFilter.value].filter(Boolean).length,filtered=rows();
   filterLabel.textContent=t('web_filters')+(active?' · '+active:'');
+  if(view==='ledger'){if(active)grid.before(scope);else summary.prepend(scope);}
   resetFilters.classList.toggle('filter-reset-idle',![search.value,from.value,to.value,view==='report'?'':accountFilter.value].some(Boolean)&&!drilldown);
   const activeScope=[from.value?t('web_period_start')+' '+displayDate(from.value):'',to.value?t('web_period_end')+' '+displayDate(to.value):'',accountFilter.value?accountFilter.selectedOptions[0]?.textContent:'',search.value?'“'+search.value+'”':''].filter(Boolean);
-  scope.textContent=(activeScope.join(' · ')||copy.history)+' · '+copy.separate;filterLabel.title=activeScope.join(' · ');
+  const scopeCurrency=selectedAccount?.data.currency||(currencies.length===1?currencies[0]:'');
+  scope.textContent=(activeScope.join(' · ')||copy.history)+' · '+(scopeCurrency||copy.separate);filterLabel.title=activeScope.join(' · ');
   metricGrid.replaceChildren();
   const balanceByCurrency=new Map();
   for(const a of accountRecords.filter(a=>!accountFilter.value||a.id===accountFilter.value))balanceByCurrency.set(a.data.currency,(balanceByCurrency.get(a.data.currency)||0n)+balance(a));

@@ -10,7 +10,7 @@ from pathlib import Path
 
 from playwright.sync_api import expect, sync_playwright
 from tool.check_web_platform import fixture, login
-from tool.web_browser_navigation import open_tab, open_finance_section
+from tool.web_browser_navigation import open_task_filters, open_tab, open_finance_section
 
 
 def main():
@@ -41,6 +41,7 @@ def main():
                     observations['legacy_idle_reset']=legacy
                     checks['legacy_idle_reset_hidden']=legacy['visibility']=='hidden' and legacy['opacity']=='0'
                     settle(page.locator('main'))
+                open_task_filters(page)
                 task_list=page.locator('.task-list');before=task_list.bounding_box()['y']
                 slots=page.locator('.task-filters').evaluate('''e=>{const field=e.querySelector('[name=task-status]'),status=(field.choiceField?.querySelector('button.field-menu-trigger')||field).getBoundingClientRect(),reset=e.querySelector('.task-reset-filters').getBoundingClientRect();return {status:{top:status.top,bottom:status.bottom},reset:{top:reset.top,bottom:reset.bottom}};}''')
                 observations['task_reset_slot']=slots

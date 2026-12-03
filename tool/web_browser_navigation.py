@@ -53,6 +53,12 @@ def open_tab(page, label):
         nav.get_by_role('button', name=label, exact=True).click()
 
 
+def open_task_filters(page):
+    toggle = page.locator('.task-filter-toggle[aria-expanded=false]')
+    if toggle.is_visible():
+        toggle.click()
+
+
 def open_settings(page, section):
     back = page.locator('.settings-back')
     if back.is_visible():
