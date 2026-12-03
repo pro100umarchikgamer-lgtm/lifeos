@@ -1327,13 +1327,34 @@ function listTasks(m){
  progress.setAttribute('aria-label',t('completed')+' '+done+' / '+tasks.length);
  append(overview,append(E('div',undefined,'task-overview-heading'),icon('tasks'),E('h2',t('widget_tasks'))),counts,progress);
  append(workspace,primary,overview);m.append(workspace);
- const filters=E('div',undefined,'task-filters'),queryBox=E('div'),statusBox=E('div');append(filters,queryBox,statusBox);primary.append(filters);
+ const filters=E('div',undefined,'task-filters'),queryBox=E('div'),statusBox=E('div');append(filters,queryBox,statusBox);
+ const activeFilters=E('span',undefined,'task-filter-scope');
+ if(telegramShell){
+  filters.id='task-filters';
+  const toggle=E('button',undefined,'secondary task-filter-toggle');toggle.type='button';
+  toggle.addEventListener('click',()=>{
+   const opening=toggle.getAttribute('aria-expanded')==='false';
+   toggle.setAttribute('aria-expanded',String(opening));
+   if(!opening)toggle.focus({preventScroll:true});
+  });
+  toggle.setAttribute('aria-controls',filters.id);
+  toggle.setAttribute('aria-expanded','false');
+  append(toggle,E('span',t('web_filters')),activeFilters);
+  primary.append(toggle);
+  filters.addEventListener('keydown',event=>{
+   if(event.key!=='Escape'||!toggle.getClientRects().length)return;
+   event.preventDefault();toggle.click();
+  });
+ }
+ primary.append(filters);
  const query=input(queryBox,'task-search',t('web_task_search'),'search',state.taskQuery,false);
  const status=select(statusBox,'task-status',t('web_task_status'),[['all',t('web_all')],['open',t('open_tasks')],['done',t('completed')]],state.taskStatus);
  const reset=button((EDITOR_COPY[state.lang]||EDITOR_COPY.en).reset,()=>{query.value='';status.value='all';draw();},'text-button task-reset-filters');filters.append(reset);
  const c=E('div',undefined,'task-list');primary.append(c);
  const draw=()=>{
-  state.taskQuery=query.value;state.taskStatus=status.value;reset.classList.toggle('filter-reset-idle',!query.value&&status.value==='all');c.replaceChildren();
+  const search=query.value.trim(),statusFiltered=status.value!=='all';
+  state.taskQuery=query.value;state.taskStatus=status.value;reset.classList.toggle('filter-reset-idle',!search&&!statusFiltered);c.replaceChildren();
+  activeFilters.textContent=[statusFiltered?status.selectedOptions[0].textContent:'',search].filter(Boolean).join(' · ');
   const available=records('task'),rows=ULADIMDomain.tasks(available,query.value,status.value);
   if(!rows.length){c.append(emptyPanel('tasks',t(available.length?'web_no_results':'empty_tasks')));return;}
   for(const [name,completed] of [['open_tasks',false],['completed',true]]){
@@ -2845,6 +2866,8 @@ telegramShell?.start(()=>{
   if(modal.dispatchEvent(new Event('cancel',{cancelable:true})))requestDialogClose(modal);
   return;
  }
+ const taskFilters=root.querySelector('.task-filter-toggle[aria-expanded=true]');
+ if(taskFilters?.getClientRects().length){taskFilters.click();return;}
  if(state.tab==='account'&&state.settingsTab){openSettings('');return;}
  if(state.session&&state.tab!=='today'){referenceNavigate('today');return;}
  if(!root.querySelector('.quick-capture')?.requestTelegramBack?.())telegramShell.close();
