@@ -3,9 +3,10 @@ window.UladimReferrals?.captureInvite();
 const root=document.querySelector('#root'),alerts=document.querySelector('#alerts');
 const telegramShell=window.UladimTelegramShell;
 const TELEGRAM_SHELL_COPY={
- ru:{browser:'Открыть в браузере',google:'Войти через Google в браузере',hint:'Если Telegram не открывает файл, перейдите в Safari или другой браузер. Там может потребоваться вход.'},
- en:{browser:'Open in browser',google:'Sign in with Google in your browser',hint:'If Telegram cannot open a file, switch to Safari or another browser. You may need to sign in there.'},
- 'uz-Latn':{browser:'Brauzerda ochish',google:'Brauzerda Google orqali kirish',hint:'Telegram faylni ochmasa, Safari yoki boshqa brauzerga o‘ting. Qayta kirish kerak bo‘lishi mumkin.'}
+ ru:{browser:'Открыть в браузере',google:'Войти через Google в браузере',googleLink:'Подключить Google в браузере',telegramLink:'Подключить вход в браузере',unlinkHint:'Отключение завершит все сеансы ULADIM. Войдите снова с паролем. Если был подключён чат с ботом, подключите его заново.',hint:'Если Telegram не открывает файл, перейдите в Safari или другой браузер. Там может потребоваться вход.'},
+ en:{browser:'Open in browser',google:'Sign in with Google in your browser',googleLink:'Connect Google in your browser',telegramLink:'Connect sign-in in your browser',unlinkHint:'Disconnecting signs you out of all ULADIM sessions. Sign in again with your password. If you connected the bot chat, reconnect it afterwards.',hint:'If Telegram cannot open a file, switch to Safari or another browser. You may need to sign in there.'},
+ 'uz-Latn':{browser:'Brauzerda ochish',google:'Brauzerda Google orqali kirish',googleLink:'Google hisobini brauzerda ulash',telegramLink:'Kirish usulini brauzerda ulash',unlinkHint:'Uzish barcha ULADIM seanslarini tugatadi. Parol bilan qayta kiring. Agar bot chatini ulagan bo‘lsangiz, uni qayta ulang.',hint:'Telegram faylni ochmasa, Safari yoki boshqa brauzerga o‘ting. Qayta kirish kerak bo‘lishi mumkin.'},
+ 'uz-Cyrl':{browser:'Браузерда очиш',google:'Браузерда Google орқали кириш',googleLink:'Google ҳисобини браузерда улаш',telegramLink:'Кириш усулини браузерда улаш',unlinkHint:'Узиш барча ULADIM сеансларини тугатади. Парол билан қайта киринг. Агар бот чатини улаган бўлсангиз, уни қайта уланг.',hint:'Telegram файлни очмаса, Safari ёки бошқа браузерга ўтинг. Қайта кириш керак бўлиши мумкин.'}
 };
 function miniCopy(){return TELEGRAM_SHELL_COPY[state.lang]||TELEGRAM_SHELL_COPY.en;}
 function telegramBrowser(target,fileHint=false){
@@ -764,12 +765,17 @@ async function telegramLoginSettings(host){
  const copy=telegramLoginCopy(),epoch=privateEpoch;
  const cardNode=card(copy.title,copy.help);host.append(cardNode);
  const usable=()=>epoch===privateEpoch&&cardNode.isConnected;
- if(telegramShell){cardNode.append(telegramBrowser('security'));return;}
  try{
   const [status,mfa]=await Promise.all([call('telegram-login'),call('mfa')]);
   if(!usable())return;
   if(!status.has_password){cardNode.append(E('p',copy.password,'small'),button(t('family_recovery'),recover,'secondary'));return;}
-  if(status.linked)cardNode.append(E('p',copy.linked));
+  if(telegramShell&&!status.linked){
+   cardNode.append(button(miniCopy().telegramLink,()=>telegramShell.open('security',state.lang),'secondary'));return;
+  }
+  if(status.linked){
+   cardNode.append(E('p',copy.linked));
+   if(telegramShell)cardNode.append(E('p',miniCopy().unlinkHint,'small'));
+  }
   form(cardNode,'',fields=>{
    const password=input(fields,'password',t('family_password'),'password');
    const code=mfa.enabled?input(fields,'code',t('family_code')):null;
@@ -2695,9 +2701,7 @@ async function account(m){
   if(section===key)item.setAttribute('aria-current','page');
   navigation.append(item);
  }
- if(telegramShell&&['profile','security','deletion','personal-import'].includes(section)){
-  content.append(telegramBrowser(section==='personal-import'?'import':section,section==='personal-import'));
- }
+ if(telegramShell&&section==='personal-import')content.append(telegramBrowser('import',true));
  if(section==='profile'){
   const copy=globalThis.UladimI18n.copy("grp_888b8361f651",{
    ru:['Ваш аккаунт','Управляйте своим аккаунтом и предпочтениями.','Личные данные','Подтверждена','Не подтверждена','Выйти из аккаунта','Завершить текущий сеанс на этом устройстве'],
@@ -3062,14 +3066,16 @@ async function incomingOwnership(content){
 }
 function deletion(){openSettings('deletion');}
 async function googleMethods(trigger){
- if(telegramShell){telegramShell.open('security',state.lang);return;}
  const status=await call('google'),mfa=await call('mfa');
  if(!trigger?.isConnected)return;
  settingsInline(t('account_google_methods'),d=>{
   d.append(E('p',t(status.google_linked?'account_google_linked':'account_google_unlinked')));
   if(!status.has_password){d.append(E('p',t('account_google_password_first')),button(t('family_recovery'),recover));return;}
   if(!status.google_linked&&!status.google_web_enabled){d.append(E('p',t('family_error_google_unavailable'),'small'));return;}
-  if(status.google_linked)d.append(E('p',sessionCopy('googleHint'),'small'));
+  if(telegramShell&&!status.google_linked){
+   d.append(button(miniCopy().googleLink,()=>telegramShell.open('security',state.lang),'secondary'));return;
+  }
+  if(status.google_linked)d.append(E('p',telegramShell?miniCopy().unlinkHint:sessionCopy('googleHint'),'small'));
   form(d,'',f=>({password:input(f,'password',t('family_old_password'),'password'),...(mfa.enabled?{code:input(f,'code',t('family_code'))}:{})}),async v=>{
    let value;try{value=await call(status.google_linked?'google/unlink':'google/link',{password:v.password.value,code:v.code?.value});}finally{v.password.value='';if(v.code)v.code.value='';}
    if(value.authorization_url){location.assign(value.authorization_url);return;}

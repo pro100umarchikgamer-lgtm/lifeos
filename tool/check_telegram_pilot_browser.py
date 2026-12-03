@@ -47,13 +47,14 @@ def main():
     configuration = {}
     oidc_claims = {}
 
-    def configured(backend, settings):
+    def configured(backend, settings, *, owner_preview=False):
         with backend.connect() as db:
             uid = db.execute("SELECT id FROM users WHERE email='web@example.test'").fetchone()['id']
         configuration['value'] = replace(
             settings, telegram_pilot_enabled=True, telegram_pilot_bot=BOT, telegram_pilot_bot_id=1_101_011_001, telegram_pilot_allowlist=(uid,),
             google_client_id='synthetic-fixture.apps.googleusercontent.com', google_client_secret='synthetic-unused',
-            telegram_login_client_id='1234567890', telegram_login_client_secret='synthetic-oidc-unused')
+            telegram_login_client_id='1234567890', telegram_login_client_secret='synthetic-oidc-unused',
+            telegram_login_preview_user_id=uid if owner_preview else '')
         app = Application(backend, configuration['value'])
         app.web.telegram_login.verifier = SimpleNamespace(exchange=lambda *_:'synthetic-token',
                                                            verify=lambda *_:dict(oidc_claims))
@@ -561,12 +562,26 @@ def main():
         expect(bank).to_have_count(0)
 
         open_tab(page,'Профиль')
+        browser_link=page.get_by_role('link',name='Открыть в браузере',exact=True)
+        expect(browser_link).to_have_count(0)
         open_settings(page,'security')
+        expect(browser_link).to_have_count(0)
+        telegram_link=page.get_by_role('button',name='Подключить вход в браузере',exact=True)
+        expect(telegram_link).to_be_visible()
+        before=len(events('web_app_open_link'))
         page.get_by_role('button',name='Google',exact=True).click()
+        google_link=page.get_by_role('button',name='Подключить Google в браузере',exact=True)
+        expect(google_link).to_be_visible()
+        assert len(events('web_app_open_link'))==before
+        google_link.click()
         assert events('web_app_open_link')[-1]['url']==origin+'/app?settings=security&lang=ru'
-        assert '/account/api/google/link' not in posts
+        telegram_link.click()
+        assert events('web_app_open_link')[-1]['url']==origin+'/app?settings=security&lang=ru'
+        assert len(events('web_app_open_link'))==before+2
+        assert '/account/api/google/link' not in posts and '/account/api/telegram-login/link' not in posts
         page.goto(origin+'/app?telegram=1&settings=deletion')
         expect(page.locator('.account-deletion-panel')).to_be_visible()
+        expect(browser_link).to_have_count(0)
         assert '/account/api/deletion' not in posts
         for path in ('/app','/app?telegram=1&telegram=1'):
             response=page.request.get(origin+path)
@@ -858,8 +873,73 @@ def main():
                 assert db.execute('SELECT 1 FROM telegram_finance_settings WHERE user_id=?',(uid,)).fetchone() is None
             assert len(recovery.pages)==1 and not page.evaluate("nativeEvents.some(event=>event.name==='web_app_open_link')")
 
+        with patch('tool.check_web_platform.Application',
+                   side_effect=lambda backend,settings: configured(backend,settings,owner_preview=True)), \
+             fixture(https=True) as (providers_origin, providers_backend, providers_actor, _), \
+             browser.new_context(viewport={'width':390,'height':844},locale='ru-RU',
+                                 ignore_https_errors=True,service_workers='block',reduced_motion='reduce') as providers:
+            providers.add_init_script(NATIVE)
+            uid=providers_actor['id']
+            now=int(providers_backend.clock())
+            providers_backend.clock=lambda:now
+            mfa=CustomerMFA(providers_backend)
+            enrollment=mfa.begin(providers_actor,PASSWORD)
+            seed=enrollment['totp_secret']
+            mfa.enable(providers_actor,PASSWORD,enrollment['enrollment'],totp(seed,now//30))
+            with providers_backend.transaction() as db:
+                db.execute('INSERT INTO account_credentials VALUES(?,1) ON CONFLICT(user_id) DO NOTHING',(uid,))
+                db.execute('INSERT INTO telegram_login_identities VALUES(?,?,?)',('1234567890','synthetic-provider-settings',uid))
+                db.execute('INSERT INTO google_identities VALUES(?,?,?)',('synthetic-provider-settings',uid,now))
+            page=providers.new_page()
+            response=page.goto(providers_origin+'/app?telegram=1&settings=security&lang=ru')
+            assert response.status==200
+            assert not page.request.get(providers_origin+'/account/api/config').json().get('telegram_login_enabled')
+            for name,route,other_route,linked_key,submit_label in (
+                    ('Telegram','telegram-login','google','linked','Отключить вход'),
+                    ('Google','google','telegram-login','google_linked','Отключить Google')):
+                now+=30
+                password_login(page,providers_actor['email'])
+                expect(page.get_by_role('heading',name='Двухфакторная защита',exact=True)).to_be_visible()
+                page.locator('input[name=code]').fill(totp(seed,now//30))
+                page.get_by_role('button',name='Войти',exact=True).click()
+                expect(page.locator('.settings-content[data-section="security"]')).to_be_visible()
+                if name=='Telegram':
+                    panel=page.locator('section.card').filter(has=page.get_by_role('heading',name='Вход через Telegram',exact=True))
+                    expect(panel.get_by_text('Вход через Telegram подключён.',exact=True)).to_be_visible()
+                    evidence(page,'06-mini-provider-settings',panel)
+                else:
+                    page.get_by_role('button',name='Google',exact=True).click()
+                    panel=page.locator('.settings-inline-panel')
+                expect(panel).to_contain_text('Отключение завершит все сеансы ULADIM.')
+                submit=panel.get_by_role('button',name=submit_label,exact=True)
+                endpoint=providers_origin+'/account/api/'+route+'/unlink'
+                password=panel.locator('input[name=password]')
+                code=panel.locator('input[name=code]')
+                password.fill(PASSWORD)
+                code.fill('incorrect-factor')
+                with page.expect_response(endpoint) as rejected:
+                    submit.click()
+                assert rejected.value.status==401
+                assert page.request.get(providers_origin+'/account/api/'+route).json()[linked_key]
+                expect(password).to_have_value('')
+                now+=30
+                password.fill(PASSWORD)
+                code.fill(totp(seed,now//30))
+                with page.expect_response(endpoint) as unlinked:
+                    submit.click()
+                assert unlinked.value.status==200
+                expect(page.get_by_role('heading',name='Войти',exact=True)).to_be_visible()
+                assert page.request.get(providers_origin+'/account/api/session').status==401
+                assert page.request.get(providers_origin+'/account/api/'+other_route).status==401
+                assert len(providers.pages)==1 and not page.evaluate("nativeEvents.some(event=>event.name==='web_app_open_link')")
+                with providers_backend.connect() as db:
+                    table='telegram_login_identities' if name=='Telegram' else 'google_identities'
+                    assert not db.execute(f'SELECT 1 FROM {table} WHERE user_id=?',(uid,)).fetchone()
+                    if name=='Telegram':
+                        assert db.execute('SELECT 1 FROM google_identities WHERE user_id=?',(uid,)).fetchone()
+
         print('TELEGRAM_MINI_BROWSER_PASS',args.engine,browser.version,
-              'Mini App signup, Google account recovery with MFA, chat setup, ordinary Web fallback, saved locale, viewport, Back/Close, real task and finance sync, alert settings and destinations, files, Google signup return, public Telegram sign-in with MFA')
+              'Mini App signup, Google account recovery with MFA, chat setup, ordinary Web fallback, saved locale, viewport, Back/Close, real task and finance sync, alert settings and destinations, files, Google signup return, public Telegram sign-in with MFA, owner preview provider unlink')
         browser.close()
 
 
