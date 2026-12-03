@@ -138,25 +138,36 @@ def main():
                 assert page.locator('.finance-analysis,.ledger,.finance-accounts').count()==0
                 checks.append('budget shows actual current-period spending, positive carry allowance and remainder from shared engine')
 
-                page.set_viewport_size({'width':390,'height':650})
-                page.goto(origin+'/app?view=money&section=budgets')
-                finance_tabs=page.locator('.finance-navigation')
-                budget_tab=finance_tabs.locator('[data-section="budgets"][aria-current="page"]')
-                expect(budget_tab).to_be_in_viewport(ratio=.99)
-                assert finance_tabs.evaluate('tabs=>tabs.scrollLeft')>0
-                assert page.evaluate('window.scrollY')==0
-                finance_tabs.evaluate('tabs=>tabs.scrollLeft=0')
-                page.evaluate("window.scrollTo({top:100,behavior:'instant'})")
-                before_refresh=page.evaluate('window.scrollY')
-                assert before_refresh>0
-                page.evaluate('()=>{backgroundDirty=true;flushBackground();}')
-                assert finance_tabs.evaluate('tabs=>tabs.scrollLeft')==0
-                assert page.evaluate('window.scrollY')==before_refresh
-                budget_tab.click()
-                expect(budget_tab).to_be_in_viewport(ratio=.99)
-                expect(page.locator('main h1')).to_be_focused()
-                page.wait_for_function('window.scrollY===0')
-                checks.append('mobile budget links reveal the selected tab without overriding manual scroll on refresh')
+                for width in (320,390):
+                    page.set_viewport_size({'width':width,'height':650})
+                    page.goto(origin+'/app?view=money&section=budgets')
+                    finance_tabs=page.locator('.finance-navigation')
+                    tabs=finance_tabs.get_by_role('button')
+                    expect(tabs).to_have_count(4)
+                    expect(tabs.last).to_have_attribute('aria-current','page')
+                    for tab in tabs.all():
+                        expect(tab).to_be_in_viewport(ratio=.99)
+                    assert finance_tabs.evaluate('''nav=>nav.scrollWidth===nav.clientWidth&&
+                        [...nav.children].every(tab=>tab.offsetWidth>=44&&tab.offsetHeight>=44)'''),width
+                    assert page.evaluate('window.scrollY')==0
+                    page.evaluate("window.scrollTo({top:100,behavior:'instant'})")
+                    before_refresh=page.evaluate('window.scrollY')
+                    assert before_refresh>0
+                    page.evaluate('()=>{backgroundDirty=true;flushBackground();}')
+                    assert page.evaluate('window.scrollY')==before_refresh
+                    tabs.first.focus()
+                    for tab in tabs.all()[1:]:
+                        page.keyboard.press('Tab')
+                        expect(tab).to_be_focused()
+                    page.keyboard.press('Shift+Tab')
+                    expect(tabs.nth(2)).to_be_focused()
+                    page.keyboard.press('Enter')
+                    expect(page.locator('main')).to_have_attribute('data-finance-view','accounts')
+                    expect(page.locator('main h1')).to_be_focused()
+                    page.wait_for_function('window.scrollY===0')
+                    tabs.last.click()
+                    expect(tabs.last).to_have_attribute('aria-current','page')
+                checks.append('four finance tabs fit at 320/390 px, are reachable by keyboard, and preserve page scroll on refresh')
 
                 page.evaluate("state.financeFilters={};referenceNavigate('money')")
                 for width in [320,375,820,1440]:
