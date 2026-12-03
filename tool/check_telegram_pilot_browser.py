@@ -3,6 +3,7 @@ import argparse
 from dataclasses import replace
 from html import escape
 import os
+from pathlib import Path
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest.mock import patch
@@ -73,6 +74,13 @@ def main():
         def task_count(title):
             return len([row for row in backend.pull(actor,workspace,0)['records']
                         if row['kind']=='task' and row['data']['title']==title])
+
+        def capture_help(name):
+            evidence = os.environ.get('ULADIM_TELEGRAM_HELP_EVIDENCE')
+            if evidence:
+                folder = Path(evidence)
+                folder.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=str(folder / name), animations='disabled')
 
         page.goto(origin+'/app?telegram=1&lang=ru#tgWebAppData=synthetic-untrusted')
         expect(page.locator('html')).to_have_attribute('data-telegram-mini','true')
@@ -204,6 +212,23 @@ def main():
         expect(task).to_have_count(1)
         expect(task).to_be_visible()
         assert task_count(title)==1
+        before_help = (page.url, len(context.pages), len(events('web_app_open_link')))
+        page.locator('.context-help summary').click()
+        help_action = page.get_by_role('button', name='Открыть справку', exact=True)
+        page.route(lambda url: '/public-pages/document?' in url,
+                   lambda route: route.fulfill(status=503), times=1)
+        help_action.click()
+        help_dialog = page.get_by_role('dialog', name='Как пользоваться', exact=True)
+        expect(help_dialog.get_by_text('Добавьте задачу и при необходимости', exact=False)).to_be_visible()
+        help_dialog.get_by_role('button', name='Повторить', exact=True).click()
+        expect(help_dialog.get_by_role('heading', name='Как вести задачи?', exact=True)).to_be_visible()
+        expect(help_dialog.get_by_text('Добавьте понятное название', exact=False)).to_be_visible()
+        assert help_dialog.locator('a').count() == 0
+        capture_help('telegram-task-help-390.png')
+        native_event('back_button_pressed')
+        expect(help_dialog).to_have_count(0)
+        expect(help_action).to_be_focused()
+        assert (page.url, len(context.pages), len(events('web_app_open_link'))) == before_help
         for label,css in [('Календарь','.calendar-layout'),('Заметки','.notes-page'),('Финансы','.finance-page')]:
             open_tab(page,label)
             expect(page.locator(css)).to_be_visible()
@@ -214,6 +239,21 @@ def main():
         expect(page.locator('.profile-summary')).to_be_visible()
 
         open_settings(page,'personal-import')
+        before_help = (page.url, len(context.pages), len(events('web_app_open_link')))
+        page.set_viewport_size({'width': 320, 'height': 820})
+        guide = page.locator('button.personal-import-guide-link')
+        guide.click()
+        doc_dialog = page.locator('dialog.mini-help-dialog')
+        expect(doc_dialog.get_by_text('Файлы проверяются на устройстве.', exact=False)).to_be_visible()
+        expect(doc_dialog.get_by_role('heading', name='Проверьте и сохраните', exact=True)).to_be_visible()
+        expect(doc_dialog.get_by_role('heading', name='Google Keep', exact=True)).to_be_visible()
+        assert doc_dialog.evaluate('(dialog) => dialog.scrollWidth <= dialog.clientWidth')
+        capture_help('telegram-import-guide-320.png')
+        native_event('back_button_pressed')
+        expect(doc_dialog).to_have_count(0)
+        expect(guide).to_be_focused()
+        assert (page.url, len(context.pages), len(events('web_app_open_link'))) == before_help
+        page.set_viewport_size({'width': 390, 'height': 844})
         fallback=page.get_by_role('link',name='Открыть в браузере',exact=True)
         expect(fallback).to_be_visible()
         fallback.click()

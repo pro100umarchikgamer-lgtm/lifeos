@@ -843,9 +843,44 @@ const CONTEXT_HELP=globalThis.UladimI18n.copy("grp_a8ea8674a86a",{
 });
 function contextHelp(host,topic){
  const copy=CONTEXT_HELP[state.lang]||CONTEXT_HELP.en,text=copy.topics[topic]||CONTEXT_HELP.en.topics[topic];if(!text||host.querySelector('.context-help'))return;
- const details=E('details',undefined,'context-help'),summary=E('summary',copy.title),mark=E('span','?','context-help-mark');mark.setAttribute('aria-hidden','true');summary.prepend(mark);const link=E('a',copy.more);link.href='/faq#'+topic;link.target='_blank';link.rel='noopener';append(details,summary,E('p',text),link);const intro=host.querySelector('.intro');if(intro)intro.after(details);else host.append(details);
+ const details=E('details',undefined,'context-help'),summary=E('summary',copy.title),mark=E('span','?','context-help-mark');mark.setAttribute('aria-hidden','true');summary.prepend(mark);
+ const action=telegramShell?button(copy.more,()=>openMiniHelp(topic,copy.title,text),'text-button context-help-action'):E('a',copy.more);
+ if(!telegramShell){action.href='/faq#'+topic;action.target='_blank';action.rel='noopener';}
+ append(details,summary,E('p',text),action);const intro=host.querySelector('.intro');if(intro)intro.after(details);else host.append(details);
 }
 function workspaceContextHelp(host){const section=state.settingsTab||'profile';contextHelp(host,state.tab==='money'?'finances':state.tab==='account'?({profile:'account',appearance:'installation',devices:'security','personal-import':'import',plan:'plans',signout:'account'}[section]||section):state.tab==='inbox'?'notifications':state.tab);}
+
+function openMiniHelp(topic,titleText,fallback,{importGuide=false}={}){
+ const locale=state.lang,controller=new AbortController();
+ const status=E('p',t('web_loading'),'small');status.setAttribute('role','status');
+ const articles=E('div',undefined,'mini-help-articles');
+ const modal=dialog(titleText,host=>{host.classList.add('mini-help-dialog');append(host,E('p',fallback),status,articles);});
+ modal.addEventListener('close',()=>controller.abort(),{once:true});
+ const load=async()=>{
+  status.textContent=t('web_loading');status.hidden=false;
+  try{
+   await import('/assets/public-pages.js');
+   const content=await window.UladimPublicPages.load(importGuide?'/docs':'/faq',locale,controller.signal);
+   if(!modal.open)return;
+   if(!content)throw new Error('Public help is unavailable');
+   const {regions}=content;
+   const blocks=importGuide?[
+    ...(regions['import.steps']||[]).filter(({id})=>id==='check'),...(regions['import.sources']||[])
+   ]:Object.entries(regions)
+    .filter(([name])=>name.startsWith('topic.')).flatMap(([,items])=>items)
+    .filter(({id})=>id===topic||topic==='import'&&id==='import-original');
+   for(const {kind,fields} of blocks){
+    if(kind==='source'&&fields.title&&fields.body)articles.append(append(E('section'),E('h3',fields.title),E('p',fields.body)));
+   }
+   status.hidden=true;
+  }catch{
+   if(!modal.open)return;
+   status.textContent=t('web_server_error');
+   articles.replaceChildren(button(t('retry'),()=>{articles.replaceChildren();return load();},'secondary'));
+  }
+ };
+ void load();
+}
 
 function referenceNavigate(tab,section=''){
  if(tab!=='account'||section!=='recovery')state.recoveryCaseId='';
@@ -3053,7 +3088,9 @@ async function personalImportCenter(host){
  const backup=card(copy('backups'),copy('backupStatus'));
  const sync=card(copy('sync'),copy('googleStatus'));
  backup.classList.add('personal-import-status-card');sync.classList.add('personal-import-status-card');
- const guide=anchor(globalThis.UladimI18n.text("loc_a93bffa338e3",{},"Import guide"),'/docs#import');guide.classList.add('personal-import-guide-link');
+ const guideTitle=globalThis.UladimI18n.text("loc_a93bffa338e3",{},"Import guide");
+ const guide=telegramShell?button(guideTitle,()=>openMiniHelp('import',guideTitle,copy('local'),{importGuide:true}),'text-button'):anchor(guideTitle,'/docs#import');
+ guide.classList.add('personal-import-guide-link');
  append(host,files,backup,sync,guide);
 }
 
