@@ -233,7 +233,7 @@ body[data-design=clarity] #root .onboarding>.install-affordance { width:100%;max
 body[data-design=clarity][data-reference-layout=b12] #root .task-workspace { display:grid;grid-template-columns:minmax(0,1fr) 212px;align-items:start;gap:24px;max-width:1200px; }
 body[data-design=clarity][data-reference-layout=b12] #root .task-primary { min-width:0; }
 body[data-design=clarity][data-reference-layout=b12] #root .tasks-page .task-filters { padding:0 0 20px;border:0;border-radius:0;background:none;box-shadow:none;margin:0;grid-template-columns:minmax(0,1fr) minmax(0,180px) minmax(0,140px);gap:16px; }
-body[data-design=clarity][data-reference-layout=b12] #root .tasks-page .task-filter-toggle { display:none; }
+#root .tasks-page .task-filter-toggle { display:none; }
 body[data-design=clarity][data-reference-layout=b12] #root .tasks-page .task-filters>div { min-width:0; }
 body[data-design=clarity][data-reference-layout=b12] #root .tasks-page .task-filters :is(input,select) { background:var(--ux-surface); }
 body[data-design=clarity][data-reference-layout=b12] #root .tasks-page .task-list { padding:0;border:0;border-radius:0;background:none;gap:16px; }
