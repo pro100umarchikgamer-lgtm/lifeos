@@ -1,19 +1,27 @@
 """Check real Chromium frame enforcement against the loopback Mini App."""
 import argparse
+import base64
+import hashlib
+import json
+import secrets
 from dataclasses import replace
 from html import escape
 import os
 from pathlib import Path
 from unittest.mock import patch
-from urllib.parse import urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 
+from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from playwright.sync_api import expect, sync_playwright
 
 from backend.production import Application
+from backend.telegram_pilot import TelegramPilot
 from tool.check_web_platform import fixture, login
 
 TELEGRAM_WEB = 'https://web.telegram.org'
 LOOKALIKE = 'https://web.telegram.org.invalid'
+BOT_ID = 1_101_011_001
+SENDER = 1_334_441_222
 
 
 def configured_app(backend, settings):
@@ -21,7 +29,7 @@ def configured_app(backend, settings):
         uid = db.execute("SELECT id FROM users WHERE email='web@example.test'").fetchone()['id']
     return Application(backend, replace(settings, telegram_pilot_enabled=True,
                                          telegram_pilot_bot='uladim_fixture_bot',
-                                         telegram_pilot_allowlist=(uid,)))
+                                         telegram_pilot_bot_id=BOT_ID, telegram_pilot_allowlist=(uid,)))
 
 
 def open_iframe(context, parent, target):
@@ -35,9 +43,152 @@ def open_iframe(context, parent, target):
     return context.new_page()
 
 
+def signed_launch(key, timestamp, sender):
+    fields = {
+        'auth_date': str(timestamp),
+        'query_id': secrets.token_urlsafe(16),
+        'user': json.dumps({'id': sender, 'first_name': 'Тест'}, ensure_ascii=False, separators=(',', ':')),
+    }
+    message = str(BOT_ID) + ':WebAppData\n' + '\n'.join(f'{name}={fields[name]}' for name in sorted(fields))
+    fields['signature'] = base64.urlsafe_b64encode(key.sign(message.encode())).decode().rstrip('=')
+    fields['hash'] = hashlib.sha256(message.encode()).hexdigest()
+    return urlencode(fields)
+
+
+def check_linked_launch(browser, evidence_dir):
+    private_key = Ed25519PrivateKey.generate()
+    services = {}
+
+    def open_audience(backend, settings):
+        settings = replace(settings, telegram_pilot_enabled=True, telegram_pilot_bot='uladim_fixture_bot',
+                           telegram_pilot_bot_id=BOT_ID, telegram_pilot_audience='open', telegram_pilot_allowlist=())
+        services['telegram'] = TelegramPilot(backend, settings)
+        return Application(backend, settings)
+
+    def customer_post(page, action, body):
+        return page.evaluate("""async ([action, data]) => {
+            const session = await (await fetch('/account/api/session')).json();
+            const r = await fetch('/account/api/' + action, {method: 'POST',
+                headers: {'Content-Type': 'application/json', 'X-CSRF-Token': session.csrf},
+                body: JSON.stringify(data)});
+            return {status: r.status, data: await r.json()};
+        }""", [action, body])
+
+    with patch('backend.telegram_mini.TELEGRAM_PUBLIC_KEY', private_key.public_key()), \
+            patch('tool.check_web_platform.Application', side_effect=open_audience), \
+            fixture(https=True) as (origin, backend, *_), \
+            browser.new_context(ignore_https_errors=True, service_workers='block', locale='ru-RU',
+                                viewport={'width': 390, 'height': 844}) as context:
+        site = context.new_page()
+        login(site, origin)
+        invite = customer_post(site, 'telegram/invite', {})
+        assert invite['status'] == 200
+        claim = parse_qs(urlsplit(invite['data']['link']).query)['start'][0]
+        now = int(backend.clock())
+        reply = services['telegram'].process({'update_id': 1, 'message': {
+            'message_id': 1, 'date': now, 'text': '/start ' + claim,
+            'chat': {'type': 'private', 'id': SENDER},
+            'from': {'id': SENDER, 'is_bot': False, 'language_code': 'ru'}}})
+        assert reply.kind == 'code'
+        assert customer_post(site, 'telegram/confirm', {'code': reply.code}) == {
+            'status': 200, 'data': {'state': 'linked'}}
+
+        def launch_url(sender, route=''):
+            return origin + '/app?telegram=1&lang=ru' + route + '#' + urlencode({
+                'tgWebAppData': signed_launch(private_key, int(backend.clock()), sender),
+                'tgWebAppPlatform': 'webk', 'tgWebAppVersion': '8.0',
+            })
+
+        # Start with a valid normal browser cookie. Telegram's user is still authoritative.
+        other = context.new_page()
+        with other.expect_response(lambda response: response.url.endswith('/telegram-mini/session')) as unlinked:
+            other.goto(launch_url(SENDER + 1))
+        assert unlinked.value.json()['error'] == 'telegram_mini_unlinked'
+        expect(other.locator('.nav')).to_have_count(0)
+        expect(other.locator('input[name=password]')).to_have_count(0)
+        expect(other.locator('a[href*="section=notifications"]').first).to_be_visible()
+        if evidence_dir:
+            evidence_dir.mkdir(parents=True, exist_ok=True)
+            other.screenshot(path=evidence_dir / 'telegram-unlinked-390.png', animations='disabled')
+        other.close()
+
+        for width, height in ((320, 640), (390, 844)):
+            target = launch_url(SENDER)
+            parent = TELEGRAM_WEB + '/k/'
+            frame_page = open_iframe(context, parent, target)
+            frame_page.set_viewport_size({'width': width, 'height': height})
+            account_paths = []
+            frame_page.on('request', lambda request: account_paths.append(urlsplit(request.url).path)
+                          if '/account/api/' in request.url else None)
+            frame_page.goto(parent)
+            frame_page.locator('iframe').evaluate("""(el, size) => {
+                document.body.style.margin = '0'; Object.assign(el.style,
+                    {width: size[0] + 'px', height: size[1] + 'px', border: '0', display: 'block'});
+            }""", [width, height])
+            frame = frame_page.frame_locator('iframe')
+            expect(frame.get_by_role('heading', name='Сегодня', exact=True)).to_be_visible()
+            assert account_paths.count('/account/api/telegram-mini/session') == 1
+            assert '/account/api/login' not in account_paths
+            assert frame_page.frames[-1].evaluate('location.hash') == ''
+            assert frame_page.frames[-1].evaluate('document.documentElement.scrollWidth <= innerWidth')
+            if evidence_dir:
+                frame_page.locator('iframe').screenshot(path=evidence_dir / f'telegram-linked-{width}.png',
+                                                        animations='disabled')
+            frame.locator('.nav').get_by_role('button', name='Задачи', exact=True).click()
+            expect(frame.get_by_text('Подготовить план на неделю', exact=True).first).to_be_visible()
+            frame_page.close()
+
+            # An independently opened copy of the exact old launch must receive no authenticated data.
+            duplicate = context.new_page()
+            with duplicate.expect_response(lambda response: response.url.endswith('/telegram-mini/session')) as reused:
+                duplicate.goto(target)
+            assert reused.value.json()['error'] == 'telegram_mini_replayed'
+            expect(duplicate.locator('.nav')).to_have_count(0)
+            duplicate.close()
+
+        def mini_session_status(frame_page, token):
+            # A real same-origin request with exactly the credential issued to this synthetic launch.
+            return frame_page.frames[-1].evaluate("""async token => {
+                const response = await fetch('/account/api/session', {credentials: 'omit',
+                    headers: {Authorization: 'Bearer ' + token}});
+                return response.status;
+            }""", token)
+
+        logout_page = open_iframe(context, TELEGRAM_WEB + '/a/',
+                                  launch_url(SENDER, '&view=account&section=signout'))
+        with logout_page.expect_response(lambda r: r.url.endswith('/telegram-mini/session')) as opened:
+            logout_page.goto(TELEGRAM_WEB + '/a/')
+        token = opened.value.json()['session_token']
+        frame = logout_page.frame_locator('iframe')
+        logout = frame.locator('.signout-panel button[type=submit]')
+        expect(logout).to_be_visible()
+        assert mini_session_status(logout_page, token) == 200
+        with logout_page.expect_response(lambda r: r.url.endswith('/logout')) as signed_out:
+            logout.click()
+        assert signed_out.value.ok and mini_session_status(logout_page, token) == 401
+        expect(frame.locator('.nav')).to_have_count(0)
+        logout_page.close()
+        assert site.evaluate("async () => (await fetch('/account/api/session')).ok")
+
+        # A fresh launch still works after sign-out, until the owner disconnects the chat.
+        page = open_iframe(context, TELEGRAM_WEB + '/a/', launch_url(SENDER))
+        with page.expect_response(lambda r: r.url.endswith('/telegram-mini/session')) as opened:
+            page.goto(TELEGRAM_WEB + '/a/')
+        token = opened.value.json()['session_token']
+        frame = page.frame_locator('iframe')
+        expect(frame.get_by_role('heading', name='Сегодня', exact=True)).to_be_visible()
+        assert mini_session_status(page, token) == 200
+        assert customer_post(site, 'telegram/disconnect', {})['status'] == 200
+        assert mini_session_status(page, token) == 401
+        page.close()
+        assert site.evaluate("async () => (await fetch('/account/api/session')).ok")
+        site.close()
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--evidence', type=Path)
+    parser.add_argument('--linked-evidence-dir', type=Path)
     args = parser.parse_args()
     with patch('tool.check_web_platform.Application', side_effect=configured_app), \
             fixture(https=True) as (origin, *_), sync_playwright() as runtime:
@@ -52,7 +203,7 @@ def main():
             for path, lang, label in (('/a/', 'en', 'Open ULADIM in your browser'),
                                       ('/k/', 'ru', 'Открыть ULADIM в браузере')):
                 parent = TELEGRAM_WEB + path
-                page = open_iframe(context, parent, app + '&lang=' + lang + '#tgWebAppData=synthetic-fixture')
+                page = open_iframe(context, parent, app + '&lang=' + lang + '#tgWebAppVersion=8.0')
                 account_requests = []
                 page.on('request', lambda request: account_requests.append(urlsplit(request.url).path)
                         if urlsplit(request.url).path.startswith('/account/api/') else None)
@@ -94,7 +245,8 @@ def main():
                     page.goto(parent)
                 expect(page.frame_locator('iframe').locator('#root')).to_have_count(0)
                 page.close()
-        print(f'TELEGRAM_WEB_FRAME_PASS Chromium {browser.version} official frames, fallback and negative policies')
+        check_linked_launch(browser, args.linked_evidence_dir)
+        print(f'TELEGRAM_WEB_FRAME_PASS Chromium {browser.version} signed paired launches, sign-out, unlink, fallback and frame policies')
         browser.close()
 
 
