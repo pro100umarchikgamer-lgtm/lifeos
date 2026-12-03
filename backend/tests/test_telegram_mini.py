@@ -142,6 +142,14 @@ class MiniScenarios(fixture.PilotFixture):
         self.assertEqual(self.exchange(self.proof(query_id='disabled'))[0], 403)
         self.assertEqual(self.api('session', credential=new)[0], 403)
 
+    def test_public_config_advertises_linked_launch_only_for_ready_open_rollout(self):
+        for config, visible in (
+                (self.settings, False),
+                (replace(self.settings, telegram_pilot_audience='open', telegram_pilot_allowlist=()), True),
+                (replace(self.settings, telegram_pilot_audience='open', telegram_pilot_bot_id=0), False)):
+            self.web = Web(self.backend, config)
+            self.assertEqual(self.api('config')[1].get('telegram_mini_enabled', False), visible)
+
     def test_scope_revocation_expiry_and_cleanup(self):
         self.link()
         old = self.exchange(self.proof())[1]['session_token']

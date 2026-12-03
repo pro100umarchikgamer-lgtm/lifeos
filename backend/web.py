@@ -229,6 +229,8 @@ class Web:
             require(env.get('HTTP_ORIGIN') == origin, 'origin_forbidden', 403)
         if not staff and action == 'config' and method == 'GET':
             value={'registration_open': self.settings.registration_mode == 'open', 'payments_enabled': False, 'google_enabled': self.google.web_enabled}
+            if self.settings.telegram_pilot_ready() and self.settings.telegram_pilot_audience == 'open':
+                value['telegram_mini_enabled'] = True
             if self.telegram_login.public_enabled:
                 value['telegram_login_enabled']=True
             return value, headers
