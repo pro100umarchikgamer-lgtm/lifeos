@@ -17,6 +17,29 @@ from . import entitlements
 ASSETS = Path(__file__).with_name('webassets')
 CONTROL_COOKIE = '__Host-uladim_control'
 ACCOUNT_COOKIE = '__Host-uladim_account'
+APP_ASSETS = frozenset({
+    'account-deletion.css', 'account-deletion.js', 'app.css', 'app.js', 'appearance-boot.js',
+    'appearance-intensity.js', 'apple-touch-icon.png', 'auth-texture.webp', 'domain.js',
+    'field-menu.css', 'field-menu.js', 'i18n.js', 'icon-192.png', 'icon-512.png', 'import.js',
+    'inbox.css', 'inbox.js', 'index.html', 'install.js', 'layout-order.js', 'locales.json',
+    'manifest.webmanifest', 'money.js', 'offline.html', 'offline.js', 'password-policy.js',
+    'pdf-lib.mjs', 'pdf-worker.mjs', 'personal-import.js', 'record-erasure.js', 'recovery.css',
+    'recovery.js', 'referrals.css', 'referrals.js', 'statement-formats.js', 'statement-pdf.js',
+    'statement-worker.js', 'statement-xlsx.js', 'sw.js', 'task-reminders.js', 'telegram-shell.js',
+    'translations.json',
+})
+# Files served on both the public site and the admitted Control surface.
+SHARED_WEB_ASSETS = {
+    '/assets/public-pages.js': 'public-pages.js',
+    '/assets/control-publishing.css': 'control-publishing.css',
+    '/assets/locales.json': 'app/locales.json',
+    '/assets/web.js': 'web.js',
+    '/assets/web.css': 'web.css',
+    '/assets/design.css': 'design.css',
+}
+PUBLIC_ASSET_PATHS = (frozenset('/app/assets/' + name for name in APP_ASSETS)
+                      | SHARED_WEB_ASSETS.keys() | {'/app/sw.js'})
+
 PUBLIC_PAGE_METADATA = {
     '/': ('ULADIM — задачи, планы и финансы',
           'Задачи, календарь и личные финансы в одном аккаунте. Планируйте дела, ведите бюджет и пользуйтесь семейным пространством.'),
@@ -155,9 +178,10 @@ class Web:
                     and self.settings.telegram_pilot_enabled and self.settings.telegram_pilot_bot
                     and (self.settings.telegram_pilot_allowlist or self.settings.telegram_pilot_ready()))
             return self.app_asset(path, headers, telegram=mini)
-        if method == 'GET' and path in ('/assets/public-pages.js', '/assets/control-publishing.css'):
-            headers[0] = ('Content-Type', 'text/javascript; charset=utf-8' if path.endswith('.js') else 'text/css; charset=utf-8')
-            return (ASSETS / path.rsplit('/', 1)[-1]).read_bytes(), headers
+        if method == 'GET' and path in SHARED_WEB_ASSETS:
+            mime = {'.js': 'text/javascript', '.css': 'text/css', '.json': 'application/json'}[Path(path).suffix]
+            headers[0] = ('Content-Type', mime + '; charset=utf-8')
+            return (ASSETS / SHARED_WEB_ASSETS[path]).read_bytes(), headers
         if staff and method == 'GET' and path in ('/assets/control-publishing.js', '/assets/control-publishing-copy.json'):
             headers[0] = ('Content-Type', 'application/json; charset=utf-8' if path.endswith('.json') else 'text/javascript; charset=utf-8')
             return (ASSETS / path.rsplit('/', 1)[-1]).read_bytes(), headers
@@ -182,11 +206,6 @@ class Web:
         if staff and method == 'GET' and path == '/assets/control-workbench.js':
             headers[0] = ('Content-Type', 'text/javascript; charset=utf-8')
             return (ASSETS / 'control-workbench.js').read_bytes(), headers
-        if method == 'GET' and path == '/assets/locales.json':
-            return (ASSETS / 'app' / 'locales.json').read_bytes(), headers
-        if method == 'GET' and path in ('/assets/web.js', '/assets/web.css', '/assets/design.css'):
-            headers[0] = ('Content-Type', 'text/javascript; charset=utf-8' if path.endswith('.js') else 'text/css; charset=utf-8')
-            return (ASSETS / path.rsplit('/', 1)[-1]).read_bytes(), headers
         prefix = '/control/api/' if staff else '/account/api/'
         if not staff and path.startswith('/early-access/api/'):
             require(method == 'POST', 'method_not_allowed', 405)
@@ -760,15 +779,7 @@ class Web:
         import mimetypes
         root = ASSETS / 'app'
         relative = 'index.html' if path in ('/app', '/app/') else ('sw.js' if path == '/app/sw.js' else path[len('/app/assets/'):])
-        allowed = {'index.html', 'app.js', 'domain.js', 'money.js', 'statement-formats.js', 'statement-pdf.js', 'statement-xlsx.js', 'personal-import.js', 'pdf-lib.mjs', 'pdf-worker.mjs', 'import.js', 'statement-worker.js', 'app.css', 'auth-texture.webp', 'manifest.webmanifest', 'icon-192.png', 'icon-512.png', 'apple-touch-icon.png', 'offline.html', 'offline.js', 'sw.js', 'locales.json'}
-        allowed.update({'inbox.js', 'inbox.css'})
-        allowed.update({'password-policy.js', 'appearance-intensity.js', 'install.js', 'field-menu.js', 'field-menu.css', 'appearance-boot.js'})
-        allowed.update({'task-reminders.js', 'layout-order.js', 'referrals.js', 'referrals.css'})
-        allowed.update({'i18n.js', 'translations.json', 'record-erasure.js'})
-
-        allowed.update({'recovery.js', 'recovery.css'})
-        allowed.update({'account-deletion.js', 'account-deletion.css', 'telegram-shell.js'})
-        require(relative in allowed and (root / relative).is_file(), 'not_found', 404)
+        require(relative in APP_ASSETS and (root / relative).is_file(), 'not_found', 404)
         mime = {'.js': 'text/javascript', '.mjs': 'text/javascript', '.webmanifest': 'application/manifest+json', '.json': 'application/json'}.get(Path(relative).suffix, mimetypes.guess_type(relative)[0] or 'application/octet-stream')
         result = dict(headers)
         # Telegram WebA and WebK frame the Mini App from the same HTTPS origin.

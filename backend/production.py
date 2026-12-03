@@ -57,8 +57,19 @@ class Application:
             raise Failure('registration_closed',403)
     def limit(self,environ,path):
         now=int(self.backend.clock())
-        category='auth' if path.startswith(('/v1/auth/', '/control/api/login', '/account/api/login', '/account/api/signup', '/account/api/resend-signup', '/account/api/confirm-signup', '/account/api/recovery', '/account/api/reset', '/early-access/api/', '/account/api/google', '/account/api/telegram-login', '/account/api/telegram-mini/', '/v1/account/google')) else 'api'
-        maximum=30 if category=='auth' else 240
+        from .web import PUBLIC_ASSET_PATHS
+        if (environ.get('REQUEST_METHOD') in ('GET', 'HEAD') and path in PUBLIC_ASSET_PATHS
+                and self.web.handles(environ) and not self.web.is_control(environ)):
+            # One cold Mini App/Web load fetches around forty bundled files.
+            # People sharing a network retain their usual API and sign-in budgets.
+            category, maximum = 'assets', 1200
+        elif path.startswith(('/v1/auth/', '/control/api/login', '/account/api/login', '/account/api/signup',
+                              '/account/api/resend-signup', '/account/api/confirm-signup', '/account/api/recovery',
+                              '/account/api/reset', '/early-access/api/', '/account/api/google',
+                              '/account/api/telegram-login', '/account/api/telegram-mini/', '/v1/account/google')):
+            category, maximum = 'auth', 30
+        else:
+            category, maximum = 'api', 240
         key=hmac.new(self.settings.rate_limit_key.encode(),(category+'|'+self.client(environ)).encode(),hashlib.sha256).hexdigest()
         # A single autocommit UPSERT avoids repeatable-read serialization failures
         # when two phones behind the same NAT hit the limit counter together.

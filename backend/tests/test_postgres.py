@@ -140,6 +140,45 @@ class PostgresTests(TransactionCategoryScenarios,SessionScenarios,fixtures.Famil
         for i in range(240):last=request('/v1/me')
         self.assertEqual(last,429)
 
+    def test_browser_assets_have_a_bounded_budget_separate_from_api_and_login(self):
+        app = Application(self.backend, self.settings())
+        now = int(self.backend.clock())
+        self.backend.clock = lambda: now
+
+        def request(path, method='GET'):
+            response = []
+            env = {'REQUEST_METHOD': method, 'PATH_INFO': path, 'HTTP_HOST': 'getuladim.space',
+                   'REMOTE_ADDR': '172.30.30.2', 'HTTP_X_FORWARDED_PROTO': 'https',
+                   'HTTP_ORIGIN': 'https://getuladim.space', 'HTTP_X_FORWARDED_FOR': '198.51.100.77',
+                   'CONTENT_TYPE': 'application/json', 'CONTENT_LENGTH': '2', 'wsgi.input': io.BytesIO(b'{}')}
+            body = b''.join(app(env, lambda status, _headers: response.append(int(status.split()[0]))))
+            return response[0], body
+
+        shell = '/app/assets/telegram-shell.js'
+        status, content = request(shell)
+        self.assertEqual(status, 200)
+        self.assertIn(b'UladimTelegram', content)
+        # Simulate many cold tabs on one IP without reading hundreds of bundles.
+        with self.backend.transaction() as db:
+            db.execute('UPDATE http_limits SET count=1198')
+        self.assertEqual(request('/assets/design.css', 'HEAD'), (200, b''))
+        self.assertEqual(request('/app/assets/app.js')[0], 200)
+        self.assertEqual(request(shell)[0], 429)
+        self.assertEqual(request('/account/api/config')[0], 200)
+
+        # Only known read-only paths use the asset budget. This file-looking
+        # path and the POST to a real asset still consume ordinary API capacity.
+        self.assertEqual(request('/app/assets/unknown.js')[0], 404)
+        self.assertEqual(request(shell, 'POST')[0], 404)
+        with self.backend.transaction() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM http_limits WHERE count=3').fetchone()[0], 1)
+            db.execute('UPDATE http_limits SET count=239 WHERE count=3')
+        self.assertEqual(request('/account/api/config')[0], 200)
+        self.assertEqual(request('/account/api/config')[0], 429)
+        for _ in range(30):
+            self.assertEqual(request('/account/api/telegram-mini/session', 'POST')[0], 400)
+        self.assertEqual(request('/account/api/telegram-mini/session', 'POST')[0], 429)
+
     def test_concurrent_http_clients_share_rate_counter_without_failures(self):
         app=Application(self.backend,self.settings());statuses=[]
         def request():
