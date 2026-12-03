@@ -1,4 +1,5 @@
 """Targeted public help/legal acceptance. Disposable fixture; no real accounts."""
+import argparse
 import json, os
 from pathlib import Path
 from urllib.request import urlopen
@@ -33,12 +34,86 @@ def visit_help(page, origin, path, selector, errors):
         raise
 
 
+def check_faq_refresh(browser, origin):
+    for order in (('config', 'editorial'), ('editorial', 'config')):
+        page = browser.new_page(locale='ru-RU')
+        try:
+            pending = {}
+            page.route('**/account/api/config', lambda route: pending.__setitem__('config', route))
+            page.route('**/public-pages/document?*', lambda route: pending.__setitem__('editorial', route))
+            with page.expect_request('**/account/api/config'), page.expect_request('**/public-pages/document?*'):
+                page.goto(origin+'/faq?lang=ru')
+
+            search = page.locator('#help-search')
+            details = page.locator('details#plans')
+            answer = details.locator('.telegram-beta-terms')
+            summary = details.locator('summary')
+            search.fill('Telegram Plus')
+            search.press('Home')
+            expect(answer).to_be_visible()
+
+            def complete(source):
+                search.evaluate('(input, source) => input.dataset.refresh = source', source)
+                if source == 'config':
+                    response = {'public_legal': {'operatorName': 'Synthetic late config'}}
+                else:
+                    response = {'page': '/faq', 'locale': 'ru', 'revision': 1,
+                                'content': {'fields': {'title': 'Поздняя редакция FAQ'}, 'regions': {}}}
+                pending.pop(source).fulfill(json=response)
+                expect(search).not_to_have_attribute('data-refresh', source)
+                if source == 'editorial':
+                    expect(page.get_by_role('heading', level=1)).to_have_text('Поздняя редакция FAQ')
+
+            complete(order[0])
+            expect(search).to_have_value('Telegram Plus')
+            expect(search).to_be_focused()
+            assert search.evaluate('(input) => input.selectionStart') == 0
+            expect(answer).to_be_visible()
+
+            latest_query = 'Telegram Plus'
+            if order[0] == 'config':
+                summary.focus()
+                summary.press('Enter')
+                expect(answer).to_be_hidden()
+            else:
+                latest_query = 'Plus Telegram'
+                search.fill(latest_query)
+                search.press('Home')
+            complete(order[1])
+            expect(search).to_have_value(latest_query)
+            expect(details).to_be_visible()
+            if order[0] == 'config':
+                expect(summary).to_be_focused()
+                expect(answer).to_be_hidden()
+                summary.press('Enter')
+            else:
+                expect(search).to_be_focused()
+                assert search.evaluate('(input) => input.selectionStart') == 0
+            expect(answer).to_be_visible()
+        finally:
+            page.close()
+    print('FAQ_REFRESH_PASS delayed config/editorial in both orders; query, caret, focus and disclosure retained', flush=True)
+
+
 def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--engine', default='chromium', choices=('chromium', 'webkit'))
+    parser.add_argument('--faq-refresh-only', action='store_true')
+    args = parser.parse_args()
     OUT.mkdir(parents=True,exist_ok=True)
     results=[]
     with fixture() as (origin,backend,*_):
         with sync_playwright() as playwright:
-            browser=playwright.chromium.launch(**({'executable_path':os.environ['ULADIM_CHROMIUM']} if os.environ.get('ULADIM_CHROMIUM') else {}),headless=True,args=['--no-sandbox'])
+            options = {}
+            if args.engine == 'chromium':
+                options['args'] = ['--no-sandbox']
+                if os.environ.get('ULADIM_CHROMIUM'):
+                    options['executable_path'] = os.environ['ULADIM_CHROMIUM']
+            browser = getattr(playwright, args.engine).launch(**options)
+            check_faq_refresh(browser, origin)
+            if args.faq_refresh_only:
+                browser.close()
+                return
             page=browser.new_page(viewport={'width':1440,'height':1100},device_scale_factor=1)
             errors=[]
             page.on('pageerror',lambda error:errors.append(str(error)))

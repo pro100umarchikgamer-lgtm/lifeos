@@ -291,15 +291,9 @@ async function refreshPublicEditorial(request){
    return;
   }
   if(request.page==='/early-access'){refreshEarlyEditorial?.();return;}
-  const search=app.querySelector('#help-search');
-  const query=search?.value,focused=search===document.activeElement;
   const tourFocus=document.activeElement?.closest('#product-tour')?document.activeElement.id:null;
   await renderPublicPage(lastPublicConfig);
   if(tourFocus&&currentEditorialRequest(request))document.getElementById(tourFocus)?.focus({preventScroll:true});
-  if(search&&currentEditorialRequest(request)){
-   const next=app.querySelector('#help-search');
-   if(next){next.value=query;next.dispatchEvent(new Event('input'));if(focused)next.focus({preventScroll:true});}
-  }
  }catch{/* Baseline content remains available if the publication cannot be loaded. */}
 }
 function requestPublicEditorial(){
@@ -1335,8 +1329,14 @@ const publicExperience=(()=>{
   requestAnimationFrame(()=>{target.scrollIntoView({block:'start'});});
  }
  function faq(){
+  // Configuration and editorial responses can both replace the FAQ while it is in use.
+  const previousInput=app.querySelector('#help-search'),focused=document.activeElement;
+  const selection=focused===previousInput&&previousInput?[previousInput.selectionStart,previousInput.selectionEnd,previousInput.selectionDirection]:null;
+  const focusedAnswer=focused?.matches('.help-question > summary')?focused.parentElement.id:null;
+  const disclosures=new Map(Array.from(app.querySelectorAll('details.help-question[id]:not([hidden])'),details=>[details.id,details.open]));
   intro(pageCopy("kicker",globalThis.UladimI18n.text("literal_bc4d55d87d90",{},"ЦЕНТР ПОМОЩИ")),pageCopy("title",globalThis.UladimI18n.text("literal_586ce98ef5aa",{},"Найдём ответ")),pageCopy("lead",globalThis.UladimI18n.text("literal_87acdc423c70",{},"Начало работы, перенос записей, семья и приватность — всё в одном месте.")));
   const search=node('div',undefined,'help-search');const label=node('label',globalThis.UladimI18n.text("literal_e7168d12aa92",{},"О чём хотите узнать?"));label.htmlFor='help-search';const input=node('input');input.id='help-search';input.type='search';input.placeholder=globalThis.UladimI18n.text("literal_f0e4ab6a93f2",{},"Например: импорт, уведомления, удаление");input.autocomplete='off';
+  input.value=previousInput?.value||'';
   const count=node('p','','help-result-count');count.setAttribute('role','status');count.setAttribute('aria-live','polite');add(search,label,input,count);app.append(search);
   const layout=node('div',undefined,'help-reader'),nav=node('nav',undefined,'help-toc'),content=node('div',undefined,'help-faq-groups');nav.setAttribute('aria-label',globalThis.UladimI18n.text("literal_e1ba2ef51839",{},"Темы помощи"));nav.append(node('p',globalThis.UladimI18n.text("literal_4604dc444bab",{},"Выберите тему"),'help-kicker'));
   const entries=[];
@@ -1379,7 +1379,16 @@ const publicExperience=(()=>{
    empty.hidden=visible>0;count.textContent=query?globalThis.UladimI18n.text("literal_94f789754a4a",{},"Найдено ответов: ")+visible:globalThis.UladimI18n.text("literal_0827a176a4d6",{},"Ответы по темам: ")+entries.length;
   }
   input.addEventListener('input',filter);nav.addEventListener('click',()=>{if(input.value){input.value='';filter();}});
-  window.addEventListener('hashchange',openHash);filter();openHash();related([
+  window.addEventListener('hashchange',openHash);
+  filter();
+  for(const {details} of entries){
+   if(details.tagName!=='DETAILS'||details.hidden)continue;
+   if(disclosures.has(details.id))details.open=disclosures.get(details.id);
+   if(details.id===focusedAnswer)details.querySelector('summary').focus({preventScroll:true});
+  }
+  if(selection){input.focus({preventScroll:true});input.setSelectionRange(...selection);}
+  if(!previousInput)openHash();
+  related([
   sourceBlock("docs",{label:globalThis.UladimI18n.text("literal_53965ae5bf64",{},"Руководство"),href:"/docs"}),
   sourceBlock("install",{label:globalThis.UladimI18n.text("literal_a95642d636d1",{},"Установка"),href:"/download"}),
   sourceBlock("support",{label:globalThis.UladimI18n.text("literal_4baae6995fd4",{},"Задать вопрос"),href:"/support"})

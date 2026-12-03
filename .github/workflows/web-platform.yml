@@ -121,6 +121,7 @@ jobs:
           python -m tool.check_notification_connection_browser
           python -m tool.check_context_help_browser
           python -m tool.check_public_help_browser
+          python -m tool.check_public_help_browser --engine webkit --faq-refresh-only
           python -m tool.check_download_release_browser
           python -m tool.check_account_deletion_browser
           python -m tool.check_account_deletion_live_browser
