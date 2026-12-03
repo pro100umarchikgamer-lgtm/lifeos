@@ -20,68 +20,73 @@ MAX_RESPONSE = 512 * 1024
 MAX_PROVIDER_WAIT = 300
 TOKEN = re.compile(r'[0-9]{5,20}:[A-Za-z0-9_-]{30,80}')
 OPEN_ULADIM = {'ru': 'Открыть ULADIM', 'en': 'Open ULADIM', 'uz-Latn': 'ULADIMni ochish'}
+OPEN_TELEGRAM_SETTINGS = {'ru': 'Настройки Telegram в ULADIM', 'en': 'Telegram settings in ULADIM',
+                          'uz-Latn': 'ULADIMda Telegram sozlamalari'}
 
 COPY = {
     'ru': {
-        'finance_help': 'Для финансов отправьте сумму и валюту, например «кофе 300 ₽». Чтобы создать задачу, начните сообщение с /task.',
+        'finance_help': 'Для записи операции отправьте сумму и валюту, например «кофе 300 ₽». Для задачи отправьте одно сообщение «/task Позвонить врачу». Для отключения отправьте /disconnect.',
         'finance_saved': 'Операция сохранена в личных финансах.',
         'finance_cancelled': 'Черновик отменён.',
         'finance_expired': 'Эта кнопка или черновик больше не действуют. Отправьте новую запись.',
-        'finance_disabled': 'Включите запись финансов в настройках ULADIM.',
-        'finance_format': 'Отправьте сумму и валюту, например «−350 ₽». Для задачи используйте /task.',
+        'finance_disabled': 'Откройте в ULADIM «Профиль → Уведомления → Telegram». В разделе «Финансы в Telegram» включите «Разрешить запись финансов из чата».',
+        'finance_format': 'Отправьте сумму и валюту, например «−350 ₽». Для задачи отправьте «/task Позвонить врачу» одним сообщением.',
         'finance_accounts': 'Подходящий личный счёт недоступен. Проверьте настройки в ULADIM.',
         'finance_rejected': 'Операцию не удалось сохранить. Проверьте счёт в ULADIM.',
         'code': 'Код ULADIM: {code}. Введите его в той же вкладке ULADIM. Никому не пересылайте код.',
-        'help': 'Подключите Telegram в настройках ULADIM. Затем отправьте текст или /task Текст. /disconnect отключает связь.',
-        'unlinked': 'Подключите этот чат в настройках ULADIM.',
-        'invite_invalid': 'Приглашение недоступно. Создайте новое в ULADIM.',
+        'help': 'Откройте в ULADIM «Профиль → Уведомления → Telegram». Нажмите «Создать ссылку», откройте бота по ней и введите восемь цифр из чата в той же вкладке ULADIM.',
+        'help_connected': 'Чат подключён. Для задачи отправьте название или «/task Позвонить врачу». Для отключения отправьте /disconnect.',
+        'unlinked': 'Подключите чат через «Профиль → Уведомления → Telegram» в ULADIM.',
+        'invite_invalid': 'Приглашение недоступно. Проверьте подключение в ULADIM. Если чат ещё не подключён, нажмите «Создать ссылку».',
         'created': 'Задача добавлена в личное пространство.',
         'disconnected': 'Связь с ULADIM отключена.',
         'stale': 'Отправьте сообщение заново после подключения.',
         'retry_after_link': 'Подождите секунду после подключения и отправьте сообщение или команду ещё раз.',
-        'invalid_task': 'Введите название задачи длиной до 2000 символов.',
+        'invalid_task': 'Отправьте команду и название задачи одним сообщением, например «/task Позвонить врачу». В названии может быть до 2000 символов.',
         'workspace_required': 'Для записи нужно одно собственное личное пространство в ULADIM.',
         'capture_rejected': 'Задачу не удалось добавить. Откройте ULADIM и проверьте личное пространство.',
     },
     'en': {
-        'finance_help': 'Send an amount and currency, such as “coffee 300 RUB”. To add a task, start with /task.',
+        'finance_help': 'Send an amount and currency for a transaction, such as “coffee 300 RUB”. For a task, send one message like “/task Call the doctor”. Send /disconnect to unlink the chat.',
         'finance_saved': 'Saved to your personal finances.',
         'finance_cancelled': 'Draft cancelled.',
         'finance_expired': 'This button or draft has expired. Send a new entry.',
-        'finance_disabled': 'Turn on finance capture in ULADIM settings.',
-        'finance_format': 'Send an amount and currency, such as “−350 RUB”. Use /task for a task.',
+        'finance_disabled': 'Open Profile → Notifications → Telegram in ULADIM. Under Finances in Telegram, turn on Allow finance capture from chat.',
+        'finance_format': 'Send an amount and currency, such as “−350 RUB”. For a task, send “/task Call the doctor” in one message.',
         'finance_accounts': 'A matching personal account is unavailable. Check ULADIM settings.',
         'finance_rejected': 'Could not save the transaction. Check the account in ULADIM.',
         'code': 'ULADIM code: {code}. Enter it in the same ULADIM tab. Do not share this code.',
-        'help': 'Connect Telegram in ULADIM settings. Then send text or /task Text. Use /disconnect to unlink.',
-        'unlinked': 'Connect this chat in ULADIM settings.',
-        'invite_invalid': 'This invitation is unavailable. Create a new one in ULADIM.',
+        'help': 'Open Profile → Notifications → Telegram in ULADIM. Select Create link, open the bot from that link, and enter the eight digits from the chat in the same ULADIM tab.',
+        'help_connected': 'This chat is connected. Send a task title or “/task Call the doctor”. Send /disconnect to unlink the chat.',
+        'unlinked': 'Connect this chat under Profile → Notifications → Telegram in ULADIM.',
+        'invite_invalid': 'This invitation is unavailable. Check your connection in ULADIM. If the chat is still unlinked, select Create link.',
         'created': 'Task added to your personal workspace.',
         'disconnected': 'Disconnected from ULADIM.',
         'stale': 'Send a new message now that the chat is connected.',
         'retry_after_link': 'Wait one second after connecting, then send the message or command again.',
-        'invalid_task': 'Enter a task title of up to 2,000 characters.',
+        'invalid_task': 'Send the command and task title in one message, such as “/task Call the doctor”. The title can be up to 2,000 characters.',
         'workspace_required': 'Task capture requires exactly one personal workspace you own in ULADIM.',
         'capture_rejected': 'The task could not be added. Open ULADIM and check your personal workspace.',
     },
     'uz-Latn': {
-        'finance_help': '«Kofe 300 UZS» kabi summa va valyutani yuboring. Vazifa qo‘shish uchun /task bilan boshlang.',
+        'finance_help': 'Moliyaviy amal uchun «Qahva 15 000 UZS» kabi summa va valyutani yuboring. Vazifa uchun «/task Shifokorga qo‘ng‘iroq qilish» kabi bitta xabar yuboring. Uzish uchun /disconnect yuboring.',
         'finance_saved': 'Shaxsiy moliyaga saqlandi.',
         'finance_cancelled': 'Qoralama bekor qilindi.',
         'finance_expired': 'Tugma yoki qoralama muddati tugadi. Yangi yozuv yuboring.',
-        'finance_disabled': 'ULADIM sozlamalarida moliyaviy yozuvlarni yoqing.',
-        'finance_format': '«−350 UZS» kabi summa va valyutani yuboring. Vazifa uchun /task ishlating.',
+        'finance_disabled': 'ULADIMda Profil → Bildirishnomalar → Telegram bo‘limini oching. «Telegramda moliya» ostidagi «Chatdan moliyaviy yozuvga ruxsat berish» sozlamasini yoqing.',
+        'finance_format': '«−350 UZS» kabi summa va valyutani yuboring. Vazifa uchun «/task Shifokorga qo‘ng‘iroq qilish»ni bitta xabarda yuboring.',
         'finance_accounts': 'Mos shaxsiy hisob topilmadi. ULADIM sozlamalarini tekshiring.',
         'finance_rejected': 'Amalni saqlab bo‘lmadi. ULADIMda hisobni tekshiring.',
         'code': 'ULADIM kodi: {code}. Uni ULADIMning o‘sha varag‘ida kiriting. Kodni hech kimga yubormang.',
-        'help': 'ULADIM sozlamalarida Telegramni ulang. So‘ng matn yoki /task Matn yuboring. Uzish uchun /disconnect yuboring.',
-        'unlinked': 'Bu chatni ULADIM sozlamalarida ulang.',
-        'invite_invalid': 'Taklif yaroqsiz. ULADIMda yangi taklif yarating.',
+        'help': 'ULADIMda Profil → Bildirishnomalar → Telegram bo‘limini oching. «Havola yaratish»ni bosing, botni havola orqali oching va chatdagi sakkiz xonali kodni ULADIMning o‘sha varag‘iga kiriting.',
+        'help_connected': 'Chat ulangan. Vazifa nomini yoki «/task Shifokorga qo‘ng‘iroq qilish» xabarini yuboring. Uzish uchun /disconnect yuboring.',
+        'unlinked': 'Bu chatni ULADIMdagi Profil → Bildirishnomalar → Telegram bo‘limida ulang.',
+        'invite_invalid': 'Taklifdan foydalanib bo‘lmaydi. Ulanishni ULADIMda tekshiring. Chat hali ulanmagan bo‘lsa, «Havola yaratish»ni bosing.',
         'created': 'Vazifa shaxsiy makoningizga qo‘shildi.',
         'disconnected': 'ULADIM bilan aloqa uzildi.',
         'stale': 'Chat ulangandan keyin yangi xabar yuboring.',
         'retry_after_link': 'Ulangandan keyin bir soniya kuting, so‘ng xabar yoki buyruqni qayta yuboring.',
-        'invalid_task': '2000 belgigacha bo‘lgan vazifa nomini kiriting.',
+        'invalid_task': 'Buyruq va vazifa nomini bitta xabarda yuboring, masalan, «/task Shifokorga qo‘ng‘iroq qilish». Nom 2000 belgidan oshmasin.',
         'workspace_required': 'Vazifa yozish uchun ULADIMda sizga tegishli bitta shaxsiy makon kerak.',
         'capture_rejected': 'Vazifa qo‘shilmadi. ULADIMni ochib, shaxsiy makoningizni tekshiring.',
     },
@@ -252,18 +257,24 @@ class Poller:
             except TransportError as error:
                 if error.category!='reply_unavailable':
                     raise
-        text = reply.description or COPY[reply.locale][reply.kind].format(code=reply.code)
-        if reply.kind in ('created', 'help', 'unlinked', 'workspace_required', 'capture_rejected',
+        copy_key = 'help_connected' if reply.kind == 'help' and reply.help_connected else reply.kind
+        text = reply.description or COPY[reply.locale][copy_key].format(code=reply.code)
+        origin = self.pilot.settings.site_origin
+        if copy_key in ('created', 'help_connected', 'finance_help', 'workspace_required', 'capture_rejected',
                           'finance_saved', 'finance_accounts', 'finance_rejected'):
-            text += '\n' + self.pilot.settings.site_origin + '/app'
-        web_app = {'url': self.pilot.settings.site_origin + '/app?telegram=1&lang=' + reply.locale}
+            text += '\n' + origin + '/app'
+        web_app = {'url': origin + '/app?telegram=1&lang=' + reply.locale}
         launcher = {'text': OPEN_ULADIM[reply.locale], 'web_app': web_app}
         body = {'chat_id': reply.chat_id, 'text': text, 'link_preview_options': {'is_disabled': True}}
         if reply.buttons:
             body['reply_markup'] = {'inline_keyboard': [
                 [{'text':label,'callback_data':value}] for label,value in reply.buttons
             ]}
-        elif reply.kind in ('help', 'code', 'created'):
+        elif copy_key in ('help', 'unlinked', 'invite_invalid', 'finance_disabled'):
+            settings = {'text': OPEN_TELEGRAM_SETTINGS[reply.locale],
+                        'url': origin + '/app?view=account&section=notifications'}
+            body['reply_markup'] = {'inline_keyboard': [[settings]]}
+        elif copy_key in ('help_connected', 'finance_help', 'code', 'created'):
             body['reply_markup'] = {'inline_keyboard': [[launcher]]}
         try:
             self.api.call('sendMessage', body)

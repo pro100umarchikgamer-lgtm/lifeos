@@ -102,6 +102,7 @@ class Reply:
     description: str = ''
     buttons: tuple = ()
     finance_preview: tuple | None = None
+    help_connected: bool = False
 
 
 class TelegramPilot:
@@ -337,20 +338,17 @@ class TelegramPilot:
             db.execute('DELETE FROM telegram_pilot_invites WHERE bot_id=? AND sender_id=?',
                        (self.bot_id, message.sender))
             return 'disconnected', locale
-        if command in ('/start', '/help'):
-            return ('finance_help' if link and self.finance.enabled_in(db,link) else 'help'), locale
         if not link:
-            return 'unlinked', locale
-        if command != '/task' and self.finance.enabled_in(db,link) and (
-                command == '/finance' or not command.startswith('/')):
+            return ('help' if command in ('/start', '/help') else 'unlinked'), locale
+        if command.startswith('/') and command not in ('/task', '/finance'):
+            return ('finance_help' if self.finance.enabled_in(db,link) else 'help'), locale
+        if command != '/task' and self.finance.enabled_in(db,link):
             if reason := self._before_link(message, link):
                 return reason, locale
             text = argument if command == '/finance' else message.text
             return self.finance.capture(db,link,receipt_digest,self._origin_key(message),text,message.sent_at), locale
         if command == '/finance':
             return 'finance_disabled', locale
-        if command.startswith('/') and command != '/task':
-            return 'help', locale
         return self._capture(db, message, link, argument if command == '/task' else message.text), locale
 
     def send_finance_preview(self, reply, send):
@@ -417,5 +415,15 @@ class TelegramPilot:
                     preview = (link['user_id'],link['device_id'],receipt_digest,bool(callback))
                 else:
                     kind = 'finance_expired'
+            # Keep the durable reply kind stable across worker upgrades and rollbacks.
+            help_connected = False
+            if kind in ('help', 'finance_help'):
+                link = self._link_for_sender(db, sender)
+                help_connected = link is not None and self.active_chat_actor(db,link) is not None
+                if not help_connected:
+                    kind = 'help'
+                elif previous:
+                    kind = 'finance_help' if self.finance.enabled_in(db,link) else 'help'
             description, buttons = presentation or ('', ())
-            return Reply(sender,kind,locale,code,callback.query_id if callback else '',description,buttons,preview)
+            return Reply(sender,kind,locale,code,callback.query_id if callback else '',description,buttons,preview,
+                         help_connected=help_connected)

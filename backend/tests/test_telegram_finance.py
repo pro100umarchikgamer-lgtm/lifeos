@@ -1,8 +1,10 @@
 """Financial capture uses disposable accounts and the same Web sync."""
 from concurrent.futures import ThreadPoolExecutor
+from unittest.mock import Mock
 from uuid import uuid4
 
 from backend.service import Failure
+from backend.telegram_worker import Poller
 from backend.tests import test_telegram_pilot as pilot_tests
 
 SENDER = pilot_tests.SENDER
@@ -63,6 +65,45 @@ class FinanceScenarios:
         self.assertEqual(entries[0]['data']['account_id'],account)
         self.assertEqual(entries[0]['visibility'],'private')
 
+    def test_help_and_task_recovery_follow_current_finance_setting(self):
+        account=self.put_account('Fixture wallet')
+        self.link()
+        actor=self.authorized_actor(self.owner)
+        help_update=self.update(2,'/help')
+        self.assertEqual(self.pilot.process(help_update).kind,'help')
+        self.pilot.finance.settings(actor,{'enabled':True,'mode':'quick','default_account':account})
+        api=Mock()
+        poller=Poller(api,self.pilot,lambda:None)
+        fresh_help=self.update(3,'/help')
+        for update in (help_update,fresh_help):
+            reply=self.pilot.process(update)
+            self.assertEqual(reply.kind,'finance_help')
+            poller._send(reply)
+            body=api.call.call_args.args[1]
+            self.assertIn('кофе 300 ₽',body['text'])
+            self.assertIn('/task Позвонить врачу',body['text'])
+            button,=body['reply_markup']['inline_keyboard'][0]
+            self.assertEqual(button['web_app']['url'],self.settings.site_origin+'/app?telegram=1&lang=ru')
+
+        for number,text,kind in ((4,'/task','invalid_task'),(5,'Позвонить врачу','finance_format')):
+            reply=self.pilot.process(self.update(number,text))
+            self.assertEqual(reply.kind,kind)
+            poller._send(reply)
+            self.assertIn('/task Позвонить врачу',api.call.call_args.args[1]['text'])
+            self.assertEqual(self.tasks(),[])
+            self.assertEqual(self.entries(),[])
+
+        task_update=self.update(6,'/task Позвонить врачу')
+        self.assertEqual(self.pilot.process(task_update).kind,'created')
+        self.assertEqual(self.pilot.process(task_update).kind,'created')
+        self.assertEqual([task['data']['title'] for task in self.tasks()],['Позвонить врачу'])
+        self.assertEqual(self.entries(),[])
+
+        self.pilot.finance.settings(actor,{'enabled':False})
+        reply=self.pilot.process(fresh_help)
+        self.assertEqual(reply.kind,'help')
+        self.assertTrue(reply.help_connected)
+
     def test_negation_and_previous_period_do_not_write_or_create_drafts(self):
         account = self.put_account('Fixture wallet')
         self.link()
@@ -90,7 +131,6 @@ class FinanceScenarios:
 
     def test_preview_send_checks_current_binding_and_finance_consent(self):
         from types import SimpleNamespace
-        from backend.telegram_worker import Poller
 
         account = self.put_account('Synthetic wallet')
         self.link()

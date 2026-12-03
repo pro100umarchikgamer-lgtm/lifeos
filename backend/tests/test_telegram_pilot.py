@@ -197,6 +197,48 @@ class PilotScenarios:
         with self.backend.connect() as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM telegram_pilot_invites').fetchone()[0],0)
 
+    def test_onboarding_opens_settings_and_connected_help_opens_mini_app(self):
+        raw=self.issue(self.owner)
+        self.now+=INVITE_SECONDS
+        api=Mock()
+        poller=Poller(api,self.pilot,lambda:None)
+        settings_url=self.settings.site_origin+'/app?view=account&section=notifications'
+        cases=(('/start','help','ru','Настройки Telegram в ULADIM','Создать ссылку'),
+               ('/help','help','en','Telegram settings in ULADIM','eight digits'),
+               ('Yangi vazifa','unlinked','uz-Latn','ULADIMda Telegram sozlamalari','Bildirishnomalar'),
+               ('/start '+raw,'invite_invalid','ru','Настройки Telegram в ULADIM','Приглашение недоступно'))
+        for number,(text,kind,locale,label,phrase) in enumerate(cases,1):
+            with self.subTest(kind=kind,locale=locale):
+                sender={'id':SENDER,'is_bot':False,'language_code':locale}
+                reply=self.pilot.process(self.update(number,text,**{'from':sender}))
+                self.assertEqual(reply.kind,kind)
+                self.assertFalse(reply.help_connected)
+                poller._send(reply)
+                method,body=api.call.call_args.args
+                self.assertEqual(method,'sendMessage')
+                self.assertIn(phrase,body['text'])
+                self.assertNotIn(raw,repr(body))
+                self.assertEqual(body['reply_markup']['inline_keyboard'],[[{'text':label,'url':settings_url}]])
+
+        self.link(number=5)
+        reply=self.pilot.process(self.update(6,'/help'))
+        self.assertEqual(reply.kind,'help')
+        self.assertTrue(reply.help_connected)
+        poller._send(reply)
+        method,body=api.call.call_args.args
+        self.assertEqual(method,'sendMessage')
+        self.assertIn('Чат подключён',body['text'])
+        self.assertIn('/task Позвонить врачу',body['text'])
+        button,=body['reply_markup']['inline_keyboard'][0]
+        self.assertEqual(button['web_app'],{'url':self.settings.site_origin+'/app?telegram=1&lang=ru'})
+
+        reply=self.pilot.process(self.update(7,'/finance 350'))
+        self.assertEqual(reply.kind,'finance_disabled')
+        poller._send(reply)
+        button,=api.call.call_args.args[1]['reply_markup']['inline_keyboard'][0]
+        self.assertEqual(button['url'],settings_url)
+        self.assertEqual(self.tasks(),[])
+
     def test_private_unicode_capture_in_web_sync_ignores_selected_family_and_replays(self):
         self.link()
         family=self.workspace(self.owner,'family')
