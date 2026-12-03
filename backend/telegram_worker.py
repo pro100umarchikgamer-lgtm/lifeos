@@ -8,6 +8,7 @@ import re
 import stat
 import time
 from urllib.error import HTTPError
+from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 from .telegram_pilot import TelegramPilot, positive_id
@@ -19,9 +20,22 @@ BATCH_SIZE = 20
 MAX_RESPONSE = 512 * 1024
 MAX_PROVIDER_WAIT = 300
 TOKEN = re.compile(r'[0-9]{5,20}:[A-Za-z0-9_-]{30,80}')
-OPEN_ULADIM = {'ru': 'Открыть ULADIM', 'en': 'Open ULADIM', 'uz-Latn': 'ULADIMni ochish'}
-OPEN_TELEGRAM_SETTINGS = {'ru': 'Настройки Telegram в ULADIM', 'en': 'Telegram settings in ULADIM',
-                          'uz-Latn': 'ULADIMda Telegram sozlamalari'}
+MINI_APP_DESTINATIONS = {
+    'home': ({}, {'ru': 'Открыть ULADIM', 'en': 'Open ULADIM', 'uz-Latn': 'ULADIMni ochish'}),
+    'settings': ({'view': 'account', 'section': 'notifications'}, {
+        'ru': 'Настройки Telegram в ULADIM', 'en': 'Telegram settings in ULADIM',
+        'uz-Latn': 'ULADIMda Telegram sozlamalari',
+    }),
+    'tasks': ({'view': 'tasks'}, {
+        'ru': 'Открыть задачи', 'en': 'Open tasks', 'uz-Latn': 'Vazifalarni ochish',
+    }),
+    'calendar': ({'view': 'calendar'}, {
+        'ru': 'Открыть календарь', 'en': 'Open calendar', 'uz-Latn': 'Taqvimni ochish',
+    }),
+    'finances': ({'view': 'money', 'section': 'budgets'}, {
+        'ru': 'Открыть бюджеты', 'en': 'Open budgets', 'uz-Latn': 'Budjetlarni ochish',
+    }),
+}
 
 COPY = {
     'ru': {
@@ -232,21 +246,27 @@ class Poller:
             # unconfirmed update replays its already-committed receipt.
             self.offset = update['update_id'] + 1
 
+    def _mini_app_button(self, destination, locale):
+        route, labels = MINI_APP_DESTINATIONS[destination]
+        locale = locale if locale in labels else 'en'
+        query = urlencode({'telegram': '1', 'lang': locale, **route})
+        return {'text': labels[locale], 'web_app': {'url': self.pilot.settings.site_origin + '/app?' + query}}
+
     def _send_alert(self, chat_id, locale, category):
         from .notification_copy import message
         from .notification_routes import BUDGET_ALERT
 
         keys = {'tasks':'system_task_reminder','calendar':'system_calendar_reminder',
                 'test':'system_test_notification'}
-        body = BUDGET_ALERT.get(locale,BUDGET_ALERT['en']) if category=='finances' else message(keys[category],locale)
-        text = 'ULADIM · ' + body
-        if category != 'test':
-            text += '\n' + self.pilot.settings.site_origin + '/app'
-        self.api.call('sendMessage', {
+        summary = BUDGET_ALERT.get(locale,BUDGET_ALERT['en']) if category=='finances' else message(keys[category],locale)
+        body = {
             'chat_id':chat_id,
-            'text':text,
+            'text':'ULADIM · ' + summary,
             'link_preview_options':{'is_disabled':True},
-        })
+        }
+        if category != 'test':
+            body['reply_markup'] = {'inline_keyboard': [[self._mini_app_button(category,locale)]]}
+        self.api.call('sendMessage', body)
 
     def _send(self, reply):
         if reply.kind == 'finance_draft':
@@ -267,17 +287,14 @@ class Poller:
         if copy_key in ('created', 'help_connected', 'finance_help', 'workspace_required', 'capture_rejected',
                           'finance_saved', 'finance_accounts', 'finance_rejected'):
             text += '\n' + origin + '/app'
-        mini_app_url = origin + '/app?telegram=1&lang=' + reply.locale
-        launcher = {'text': OPEN_ULADIM[reply.locale], 'web_app': {'url': mini_app_url}}
+        launcher = self._mini_app_button('home',reply.locale)
         body = {'chat_id': reply.chat_id, 'text': text, 'link_preview_options': {'is_disabled': True}}
         if reply.buttons:
             body['reply_markup'] = {'inline_keyboard': [
                 [{'text':label,'callback_data':value}] for label,value in reply.buttons
             ]}
         elif copy_key in ('help', 'unlinked', 'invite_invalid', 'finance_disabled', 'code'):
-            settings = {'text': OPEN_TELEGRAM_SETTINGS[reply.locale],
-                        'web_app': {'url': mini_app_url + '&view=account&section=notifications'}}
-            body['reply_markup'] = {'inline_keyboard': [[settings]]}
+            body['reply_markup'] = {'inline_keyboard': [[self._mini_app_button('settings',reply.locale)]]}
         elif copy_key in ('help_connected', 'finance_help', 'created'):
             body['reply_markup'] = {'inline_keyboard': [[launcher]]}
         try:

@@ -269,6 +269,37 @@ def main():
         assert test_messages==[(SENDER,'ru','test')]
         test_alert.click()
         expect(channels.get_by_text('Повторить проверку можно через минуту.',exact=True)).to_be_visible()
+
+        reminder_destinations = (
+            ('tasks','view=tasks','.tasks-page','Открыть задачи'),
+            ('calendar','view=calendar','.calendar-layout','Открыть календарь'),
+            ('finances','view=money&section=budgets','#finance-budgets','Открыть бюджеты'),
+        )
+        with browser.new_context(viewport={'width':390,'height':844},locale='ru-RU',
+                                 ignore_https_errors=True,service_workers='block',
+                                 reduced_motion='reduce') as reminder_context:
+            reminder_context.add_init_script(NATIVE)
+            reminder_page=reminder_context.new_page()
+            for category,route,selector,label in reminder_destinations:
+                poller._send_alert(SENDER,'ru',category)
+                method,payload=sent[-1]
+                assert method=='sendMessage' and origin not in payload['text']
+                button=payload['reply_markup']['inline_keyboard'][0][0]
+                url=button['web_app']['url']
+                assert button['text']==label and url==origin+'/app?telegram=1&lang=ru&'+route
+                reminder_page.goto(url)
+                expect(reminder_page.locator('html')).to_have_attribute('data-telegram-mini','true')
+                if category=='tasks':
+                    expect(reminder_page.get_by_role('button',name='Войти',exact=True)).to_be_visible()
+                    password_login(reminder_page,actor['email'])
+                expect(reminder_page.locator(selector)).to_be_visible()
+                if category=='finances':
+                    expect(reminder_page.locator('.finance-budget-remaining strong').first).not_to_have_text('—')
+                assert reminder_page.evaluate("nativeEvents.some(event => event.name==='web_app_ready')")
+                assert not reminder_page.evaluate("nativeEvents.some(event => event.name==='web_app_open_link')")
+                assert len(reminder_context.pages)==1
+                evidence(reminder_page,'05-reminder-'+category)
+
         choose_field(calendar_route,'telegram')
         expect(no_browser).to_have_count(0)
         expect(channels.get_by_text('09:00 (Europe/Moscow)',exact=False)).to_be_visible()
@@ -637,7 +668,7 @@ def main():
             assert page.request.get(public_origin+'/account/api/session').json()['user_id']==public_actor['id']
 
         print('TELEGRAM_MINI_BROWSER_PASS',args.engine,browser.version,
-              'Mini App signup and chat setup, ordinary Web fallback, saved locale, viewport, Back/Close, real task and finance sync, alert settings, files, Google signup return, public Telegram sign-in with MFA')
+              'Mini App signup and chat setup, ordinary Web fallback, saved locale, viewport, Back/Close, real task and finance sync, alert settings and destinations, files, Google signup return, public Telegram sign-in with MFA')
         browser.close()
 
 

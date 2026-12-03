@@ -369,10 +369,33 @@ class RoutingScenarios:
         self.assertFalse(self.pilot.alerts.deliver(worker._send_alert))
         self.assertEqual(sent[0][0],'sendMessage')
         self.assertEqual(sent[0][1]['chat_id'],pilot_tests.SENDER)
-        self.assertIn(self.settings.site_origin+'/app',sent[0][1]['text'])
+        self.assertNotIn(self.settings.site_origin,sent[0][1]['text'])
+        self.assertEqual(sent[0][1]['reply_markup'],{'inline_keyboard':[[{
+            'text':'Открыть бюджеты',
+            'web_app':{'url':self.settings.site_origin+'/app?telegram=1&lang=ru&view=money&section=budgets'},
+        }]]})
         self.assertNotIn('Never send',repr(sent))
         self.assertNotIn('7500',repr(sent))
         self.assertEqual(len(Inbox(self.backend).list(self.owner)['notifications']),1)
+
+    def test_task_and_calendar_alerts_use_localized_mini_app_buttons(self):
+        sent = []
+        worker = Poller(SimpleNamespace(call=lambda *payload:sent.append(payload)),self.pilot,lambda:None)
+        cases = (
+            ('tasks','uz-Latn','uz-Latn','Vazifalarni ochish'),
+            ('calendar','unknown','en','Open calendar'),
+        )
+        for category,locale,language,label in cases:
+            with self.subTest(category=category):
+                worker._send_alert(pilot_tests.SENDER,locale,category)
+                method,body = sent[-1]
+                self.assertEqual(method,'sendMessage')
+                self.assertEqual(body['chat_id'],pilot_tests.SENDER)
+                self.assertNotIn(self.settings.site_origin,body['text'])
+                self.assertEqual(body['reply_markup'],{'inline_keyboard':[[{
+                    'text':label,
+                    'web_app':{'url':self.settings.site_origin+f'/app?telegram=1&lang={language}&view={category}'},
+                }]]})
 
     def test_both_channels_share_one_history_source(self):
         self.link()
