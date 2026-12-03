@@ -269,8 +269,44 @@ def main():
             assert "frame-ancestors 'none'" in response.headers['content-security-policy']
         page.goto(origin+'/app?telegram=1&view=today')
         expect(page.get_by_role('heading',name='Сегодня',exact=True)).to_be_visible()
+        quick=page.locator('.quick-capture [name=quick-task]')
+        close_events=len(events('web_app_close'))
+        confirmation=page.locator('dialog.quick-task-discard')
+
+        title='Быстрая задача с ожидающим сохранением'
+        observed=[]
+        def verify_quick_write(route):
+            if route.request.method=='POST' and any(op.get('data',{}).get('title')==title
+                                                     for op in route.request.post_data_json.get('operations',[])):
+                assert page.locator('.quick-capture button[type=submit]').is_disabled()
+                native_event('back_button_pressed')
+                assert confirmation.count()==0 and len(events('web_app_close'))==close_events
+                assert quick.input_value()==title
+                observed.append(True)
+            route.continue_()
+        page.route('**/account/api/sync*',verify_quick_write)
+        quick.fill(title)
+        quick.press('Enter')
+        expect(quick).to_have_value('')
+        assert observed==[True] and task_count(title)==1
+        page.unroute('**/account/api/sync*',verify_quick_write)
+
+        quick.fill('Черновик быстрой задачи')
         native_event('back_button_pressed')
-        assert events('web_app_close')
+        expect(confirmation).to_be_visible()
+        native_event('back_button_pressed')
+        expect(confirmation).to_have_count(0)
+        expect(quick).to_have_value('Черновик быстрой задачи')
+        for keep_label in ('Продолжить редактирование','Не сохранять'):
+            native_event('back_button_pressed')
+            expect(confirmation).to_be_visible()
+            confirmation.get_by_role('button',name=keep_label,exact=True).click()
+            expect(confirmation).to_have_count(0)
+            expect(quick).to_have_value('Черновик быстрой задачи' if keep_label=='Продолжить редактирование' else '')
+            assert len(events('web_app_close'))==close_events
+        assert task_count('Черновик быстрой задачи')==0
+        native_event('back_button_pressed')
+        assert len(events('web_app_close'))==close_events+1
         assert not errors,errors
         context.close()
 

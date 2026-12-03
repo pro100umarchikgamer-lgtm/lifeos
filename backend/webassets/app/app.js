@@ -467,17 +467,25 @@ const EDITOR_COPY=globalThis.UladimI18n.copy('grp_editor_interactions',{
  ru:{unsaved:'Есть несохранённые изменения.',keep:'Продолжить редактирование',discard:'Не сохранять',reset:'Сбросить фильтры'},
  en:{unsaved:'Keep editing or discard your changes?',keep:'Continue editing',discard:'Discard changes',reset:'Reset filters'}
 });
+function editorDiscardChoice(onKeep,onDiscard){
+ const copy=EDITOR_COPY[state.lang]||EDITOR_COPY.en,choice=E('div',undefined,'editor-discard-choice');
+ choice.hidden=true;choice.setAttribute('role','region');choice.setAttribute('aria-label',copy.unsaved);
+ const message=E('p',copy.unsaved);message.setAttribute('role','status');
+ const keep=button(copy.keep,onKeep,'secondary'),discard=button(copy.discard,onDiscard,'danger');
+ append(choice,message,keep,discard);
+ return {copy,choice,message,keep,discard};
+}
 function editorGuard(d,editor,actions,hasLocalState,onDiscard=()=>{},hasPendingWrite=()=>false,{trackFields=true,isBusy=()=>false}={}){
  const original=new Map(),read=field=>field.type==='checkbox'?field.checked:field.value;
  const remember=container=>{for(const field of container.querySelectorAll('input,select,textarea'))if(!original.has(field))original.set(field,read(field));};
  if(trackFields)remember(editor);
  const dirty=()=>hasLocalState()||[...original].some(([field,value])=>field.isConnected&&read(field)!==value);
- const copy=EDITOR_COPY[state.lang]||EDITOR_COPY.en,choice=E('div',undefined,'editor-discard-choice');
- choice.hidden=true;choice.setAttribute('role','region');choice.setAttribute('aria-label',copy.unsaved);
- const message=E('p',copy.unsaved);message.setAttribute('role','status');let returnFocus;
- const keep=button(copy.keep,()=>{choice.hidden=true;actions.hidden=false;if(returnFocus?.isConnected)returnFocus.focus({preventScroll:true});},'secondary');
- const discard=button(copy.discard,()=>{onDiscard();return close();},'danger');
- append(choice,message,keep,discard);editor.append(choice);
+ let returnFocus;
+ const {copy,choice,message,keep,discard}=editorDiscardChoice(
+  ()=>{choice.hidden=true;actions.hidden=false;if(returnFocus?.isConnected)returnFocus.focus({preventScroll:true});},
+  ()=>{onDiscard();return close();}
+ );
+ editor.append(choice);
  const busy=()=>editor.dataset.pending==='true'||isBusy();
  d.requestEditorClose=()=>{
   if(busy())return;
@@ -994,6 +1002,21 @@ function today(m){
   feedback.hidden=!draft.message;feedback.textContent=draft.message;
  }
  updateQuick();
+ if(telegramShell?.native)quick.requestTelegramBack=()=>{
+  if(draft.busy)return true;
+  if(draft.operation){submit.focus({preventScroll:true});return true;}
+  if(!draft.title.trim())return false;
+  const confirmation=dialog(t('web_quick_task'),container=>{
+   container.classList.add('record-editor','quick-task-discard');
+   const {choice}=editorDiscardChoice(
+    ()=>{container.close();field.focus({preventScroll:true});},
+    ()=>{draft.title='';field.value='';draft.message='';updateQuick();container.close();}
+   );
+   choice.hidden=false;container.append(choice);
+  });
+  confirmation.querySelector('.editor-discard-choice .secondary').focus({preventScroll:true});
+  return true;
+ };
  quick.addEventListener('submit',async e=>{
   e.preventDefault();
   if(draft.busy||state.space!==workspace||privateEpoch!==epoch)return;
@@ -2662,7 +2685,7 @@ telegramShell?.start(()=>{
  }
  if(state.tab==='account'&&state.settingsTab){openSettings('');return;}
  if(state.session&&state.tab!=='today'){referenceNavigate('today');return;}
- if(!root.querySelector('input[name=quick-task]')?.value.trim())telegramShell.close();
+ if(!root.querySelector('.quick-capture')?.requestTelegramBack?.())telegramShell.close();
 },()=>Boolean(document.querySelector('dialog[open]')||root.querySelector('input[name=quick-task]')?.value.trim()));
 (async()=>{try{packs=await (await fetch('/app/assets/locales.json',{cache:'no-store'})).json();if(!packs[state.lang])state.lang='ru';const launch=new URL(location.href),requested=launch.searchParams.getAll('lang');if(requested.length===1&&['ru','en','uz-Latn'].includes(requested[0])){const useHint=!telegramShell||!Object.hasOwn(packs,savedLanguage);if(useHint)state.lang=requested[0];launch.searchParams.delete('lang');history.replaceState(history.state,'',launch.pathname+launch.search+launch.hash);if(useHint)preferences();}await globalThis.UladimI18n.load(packs);globalThis.UladimI18n.setLanguage(state.lang);window.UladimReferrals?.configureCopies(packs);applyTheme();const config=await call('config');state.googleEnabled=Boolean(config.google_enabled);state.telegramLoginEnabled=config.telegram_login_enabled===true;try{const callback=new URLSearchParams(location.search);if(!telegramShell&&callback.get('telegramLogin')==='return')await telegramReturn();else if(callback.get('google')==='return')await googleReturn();else await start();}catch(error){if(error.code==='unauthorized'){login();if(new URLSearchParams(location.search).get('action')==='signup')await signup();}else{login();report(error);}}if('serviceWorker'in navigator)navigator.serviceWorker.register('/app/sw.js',{scope:'/app'}).catch(()=>{});}catch{root.textContent='ULADIM · '+t('retry');}})();
 
