@@ -106,10 +106,15 @@ def check_linked_launch(browser, evidence_dir):
         assert unlinked.value.json()['error'] == 'telegram_mini_unlinked'
         expect(other.locator('.nav')).to_have_count(0)
         expect(other.locator('input[name=password]')).to_have_count(0)
-        expect(other.locator('a[href*="section=notifications"]').first).to_be_visible()
-        if evidence_dir:
-            evidence_dir.mkdir(parents=True, exist_ok=True)
-            other.screenshot(path=evidence_dir / 'telegram-unlinked-390.png', animations='disabled')
+        pair_link = other.locator('a[href*="section=notifications"]').first
+        for width, height in ((320, 640), (390, 844)):
+            other.set_viewport_size({'width': width, 'height': height})
+            expect(pair_link).to_be_in_viewport(ratio=1)
+            assert pair_link.bounding_box()['height'] >= 44
+            assert other.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            if evidence_dir:
+                evidence_dir.mkdir(parents=True, exist_ok=True)
+                other.screenshot(path=evidence_dir / f'telegram-unlinked-{width}.png', animations='disabled')
         other.close()
 
         for width, height in ((320, 640), (390, 844)):
