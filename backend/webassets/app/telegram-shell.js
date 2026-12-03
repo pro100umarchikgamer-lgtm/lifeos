@@ -28,7 +28,7 @@
  }
  const routes={
   app:'',pair:'?view=account&section=notifications',signup:'?action=signup',profile:'?view=account&section=profile',import:'?view=account&section=personal-import',
-  statements:'?view=money&section=ledger&statementFallback=1',security:'?settings=security',deletion:'?settings=deletion'
+  statements:'?view=money&section=ledger&statementFallback=1',export:'?view=account&section=data-export',security:'?settings=security',deletion:'?settings=deletion'
  };
  function url(target,language){
   const destination=new URL('/app'+(Object.hasOwn(routes,target)?routes[target]:''),root.location.origin);

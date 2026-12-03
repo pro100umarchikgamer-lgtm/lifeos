@@ -67,6 +67,10 @@ jobs:
           PY
       - name: Verify Telegram account pairing and embedded sign-in in Chromium
         run: python -m tool.check_telegram_web_frame
+      - name: Verify authenticated record export
+        run: |
+          python -m tool.check_record_export_browser --engine chromium
+          python -m tool.check_record_export_browser --engine webkit
       - name: Verify completed checks for identical backend bytes
         id: backend_evidence
         env:

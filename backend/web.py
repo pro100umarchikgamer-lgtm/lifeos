@@ -132,24 +132,28 @@ class Web:
         return token
 
     def account(self, token, agent, *, mini=False):
-        now = int(self.backend.clock())
         with self.backend.transaction() as db:
-            row = db.execute('SELECT w.*,u.email,u.verified,d.revoked_at FROM web_sessions w JOIN users u ON u.id=w.user_id JOIN devices d ON d.id=w.device_id WHERE w.hash=?', (token_hash(token),)).fetchone()
-            require(row and not row['revoked_at'] and row['expires_at'] > now and row['agent_hash'] == token_hash(agent), 'unauthorized', 401)
-            if mini:
-                # The FK is cleared on unlink, including a disconnect followed by
-                # re-pairing the same account and sender inside the same second.
-                link = db.execute('SELECT l.device_id,l.bot_id FROM telegram_mini_launches m '
-                                  'JOIN telegram_pilot_links l ON l.user_id=m.user_id '
-                                  'WHERE m.session_hash=? AND m.user_id=?',
-                                  (row['hash'], row['user_id'])).fetchone()
-                require(link and row['verified'] and link['device_id'] == row['device_id']
-                        and link['bot_id'] == self.settings.telegram_pilot_bot_id
-                        and self.settings.telegram_available(row['user_id']), 'unauthorized', 401)
-            self.backend._account_available(db, row['user_id'])
-            db.execute('UPDATE web_sessions SET last_seen_at=? WHERE hash=?', (now, token_hash(token)))
-            db.execute('UPDATE devices SET last_seen_at=? WHERE id=?', (now, row['device_id']))
-            return {'id': row['user_id'], 'email': row['email'], 'verified': row['verified'], 'device_id': row['device_id']}
+            return self.account_in(db, token, agent, mini=mini)
+
+    def account_in(self, db, token, agent, *, mini):
+        now = int(self.backend.clock())
+        session_hash = token_hash(token)
+        row = db.execute('SELECT w.*,u.email,u.verified,d.revoked_at FROM web_sessions w JOIN users u ON u.id=w.user_id JOIN devices d ON d.id=w.device_id WHERE w.hash=?', (session_hash,)).fetchone()
+        require(row and not row['revoked_at'] and row['expires_at'] > now and row['agent_hash'] == token_hash(agent), 'unauthorized', 401)
+        if mini:
+            # The FK is cleared on unlink, including a disconnect followed by
+            # re-pairing the same account and sender inside the same second.
+            link = db.execute('SELECT l.device_id,l.bot_id FROM telegram_mini_launches m '
+                              'JOIN telegram_pilot_links l ON l.user_id=m.user_id '
+                              'WHERE m.session_hash=? AND m.user_id=?',
+                              (row['hash'], row['user_id'])).fetchone()
+            require(link and row['verified'] and link['device_id'] == row['device_id']
+                    and link['bot_id'] == self.settings.telegram_pilot_bot_id
+                    and self.settings.telegram_available(row['user_id']), 'unauthorized', 401)
+        self.backend._account_available(db, row['user_id'])
+        db.execute('UPDATE web_sessions SET last_seen_at=? WHERE hash=?', (now, session_hash))
+        db.execute('UPDATE devices SET last_seen_at=? WHERE id=?', (now, row['device_id']))
+        return {'id': row['user_id'], 'email': row['email'], 'verified': row['verified'], 'device_id': row['device_id']}
 
     def request(self, env, body):
         path, method = env.get('PATH_INFO', ''), env.get('REQUEST_METHOD', '')
@@ -329,6 +333,15 @@ class Web:
         else:
             token = self.token(env, staff)
         agent = env.get('HTTP_USER_AGENT', '')[:500]
+        if not staff and action == 'export' and method == 'POST':
+            from .record_export import export_records
+
+            require(hmac.compare_digest(env.get('HTTP_X_CSRF_TOKEN', ''), self.csrf(token)), 'csrf_invalid', 403)
+            require(not env.get('QUERY_STRING'), 'invalid_fields')
+            with self.backend.transaction() as db:
+                actor = self.account_in(db, token, agent, mini=mini)
+                snapshot = export_records(self.backend, db, actor, body)
+            return snapshot, headers + [('Content-Disposition', 'attachment; filename="ULADIM-records.json"')]
         actor = self.control.authenticate(token, agent) if staff else self.account(token, agent, mini=mini)
         if not staff: actor['_auth_hash'] = token_hash(token)
         if staff: require(actor.user_id == admitted['user_id'], 'not_found', 404)

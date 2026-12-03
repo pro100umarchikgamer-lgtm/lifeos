@@ -68,6 +68,8 @@ class Application:
                               '/account/api/reset', '/early-access/api/', '/account/api/google',
                               '/account/api/telegram-login', '/account/api/telegram-mini/', '/v1/account/google')):
             category, maximum = 'auth', 30
+        elif path == '/account/api/export':
+            category, maximum = 'record_export', 10
         else:
             category, maximum = 'api', 240
         key=hmac.new(self.settings.rate_limit_key.encode(),(category+'|'+self.client(environ)).encode(),hashlib.sha256).hexdigest()

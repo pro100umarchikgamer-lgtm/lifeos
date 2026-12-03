@@ -333,7 +333,21 @@ class Backend(AccountSessions):
     def roster(self,actor,wid):
         with self.connect() as db:
             space=self._workspace(db,actor,wid)
-            members=[dict(r) for r in db.execute('SELECT user_id,role,profile_id,revision FROM memberships WHERE workspace_id=? AND active=1',(wid,))]
+            manages_family = space['kind'] == 'family' and space['role'] in ('parent', 'owner')
+            member_fields = 'm.user_id,m.role,m.profile_id,m.revision'
+            member_params = (wid,)
+            if manages_family:
+                # Use the intended recipient of an invitation this parent sent.
+                # The private display name and current login address stay private.
+                member_fields += """, CASE WHEN m.role IN ('adult','parent') THEN (
+                    SELECT i.email FROM invitations i
+                    WHERE i.workspace_id=m.workspace_id AND i.used_by=m.user_id AND i.issued_by=?
+                      AND i.role IN ('adult','parent')
+                    ORDER BY i.expires_at DESC,i.hash DESC LIMIT 1) END AS invitation_label"""
+                member_params = (actor['id'], wid)
+            members=[dict(r) for r in db.execute(
+                'SELECT '+member_fields+' FROM memberships m WHERE m.workspace_id=? AND m.active=1 ORDER BY m.user_id',
+                member_params)]
             profiles=[dict(r) for r in db.execute('SELECT * FROM profiles WHERE workspace_id=? AND archived=0',(wid,))]
             if space['role']=='child':profiles=[p for p in profiles if p['id']==space['profile_id']]
             for p in profiles:p['permissions']=json.loads(p['permissions'])

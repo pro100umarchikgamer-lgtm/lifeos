@@ -61,7 +61,7 @@ try{const saved=JSON.parse(localStorage.getItem('uladim-interface')||'{}');for(c
 function preferences(){try{localStorage.setItem('uladim-interface',JSON.stringify({lang:state.lang,theme:state.theme,palette:state.palette,chart:state.chart,appearanceIntensity:state.appearanceIntensity}));}catch{}applyTheme();}
 function applyTheme(){document.body.dataset.design=new URLSearchParams(location.search).get('design')==='legacy'?'':'clarity';document.body.dataset.theme=state.theme;document.body.dataset.palette=state.palette;document.documentElement.lang=state.lang;window.UladimAppearance?.applyIntensity({state});}
 
-const WORKSPACE_ROUTES={today:[],tasks:[],calendar:[],notes:[],inbox:[],money:['accounts','ledger','budgets','analysis','report'],account:['profile','appearance','security','devices','notifications','family','personal-import','plan','referrals','support','recovery','deletion','signout']};
+const WORKSPACE_ROUTES={today:[],tasks:[],calendar:[],notes:[],inbox:[],money:['accounts','ledger','budgets','analysis','report'],account:['profile','appearance','security','devices','notifications','family','personal-import','data-export','plan','referrals','support','recovery','deletion','signout']};
 const ROUTE_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 const STATEMENT_FALLBACK_ROUTE='/app?view=money&section=ledger&statementFallback=1';
 const STATEMENT_FALLBACK_LOGIN='uladim-statement-fallback-login';
@@ -70,19 +70,22 @@ function statementFallbackRequested(){
  return !telegramShell&&values.length===1&&values[0]==='1';
 }
 const TELEGRAM_PAIR_ROUTE='/app?view=account&section=notifications';
+const RECORD_EXPORT_ROUTE='/app?view=account&section=data-export';
 function rememberLoginDestination(provider){
  // Save only a fixed destination enum, never a caller-provided URL or ID.
  const {tab,section}=readWorkspaceRoute();
  try{
   if(statementFallbackRequested())sessionStorage.setItem(STATEMENT_FALLBACK_LOGIN,provider);
   else if(tab==='account'&&section==='notifications')sessionStorage.setItem(STATEMENT_FALLBACK_LOGIN,provider+'-notifications');
+  else if(tab==='account'&&section==='data-export')sessionStorage.setItem(STATEMENT_FALLBACK_LOGIN,provider+'-data-export');
   else sessionStorage.removeItem(STATEMENT_FALLBACK_LOGIN);
  }catch{}
 }
 function takeLoginDestination(provider){
  try{
   const saved=sessionStorage.getItem(STATEMENT_FALLBACK_LOGIN);
-  const route=saved===provider?STATEMENT_FALLBACK_ROUTE:saved===provider+'-notifications'?TELEGRAM_PAIR_ROUTE:'';
+  const route=saved===provider?STATEMENT_FALLBACK_ROUTE:saved===provider+'-notifications'?TELEGRAM_PAIR_ROUTE:
+   saved===provider+'-data-export'?RECORD_EXPORT_ROUTE:'';
   if(route)sessionStorage.removeItem(STATEMENT_FALLBACK_LOGIN);
   return route;
  }catch{return '';}
@@ -2343,6 +2346,13 @@ function acceptInvite(){
   d.close();render();
  }));
 }
+function familyMemberLabel(roster,member){
+ const profile=roster.profiles.find(value=>value.id===member.profile_id);
+ if(profile?.name)return profile.name;
+ if(member.invitation_label)return member.invitation_label;
+ const role=member.role==='owner'?t('family_parent'):t('family_'+member.role);
+ return role+' '+new Intl.NumberFormat(state.lang).format(roster.members.indexOf(member)+1);
+}
 function familyPanel(m){
  const copy=globalThis.UladimI18n.copy("grp_bb945604105e",{
   ru:['Вместе проще','Личные планы и общие дела — в своих пространствах.','Активно','Личное пространство','Семейное пространство','Создать пространство','Ваши личные планы и заметки','Общие задачи, бюджет и календарь','Участники пространства','Участников','Владелец'],
@@ -2387,7 +2397,7 @@ function familyPanel(m){
   const row=E('div',undefined,'row reference-family-member'),avatar=E('span',undefined,'reference-avatar');
   if(self)avatar.textContent=(state.session.email||'U').slice(0,1).toLocaleUpperCase(state.lang);else avatar.append(icon('account'));
   const role=member.role==='owner'?copy[10]:t('family_'+member.role);
-  const identity=append(E('div',undefined,'reference-member-copy'),E('strong',self?state.session.email:member.user_id),E('span',(self?t('family_you')+' · ':'')+role));
+  const identity=append(E('div',undefined,'reference-member-copy'),E('strong',self?state.session.email:familyMemberLabel(state.roster,member)),E('span',(self?t('family_you')+' · ':'')+role));
   append(row,avatar,identity,E('span',role,'reference-member-role'));
   roster.append(row);
  }
@@ -2887,6 +2897,7 @@ async function account(m){
  const section=state.settingsTab||'profile';
  const pageTitle={deletion:'web_account_deletion',recovery:'web_recovery',notifications:'web_notifications',security:'account_privacy',devices:'account_devices','personal-import':'web_personal_import',referrals:'referrals_title'};
  title(m,pageTitle[section]||'account_manage');m.classList.add('settings-page');
+ if(section==='data-export')m.querySelector('h1').textContent=recordExportCopy()[0];
  m.dataset.settingsDetail=String(Boolean(state.settingsTab));
  const layout=E('div',undefined,'settings-layout'),navigation=E('nav',undefined,'settings-navigation'),content=E('section',undefined,'settings-content');
  content.dataset.section=section;
@@ -2935,7 +2946,12 @@ async function account(m){
  if(section==='signout')signoutPage(content);
  if(section==='notifications'){inboxCenter().settings(content);if(state.session.telegram_pilot_available===true)void telegramPanel(content);await notificationPage(content);}
  if(section==='personal-import')await personalImportCenter(content).catch(report);
- if(section==='deletion'){if(deletionCenter())deletionCenter().page(content);else append(content,E('p',t('web_server_error')),button(t('retry'),()=>location.reload(),'secondary'));}
+ if(section==='data-export')recordExportPanel(content);
+ if(section==='deletion'){
+  if(state.session.verified)content.append(settingsRow(recordExportCopy()[0],()=>openSettings('data-export')));
+  const deletionHost=E('div');content.append(deletionHost);
+  if(deletionCenter())deletionCenter().page(deletionHost);else append(deletionHost,E('p',t('web_server_error')),button(t('retry'),()=>location.reload(),'secondary'));
+ }
  if(section==='recovery'){if(recoveryCenter())recoveryCenter().page(content);else append(content,E('p',t('web_server_error')),button(t('retry'),()=>location.reload(),'secondary'));}
  if(section==='security'){privacy(content);if(state.telegramLoginEnabled||state.session.telegram_login_available===true)void telegramLoginSettings(content);}
  if(section==='devices')await devices(content).catch(error=>{if(error.code==='unauthorized'){report(error);return;}if(content.isConnected){content.replaceChildren(E('h2',t('account_devices')),E('p',errorText(error),'error'),button(t('retry'),()=>openSettings('devices'),'secondary'));}});
@@ -3251,6 +3267,7 @@ function privacy(m){
  append(protection,mfa,settingsRow(t('account_devices'),()=>openSettings('devices')));
  const data=group('web_account_data');
  if(state.session.record_recovery_available===true)data.append(settingsRow(t('web_recovery'),()=>openSettings('recovery')));
+ if(state.session.verified)data.append(settingsRow(recordExportCopy()[0],()=>openSettings('data-export')));
  data.append(settingsRow(t('account_delete'),deletion,'danger-text'));
  call('google').then(status=>{
   if(googleStatus.isConnected)googleStatus.textContent=t(status.google_linked?'account_google_linked':'account_google_unlinked');
@@ -3399,7 +3416,17 @@ function familyPermissions(m){
  const roster=state.roster;if(!roster||roster.space.kind!=='family'||!['parent','owner'].includes(roster.space.role))return;
  const c=card(t('family_role'));m.append(c);
  for(const profile of roster.profiles)c.append(button(profile.name+' · '+t('edit'),()=>childProfile(profile)));
- for(const member of roster.members.filter(x=>['adult','child'].includes(x.role))){const row=E('div',undefined,'row');append(row,E('span',member.user_id,'text'),button(t('account_revoke'),()=>dialog(t('family_remove'),d=>d.append(button(t('account_revoke'),async()=>{await call('family',{id:crypto.randomUUID(),action:'member.remove',workspace_id:roster.space.id,user_id:member.user_id,revision:member.revision});d.close();await refresh();render();})))));c.append(row);}
+ for(const member of roster.members.filter(x=>['adult','child'].includes(x.role))){
+  const label=familyMemberLabel(roster,member),row=E('div',undefined,'row');
+  const remove=button(t('account_revoke'),()=>dialog(t('family_remove'),d=>{
+   append(d,E('p',label),button(t('account_revoke'),async()=>{
+    await call('family',{id:crypto.randomUUID(),action:'member.remove',workspace_id:roster.space.id,user_id:member.user_id,revision:member.revision});
+    d.close();await refresh();render();
+   }));
+  }));
+  remove.setAttribute('aria-label',t('account_revoke')+' · '+label);
+  append(row,E('span',label,'text'),remove);c.append(row);
+ }
  for(const invite of roster.invitations||[])c.append(button(invite.email+' · '+t('account_revoke'),()=>dialog(t('family_invite_revoke'),d=>d.append(button(t('account_revoke'),async()=>{await call('family',{id:crypto.randomUUID(),action:'invite.revoke',workspace_id:roster.space.id,invitation_id:invite.id});d.close();await refresh();render();})))));
 }
 function childProfile(profile){const d=dialog(t('family_child'),container=>form(container,'',f=>{const fields={name:input(f,'name',t('name'),'text',profile.name)};for(const key of ['view_budget','record_spending','edit_own','request_money','view_shared','create_tasks','complete_tasks']){fields[key]=input(f,key,t('family_permission_'+key),'checkbox','',false);fields[key].checked=profile.permissions.includes(key);}return fields;},async v=>{const permissions=Object.keys(v).filter(k=>k!=='name'&&v[k].checked);await call('family',{id:crypto.randomUUID(),workspace_id:state.space,action:'child.save',profile_id:profile.id,revision:profile.revision,name:v.name.value,permissions});d.close();await refresh();render();}));}
@@ -3433,6 +3460,64 @@ async function personalImportCenter(host){
  const guide=telegramShell?button(guideTitle,()=>openMiniHelp('import',guideTitle,copy('local'),{importGuide:true,opener:guide}),'text-button'):anchor(guideTitle,'/docs#import');
  guide.classList.add('personal-import-guide-link');
  append(host,files,backup,sync,guide);
+ if(state.session.verified)host.append(settingsRow(recordExportCopy()[0],()=>openSettings('data-export')));
+}
+
+const RECORD_EXPORT_COPY={
+ ru:['Скачать копию записей','Выберите пространство и раздел. В файл попадут принадлежащие вам записи.','Пространство','Раздел','Все записи','Подготовить файл','Скачать JSON','Файл готов к скачиванию.','Файл слишком большой. Попробуйте выбрать отдельный раздел.','Нет доступных пространств.'],
+ en:['Download a copy of your records','Choose a workspace and section. The file includes records you own.','Workspace','Section','All records','Prepare file','Download JSON','Your file is ready to download.','The file is too large. Try selecting one section.','No workspaces available.'],
+ az:['Qeydlərin surətini endir','Məkan və bölmə seçin. Fayla sizə məxsus qeydlər daxil ediləcək.','Məkan','Bölmə','Bütün qeydlər','Faylı hazırla','JSON endir','Fayl endirməyə hazırdır.','Fayl çox böyükdür. Bir bölmə seçin.','Mövcud məkan yoxdur.'],
+ de:['Kopie deiner Einträge herunterladen','Wähle einen Bereich und eine Kategorie. Die Datei enthält deine eigenen Einträge.','Bereich','Kategorie','Alle Einträge','Datei vorbereiten','JSON herunterladen','Deine Datei ist zum Download bereit.','Die Datei ist zu groß. Wähle eine einzelne Kategorie.','Keine Bereiche verfügbar.'],
+ es:['Descargar una copia de tus registros','Elige un espacio y una sección. El archivo incluye los registros que te pertenecen.','Espacio','Sección','Todos los registros','Preparar archivo','Descargar JSON','El archivo está listo para descargar.','El archivo es demasiado grande. Prueba con una sola sección.','No hay espacios disponibles.'],
+ fr:['Télécharger une copie de vos éléments','Choisissez un espace et une section. Le fichier contient les éléments qui vous appartiennent.','Espace','Section','Tous les éléments','Préparer le fichier','Télécharger le JSON','Votre fichier est prêt à être téléchargé.','Le fichier est trop volumineux. Essayez de choisir une seule section.','Aucun espace disponible.'],
+ hy:['Ներբեռնել գրառումների պատճենը','Ընտրեք տարածքն ու բաժինը։ Ֆայլում կլինեն ձեզ պատկանող գրառումները։','Տարածք','Բաժին','Բոլոր գրառումները','Պատրաստել ֆայլը','Ներբեռնել JSON','Ֆայլը պատրաստ է ներբեռնման։','Ֆայլը չափազանց մեծ է։ Ընտրեք մեկ բաժին։','Հասանելի տարածքներ չկան։'],
+ it:['Scarica una copia dei tuoi elementi','Scegli uno spazio e una sezione. Il file contiene gli elementi di tua proprietà.','Spazio','Sezione','Tutti gli elementi','Prepara il file','Scarica JSON','Il file è pronto per il download.','Il file è troppo grande. Prova a scegliere una sola sezione.','Nessuno spazio disponibile.'],
+ ka:['ჩანაწერების ასლის ჩამოტვირთვა','აირჩიეთ სივრცე და განყოფილება. ფაილში შევა თქვენი ჩანაწერები.','სივრცე','განყოფილება','ყველა ჩანაწერი','ფაილის მომზადება','JSON-ის ჩამოტვირთვა','ფაილი მზადაა ჩამოსატვირთად.','ფაილი მეტისმეტად დიდია. აირჩიეთ ერთი განყოფილება.','ხელმისაწვდომი სივრცეები არ არის.'],
+ kk:['Жазбалар көшірмесін жүктеп алу','Кеңістік пен бөлімді таңдаңыз. Файлға өзіңізге тиесілі жазбалар кіреді.','Кеңістік','Бөлім','Барлық жазба','Файлды дайындау','JSON жүктеп алу','Файл жүктеп алуға дайын.','Файл тым үлкен. Бір бөлімді таңдап көріңіз.','Қолжетімді кеңістік жоқ.'],
+ ky:['Жазуулардын көчүрмөсүн жүктөп алуу','Мейкиндик менен бөлүмдү тандаңыз. Файлга сизге таандык жазуулар кирет.','Мейкиндик','Бөлүм','Бардык жазуулар','Файлды даярдоо','JSON жүктөп алуу','Файл жүктөп алууга даяр.','Файл өтө чоң. Бир бөлүмдү тандаңыз.','Жеткиликтүү мейкиндик жок.'],
+ pt:['Descarregar uma cópia dos seus registos','Escolha um espaço e uma secção. O ficheiro inclui os registos que lhe pertencem.','Espaço','Secção','Todos os registos','Preparar ficheiro','Descarregar JSON','O ficheiro está pronto para descarregar.','O ficheiro é demasiado grande. Experimente escolher uma só secção.','Não há espaços disponíveis.'],
+ tg:['Боргирии нусхаи сабтҳо','Фазо ва бахшро интихоб кунед. Ба файл сабтҳои худатон дохил мешаванд.','Фазо','Бахш','Ҳамаи сабтҳо','Омода кардани файл','Боргирии JSON','Файл барои боргирӣ омода аст.','Файл хеле калон аст. Як бахшро интихоб кунед.','Фазои дастрас нест.'],
+ uk:['Завантажити копію записів','Виберіть простір і розділ. До файлу потраплять записи, які належать вам.','Простір','Розділ','Усі записи','Підготувати файл','Завантажити JSON','Файл готовий до завантаження.','Файл завеликий. Спробуйте вибрати один розділ.','Немає доступних просторів.'],
+ 'uz-Latn':['Yozuvlar nusxasini yuklab olish','Makon va bo‘limni tanlang. Faylga sizga tegishli yozuvlar kiritiladi.','Makon','Bo‘lim','Barcha yozuvlar','Faylni tayyorlash','JSON yuklab olish','Fayl yuklab olishga tayyor.','Fayl juda katta. Bitta bo‘limni tanlang.','Mavjud makon yo‘q.'],
+ 'uz-Cyrl':['Ёзувлар нусхасини юклаб олиш','Макон ва бўлимни танланг. Файлга сизга тегишли ёзувлар киритилади.','Макон','Бўлим','Барча ёзувлар','Файлни тайёрлаш','JSON юклаб олиш','Файл юклаб олишга тайёр.','Файл жуда катта. Битта бўлимни танланг.','Мавжуд макон йўқ.']
+};
+function recordExportCopy(){return RECORD_EXPORT_COPY[state.lang]||RECORD_EXPORT_COPY.en;}
+function recordExportPanel(host){
+ const [heading,intro,workspaceLabel,sectionLabel,all,prepare,download,ready,tooLarge,noSpaces]=recordExportCopy();
+ const panel=card(heading,intro);host.append(panel);
+ if(!state.session.verified||!state.spaces.length){panel.append(E('p',noSpaces));return;}
+ const epoch=privateEpoch;
+ let snapshot=null;
+ const status=E('p',undefined,'small');status.setAttribute('role','status');
+ const save=button(download,()=>{
+  if(!snapshot||epoch!==privateEpoch||!panel.isConnected)return;
+  const url=URL.createObjectURL(new Blob([JSON.stringify(snapshot,null,2)+'\n'],{type:'application/json'}));
+  const file=anchor(download,url);file.download='ULADIM-records.json';file.hidden=true;
+  document.body.append(file);file.click();file.remove();
+  setTimeout(()=>URL.revokeObjectURL(url),30000);
+ });
+ save.hidden=true;
+ const reset=()=>{snapshot=null;save.hidden=true;status.textContent='';};
+ form(panel,'',fields=>{
+  const workspace=select(fields,'export-workspace',workspaceLabel,state.spaces.map(space=>[space.id,space.name]),state.space);
+  const section=select(fields,'export-section',sectionLabel,[['all',all],['tasks',t('widget_tasks')],
+   ['calendar',t('web_calendar')],['notes',t('widget_notes')],['finance',t('finances')]],'all');
+  workspace.addEventListener('change',reset);section.addEventListener('change',reset);
+  return {workspace,section};
+ },async fields=>{
+  reset();
+  let value;
+  try{value=await call('export',{workspace_id:fields.workspace.value,section:fields.section.value});}
+  catch(error){
+   error.uncertain=false; // A failed read can be retried without creating or changing records.
+   if(error.code==='export_limit')error.displayMessage=tooLarge;
+   throw error;
+  }
+  if(epoch!==privateEpoch||!panel.isConnected)return;
+  snapshot=value;status.textContent=ready;save.hidden=false;
+ },prepare);
+ append(panel,status,save);
+ if(telegramShell)panel.append(telegramBrowser('export',true));
 }
 
 function openPersonalImport(parser,titleText){
