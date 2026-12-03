@@ -120,8 +120,7 @@ class BudgetInbox:
             return 'disabled', {}
         # Both scans are capped before any inbox write. Incomplete source data
         # never produces a partial total or an invented threshold crossing.
-        from .entitlements import resolve
-        family_sync = resolve(db, actor['id'], now)['features']['family_sync']
+        from .entitlements import catalog, family_billing_active
         # The cap itself must not reveal another member's private row count.
         # Apply the exact _workspace / _readable authority BEFORE LIMIT. Audience
         # ids are validated UUID strings in canonical JSON; matching the quoted
@@ -129,14 +128,31 @@ class BudgetInbox:
         common = """ JOIN memberships m ON m.workspace_id=r.workspace_id AND m.user_id=? AND m.active=1
             JOIN workspaces w ON w.id=r.workspace_id AND w.dissolved=0
             LEFT JOIN profiles p ON p.id=m.profile_id AND p.workspace_id=w.id AND p.archived=0
-            WHERE r.deleted=0 AND (w.kind='personal' OR ?=1)
+            WHERE r.deleted=0
             AND (r.owner_id=?
                 OR r.visibility='private' AND EXISTS(SELECT 1 FROM grants g WHERE g.record_id=r.id AND g.user_id=?)
                 OR r.visibility='shared' AND (m.role<>'child'
                     OR p.id IS NOT NULL AND r.audience LIKE (? || p.id || ?)
                         AND (r.kind='transaction' OR r.kind='budget' AND p.permissions LIKE ?))) """
-        acl_params = (actor['id'], int(family_sync), actor['id'], actor['id'], '%"', '"%', '%"view_budget"%')
-        budgets = db.execute('SELECT r.*,b.currency,b.limit_minor,b.period,b.start_on,b.end_on,b.rollover,b.participants FROM records r JOIN budgets b ON b.id=r.id' + common + " AND r.kind='budget' ORDER BY r.id LIMIT ?", acl_params + (MAX_BUDGETS + 1,)).fetchall()
+        acl_params = (actor['id'], actor['id'], actor['id'], '%"', '"%', '%"view_budget"%')
+        query = ('SELECT r.*,b.currency,b.limit_minor,b.period,b.start_on,b.end_on,b.rollover,b.participants '
+                 'FROM records r JOIN budgets b ON b.id=r.id' + common + " AND r.kind='budget'")
+        if family_billing_active(db, catalog(db)):
+            # Apply the same owner/legacy workspace authority before the cap so
+            # inaccessible budgets cannot suppress an eligible family's alert.
+            ids = [row['id'] for row in self.backend._spaces_in(db, actor['id'])]
+            budgets = []
+            for offset in range(0, len(ids), 400):
+                group = ids[offset:offset+400]
+                subset = ' AND r.workspace_id IN (' + ','.join('?' for _ in group) + ')'
+                limit = MAX_BUDGETS + 1 - len(budgets)
+                budgets.extend(db.execute(query + subset + ' ORDER BY r.id LIMIT ?',
+                                          (*acl_params, *group, limit)).fetchall())
+                if len(budgets) > MAX_BUDGETS:
+                    break
+            budgets.sort(key=lambda row: row['id'])
+        else:
+            budgets = db.execute(query + ' ORDER BY r.id LIMIT ?', (*acl_params, MAX_BUDGETS + 1)).fetchall()
         if len(budgets) > MAX_BUDGETS:
             return 'skipped_limit', {}
         spaces = {}

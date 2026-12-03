@@ -204,6 +204,12 @@ class Control:
             row = user_in(db, uid)
             devices = db.execute('SELECT id,label,created_at,last_seen_at,revoked_at FROM devices WHERE user_id=? ORDER BY created_at DESC LIMIT 30', (uid,)).fetchall()
             access = entitlements.resolve(db, uid, int(self.backend.clock()))
+            family = access.pop('family_legacy')
+            if 'plans.grant' in actor.permissions:
+                owned = {w['id'] for w in db.execute(
+                    "SELECT id FROM workspaces WHERE creator_id=? AND kind='family' AND dissolved=0", (uid,))}
+                access['family_legacy'] = {**family, 'workspaces': [
+                    space for space in family['workspaces'] if space['workspace_id'] in owned]}
         return {'user': row, 'devices': [dict(device) for device in devices], 'entitlements': access}
 
     def _target_not_erased(self, db, uid):
@@ -310,7 +316,9 @@ class Control:
         with self.backend.transaction() as db:
             prior = entitlements.catalog(db)
             entitlements.validate_catalog(value, prior)
-            db.execute('INSERT INTO plan_catalog VALUES(?,?,?,?)', (value['version'], canonical(value), int(self.backend.clock()), actor.id))
+            now = int(self.backend.clock())
+            db.execute('INSERT INTO plan_catalog VALUES(?,?,?,?)', (value['version'], canonical(value), now, actor.id))
+            entitlements.record_family_cutoff(db, prior, value, now)
             self.audit(db, actor, None, 'catalog.update', {'version': prior['version']}, {'version': value['version'], 'tiers': value['tiers']}, reason)
         return {'version': value['version']}
 

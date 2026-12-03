@@ -252,11 +252,12 @@ class PilotScenarios(PilotFixture):
         method,body=api.call.call_args.args
         self.assertEqual(method,'setChatMenuButton')
         self.assertEqual(body['menu_button']['web_app'],{'url':self.settings.site_origin+'/app?telegram=1&lang=ru'})
-        reply=self.pilot.process(self.update(6,'/help'))
+        open_command = '/start uladim_open'
+        reply=self.pilot.process(self.update(6,open_command))
         self.assertEqual(reply.kind,'help')
         self.assertTrue(reply.help_connected)
         poller._send(reply)
-        method,body=api.call.call_args.args
+        method,body=api.call.call_args_list[-2].args
         self.assertEqual(method,'sendMessage')
         self.assertIn('Чат подключён',body['text'])
         self.assertIn('/task Позвонить врачу',body['text'])
@@ -265,6 +266,8 @@ class PilotScenarios(PilotFixture):
         self.assertEqual(tasks['web_app'], {'url': home_url+'&view=tasks'})
         self.assertEqual(ledger['web_app'], {'url': home_url+'&view=money&section=ledger'})
         self.assertNotIn(self.settings.site_origin, body['text'])
+        self.assertEqual(api.call.call_args.args, ('setChatMenuButton', {
+            'chat_id': SENDER, 'menu_button': {'type': 'web_app', **button}}))
 
         reply=self.pilot.process(self.update(7,'/finance 350'))
         self.assertEqual(reply.kind,'finance_disabled')

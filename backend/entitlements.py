@@ -72,9 +72,13 @@ def provider_readiness():
             for source in ('google_play', 'rustore', 'web')}
 
 
-def resolve(db, uid, now):
+def family_billing_active(db, current_catalog):
+    return bool(current_catalog['sales_enabled'] and db.execute(
+        'SELECT 1 FROM family_billing_cutoff WHERE singleton=1').fetchone())
+
+
+def _account_access(db, uid, now, c):
     identifier(uid)
-    c = catalog(db)
     grants = db.execute('SELECT id,tier,source,starts_at,valid_until,revoked_at,reason FROM entitlement_grants WHERE user_id=? ORDER BY starts_at DESC,id', (uid,)).fetchall()
     purchases = db.execute('SELECT source,product_id,tier,state,valid_until,trial_until FROM provider_purchases WHERE user_id=? ORDER BY updated_at DESC', (uid,)).fetchall()
     active = [dict(row, basis='grant') for row in grants if row['tier'] not in DISABLED_TIERS and row['starts_at'] <= now and not row['revoked_at'] and (row['valid_until'] is None or row['valid_until'] > now)]
@@ -95,6 +99,8 @@ def resolve(db, uid, now):
     # staff overrides predate the new explicit import/planning feature names.
     for feature in FREE_FEATURES:
         flags[feature] = True
+    if family_billing_active(db, c):
+        flags['family_sync'] = TIERS[tier] >= TIERS['Plus']
     for feature in DISABLED_FEATURES:
         flags[feature] = False
     return {'tier': tier, 'catalog_version': c['version'], 'features': flags, 'limits': plan['limits'],
@@ -107,6 +113,84 @@ def resolve(db, uid, now):
             'payment_required': False, 'payments_enabled': False, 'holds': holds,
             'grants': [dict(row) for row in grants], 'purchases': [dict(row) for row in purchases],
             'duplicate_purchase_warning': any(row['tier'] not in DISABLED_TIERS and row['state'] in ACTIVE and row['valid_until'] > now for row in purchases)}
+
+
+# Count only current verified adults with evidence of accepting an invitation.
+# The acceptance audit survives deletion of an already-used invitation.
+FAMILY_WITH_PARTNER = """EXISTS (SELECT 1 FROM memberships owner_member
+    WHERE owner_member.workspace_id=w.id AND owner_member.user_id=w.creator_id AND owner_member.active=1)
+    AND EXISTS (SELECT 1 FROM memberships partner
+    JOIN users account ON account.id=partner.user_id AND account.verified=1
+    LEFT JOIN account_state state ON state.user_id=partner.user_id
+    WHERE partner.workspace_id=w.id AND partner.user_id<>w.creator_id AND partner.active=1
+    AND partner.role IN ('parent','adult') AND partner.profile_id IS NULL
+    AND COALESCE(state.deleted_at,0)=0 AND COALESCE(state.disabled_until,0)<=?
+    AND NOT EXISTS (SELECT 1 FROM deletion_jobs d WHERE d.user_id=partner.user_id AND d.state='erasing')
+    AND (EXISTS (SELECT 1 FROM invitations i WHERE i.workspace_id=w.id AND i.used_by=partner.user_id
+                 AND i.role IN ('parent','adult'))
+         OR EXISTS (SELECT 1 FROM changes c WHERE c.workspace_id=w.id AND c.actor_id=partner.user_id
+                    AND c.kind='invite.accept')))"""
+
+def record_family_cutoff(db, prior, published, now):
+    """Called under the same ordered transaction as catalog publication and membership changes."""
+    if prior['sales_enabled'] or not published['sales_enabled']:
+        return
+    first = db.execute('INSERT INTO family_billing_cutoff(singleton,activated_at) VALUES(1,?) '
+                       'ON CONFLICT(singleton) DO NOTHING RETURNING singleton', (now,)).fetchone()
+    if first:
+        db.execute("INSERT INTO family_legacy_workspaces(workspace_id,cutoff) "
+                   "SELECT w.id,1 FROM workspaces w WHERE w.kind='family' AND w.dissolved=0 AND "
+                   + FAMILY_WITH_PARTNER, (now,))
+
+
+def family_legacy(db, uid, now):
+    marker = db.execute('SELECT activated_at FROM family_billing_cutoff WHERE singleton=1').fetchone()
+    rows = db.execute("SELECT w.id, g.workspace_id AS preserved, " + FAMILY_WITH_PARTNER + " AS qualifies "
+                      "FROM memberships m JOIN workspaces w ON w.id=m.workspace_id "
+                      "LEFT JOIN family_legacy_workspaces g ON g.workspace_id=w.id "
+                      "WHERE m.user_id=? AND m.active=1 AND w.kind='family' AND w.dissolved=0 ORDER BY w.id",
+                      (now,uid)).fetchall()
+    return {'activated_at': marker['activated_at'] if marker else None,
+            'workspaces': [{'workspace_id': row['id'], 'grandfathered': bool(row['preserved']),
+                            'qualifies_now': bool(row['preserved'] if marker else row['qualifies'])}
+                           for row in rows]}
+
+
+def resolve(db, uid, now):
+    access = _account_access(db, uid, now, catalog(db))
+    access['family_legacy'] = family_legacy(db, uid, now)
+    if any(space['grandfathered'] for space in access['family_legacy']['workspaces']):
+        access['features']['family_sync'] = True
+    return access
+
+
+def family_available(db, owner_id, workspace_id, now):
+    """Workspace access comes from that family's lasting grant or its current owner's plan."""
+    c = catalog(db)
+    if not family_billing_active(db, c):
+        return True
+    if workspace_id and db.execute('SELECT 1 FROM family_legacy_workspaces WHERE workspace_id=?',
+                                   (workspace_id,)).fetchone():
+        return True
+    return _account_access(db, owner_id, now, c)['features']['family_sync']
+
+
+def accessible_spaces(db, rows, now):
+    """Filter active membership rows during a paid phase, evaluating each sponsor only once."""
+    c = catalog(db)
+    if not family_billing_active(db, c):
+        return rows
+    sponsors = {}
+    visible = []
+    for row in rows:
+        if row['kind'] == 'family' and not row['legacy_workspace']:
+            owner = row['creator_id']
+            if owner not in sponsors:
+                sponsors[owner] = _account_access(db, owner, now, c)['features']['family_sync']
+            if not sponsors[owner]:
+                continue
+        visible.append(row)
+    return visible
 
 
 def grant(db, uid, tier, source, valid_until, reason, actor, now):

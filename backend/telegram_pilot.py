@@ -11,6 +11,7 @@ from .service import Failure, require, token_hash
 
 INVITE_SECONDS = 600
 MAX_ATTEMPTS = 5
+OPEN_APP_START = 'uladim_open'
 INVITE_TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
 CONFIRMATION = re.compile(r'[0-9]{8}')
 FINANCE_ACTION = re.compile(r'f_[A-Za-z0-9_-]{43}')
@@ -329,7 +330,7 @@ class TelegramPilot:
         parts = message.text.split(maxsplit=1)
         command = parts[0] if parts else ''
         argument = parts[1] if len(parts) == 2 else ''
-        if command == '/start' and argument:
+        if command == '/start' and argument and argument != OPEN_APP_START:
             return self._claim(db, message, argument, now)
         link = self._link_for_sender(db, message.sender)
         locale = link['locale'] if link else message.locale

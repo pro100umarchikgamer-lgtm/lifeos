@@ -351,7 +351,7 @@ class Poller:
             # The task receipt is durable even if the chat blocks the reply.
             log.warning('telegram_reply_unavailable')
             return
-        if reply.kind == 'code':
+        if reply.kind == 'code' or reply.help_connected:
             try:
                 self.api.call('setChatMenuButton', {'chat_id': reply.chat_id,
                                                    'menu_button': {'type': 'web_app', **launcher}})

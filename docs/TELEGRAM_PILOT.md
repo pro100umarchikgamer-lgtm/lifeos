@@ -72,6 +72,8 @@ Each verified launch can be exchanged once. The Mini App holds its short-lived c
 
 Telegram Web can frame only the Mini App document. A first visit without a linked account leads to the ordinary website for setup. Google account management and Google-only deletion reauthentication also use the ordinary site. A separate browser cookie jar may require its own sign-in.
 
+Older chat messages also contain plain `/app` links, which open the ordinary website. During the open beta, the website sign-in screen and a Mini App launch without usable Telegram proof offer “Open the Mini App in Telegram”. The link opens the bot via `start=uladim_open`. Start the bot if prompted, then tap its new Web App button. The bot also refreshes the chat menu for an active paired account. Opening a plain link never grants a Mini App session.
+
 | Real Web surface | Mini App behavior | Automated evidence |
 |---|---|---|
 | Login and account session | The paired account opens directly. CSRF, account status, device revocation and sensitive-action checks remain active. | Signed synthetic launches, alternate browser account, concurrent exchange, logout, expiry, unlink/relink and MFA lifecycle. |
@@ -118,6 +120,19 @@ For a private linking preview, set `TELEGRAM_LOGIN_PREVIEW_USER_ID` on the API
 to the canonical UUID of one verified ULADIM account. The selected account can
 link and unlink in **Profile → Security**. The public Telegram sign-in button
 and sign-in endpoints remain disabled until this preview setting is removed.
+
+To open ordinary website sign-in, keep the same OIDC client ID and secret on
+the API and clear `TELEGRAM_LOGIN_PREVIEW_USER_ID`. Existing links use that
+client ID and the Telegram subject in both modes. Keep these records in place.
+Unfinished preview authorizations expire and users can start the flow again.
+In BotFather, the registered redirect must exactly match the callback above
+and the signing algorithm must be RS256. The public account configuration
+then reports `telegram_login_enabled: true`. A linked user who has enabled
+two-factor authentication still completes their second factor before getting
+a website session. An unlinked user signs in by an existing method and enables
+Telegram under **Profile → Security**. Matching email or phone information
+does not link accounts. Restore the original preview UUID to restrict access
+again if the provider check fails.
 
 The server requests only `openid`, verifies the signed provider subject,
 consumes one-use state with PKCE and nonce, and checks that the original Web

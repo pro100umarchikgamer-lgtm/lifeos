@@ -58,7 +58,27 @@ export function createControlWorkbench(ctx) {
   try{const result=await api('users?'+new URLSearchParams(Object.entries({search:directoryState.search,before:directoryState.before,limit:'50'}).filter(([,value])=>value)));if(!root.isConnected)return;message.textContent=result.users.length?t('page_count',{count:result.users.length}):t('empty_users');for(const user of result.users){const row=el('section',undefined,'card cw-user-row');identity(row,user,true);button(row,t('open_account'),()=>staffUser(user.id));list.append(row);}const load=(before,history)=>users({search:directoryState.search,before,history});load.before=directoryState.before;pages(root,result.next_before,directoryState.history,load);}catch(error){if(root.isConnected){feedbackError(message,error);button(root,t('retry'),()=>users(directoryState));}}finally{root.removeAttribute('aria-busy');}
   return search;
  }
- async function decorateUser(user,session){
+ function accountAccess(accountPlan, family){
+  if(!family||!Array.isArray(family.workspaces)){app.append(accountPlan);return;}
+  const root=el('div',undefined,'cw-workbench cw-account-access');
+  const section=el('section',undefined,'card cw-card cw-family-access');
+  const heading=el('h2',t('family_title'));
+  heading.id='cw-family-access-title';section.setAttribute('aria-labelledby',heading.id);section.append(heading);
+  const fixed=family.activated_at!=null;
+  if(family.workspaces.length){
+   const list=el('ul',undefined,'cw-family-spaces');
+   for(const space of family.workspaces){
+    const state=fixed?(space.grandfathered?'permanent':'standard'):(space.qualifies_now?'eligible':'waiting');
+    const item=el('li');item.dataset.state=state;
+    add(item,el('strong',t('family_'+state)),el('code','ID '+space.workspace_id));list.append(item);
+   }
+   section.append(list);
+  }else section.append(el('p',t('family_empty'),'cw-family-empty'));
+  const policy=fixed?t('family_fixed',{date:new Date(family.activated_at*1000).toLocaleDateString(getLanguage())}):t('family_preview');
+  section.append(el('p',policy,'cw-family-policy'));
+  add(root,accountPlan,section);app.append(root);
+ }
+ function decorateUser(user,session){
   const root=el('section',undefined,'cw-workbench cw-account-summary');identity(root,user);const row=actions(root);button(row,t('back_users'),()=>users());if(session.permissions.some(value=>['users.recover','records.recover'].includes(value)))button(row,t('create_case'),()=>createCase({target:user}));if(session.permissions.some(value=>['users.recover','records.recover'].includes(value)))button(row,t('cases'),()=>cases({target_user_id:user.id}));app.append(root);
  }
  async function targetPicker(parent,onSelect,initial=null){
@@ -125,5 +145,5 @@ export function createControlWorkbench(ctx) {
  function flagEditor(key,value,draft={enabled:!!value.enabled,rollout:value.rollout,reason:''}){
   const root=begin(t(key),t(key+'_help')),form=el('form',undefined,'cw-editor');root.append(form);const label=el('label'),enabled=el('input');enabled.type='checkbox';enabled.checked=draft.enabled;label.append(enabled,el('span',t('enabled')));form.append(label);const feedback=status(form,reach(draft)),advanced=el('details');advanced.append(el('summary',t('advanced')));form.append(advanced);const rollout=input(advanced,'rollout',t('rollout'),'number',true);rollout.min='0';rollout.max='100';rollout.step='1';rollout.value=draft.rollout;advanced.append(el('p',t('rollout_help'),'small'));const reason=input(advanced,'reason',t('reason'),'text',true);reason.maxLength=500;reason.value=draft.reason;reason.addEventListener('invalid',()=>{advanced.open=true;});const row=actions(form),submit=el('button',t('preview'));submit.type='submit';row.append(submit);button(row,t('cancel'),()=>flags());const read=()=>({enabled:enabled.checked,rollout:Number(rollout.value),reason:reason.value.trim()});form.addEventListener('input',()=>{feedback.textContent=reach(read());});form.addEventListener('submit',async event=>{event.preventDefault();if(!form.reportValidity())return;pending(form,true);const draft=read();try{const proposal=await api('flags/preview',{name:key,...draft,revision:value.revision});const root=begin(t('check_change'),t(key));metadata(root,[[t('before'),value.configured===false?t('not_configured'):reach(value)],[t('after'),reach(proposal.preview)]]);root.append(el('p',t('proposal_help'),'notice'));const error=status(root),row=actions(root);button(row,t('commit'),async()=>{try{await api('flags/commit',{proposal_id:proposal.proposal_id,digest:proposal.digest});await flags();}catch(problem){feedbackError(error,problem);}},false);button(row,t('back_edit'),()=>flagEditor(key,value,draft));}catch(error){feedbackError(feedback,error);}finally{pending(form,false);}});
  }
- return {t,users,decorateUser,createCase,cases,caseDetail,recordRecovery,team,flags,enhanceSelect,choice};
+ return {t,users,accountAccess,decorateUser,createCase,cases,caseDetail,recordRecovery,team,flags,enhanceSelect,choice};
 }

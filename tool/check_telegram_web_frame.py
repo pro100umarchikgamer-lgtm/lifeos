@@ -8,6 +8,7 @@ from dataclasses import replace
 from html import escape
 import os
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
 
@@ -16,7 +17,9 @@ from playwright.sync_api import expect, sync_playwright
 
 from backend.production import Application
 from backend.telegram_pilot import TelegramPilot
+from backend.telegram_worker import Poller
 from tool.check_web_platform import fixture, login
+from tool.web_browser_navigation import open_tab
 
 TELEGRAM_WEB = 'https://web.telegram.org'
 LOOKALIKE = 'https://web.telegram.org.invalid'
@@ -79,22 +82,54 @@ def check_linked_launch(browser, evidence_dir):
             fixture(https=True) as (origin, backend, *_), \
             browser.new_context(ignore_https_errors=True, service_workers='block', locale='ru-RU',
                                 viewport={'width': 390, 'height': 844}) as context:
+        reopen_url = 'https://t.me/uladim_fixture_bot?start=uladim_open'
+        reopen_label = 'Открыть мини-приложение в Telegram'
+        context.route(reopen_url, lambda route: route.fulfill(body='Synthetic private bot chat'))
+        # Historic messages contained a plain website URL. The current typed
+        # Mini App URL can also be opened as a regular link without any proof.
+        plain = context.new_page()
+        plain.goto(origin + '/app')
+        expect(plain.locator('input[name=password]')).to_be_visible()
+        legacy_reopen = plain.get_by_role('link', name=reopen_label, exact=True)
+        expect(legacy_reopen).to_have_attribute('href', reopen_url)
+        with plain.expect_popup() as bot:
+            legacy_reopen.click()
+        expect(bot.value.locator('body')).to_have_text('Synthetic private bot chat')
+        bot.value.close()
+        plain.goto(origin + '/app?telegram=1')
+        expect(plain.get_by_role('link', name=reopen_label, exact=True)).to_have_attribute('href', reopen_url)
+        expect(plain.locator('input[name=password]')).to_have_count(0)
+        plain.close()
+
         site = context.new_page()
         login(site, origin)
         invite = customer_post(site, 'telegram/invite', {})
         assert invite['status'] == 200
         claim = parse_qs(urlsplit(invite['data']['link']).query)['start'][0]
         now = int(backend.clock())
-        reply = services['telegram'].process({'update_id': 1, 'message': {
-            'message_id': 1, 'date': now, 'text': '/start ' + claim,
-            'chat': {'type': 'private', 'id': SENDER},
-            'from': {'id': SENDER, 'is_bot': False, 'language_code': 'ru'}}})
+        def chat_command(number, text):
+            return services['telegram'].process({'update_id': number, 'message': {
+                'message_id': number, 'date': now, 'text': text,
+                'chat': {'type': 'private', 'id': SENDER},
+                'from': {'id': SENDER, 'is_bot': False, 'language_code': 'ru'}}})
+
+        reply = chat_command(1, '/start ' + claim)
         assert reply.kind == 'code'
         assert customer_post(site, 'telegram/confirm', {'code': reply.code}) == {
             'status': 200, 'data': {'state': 'linked'}}
 
+        sent = []
+        poller = Poller(SimpleNamespace(call=lambda *args: sent.append(args)), services['telegram'], lambda: None)
+        poller._send(chat_command(2, '/start ' + parse_qs(urlsplit(reopen_url).query)['start'][0]))
+        (send, payload), (set_menu, menu) = sent
+        assert (send, set_menu) == ('sendMessage', 'setChatMenuButton')
+        chat_button = payload['reply_markup']['inline_keyboard'][0][0]
+        assert menu == {'chat_id': SENDER, 'menu_button': {'type': 'web_app', **chat_button}}
+        home_url = chat_button['web_app']['url']
+        assert home_url == origin + '/app?telegram=1&lang=ru'
+
         def launch_url(sender, route=''):
-            return origin + '/app?telegram=1&lang=ru' + route + '#' + urlencode({
+            return home_url + route + '#' + urlencode({
                 'tgWebAppData': signed_launch(private_key, int(backend.clock()), sender),
                 'tgWebAppPlatform': 'webk', 'tgWebAppVersion': '8.0',
             })
@@ -107,7 +142,7 @@ def check_linked_launch(browser, evidence_dir):
         expect(other.locator('.nav')).to_have_count(0)
         expect(other.locator('input[name=password]')).to_have_count(0)
         pair_link = other.locator('a[href*="section=notifications"]').first
-        for width, height in ((320, 640), (390, 844)):
+        for width, height in ((320, 640), (390, 844), (820, 1024)):
             other.set_viewport_size({'width': width, 'height': height})
             expect(pair_link).to_be_in_viewport(ratio=1)
             assert pair_link.bounding_box()['height'] >= 44
@@ -117,7 +152,7 @@ def check_linked_launch(browser, evidence_dir):
                 other.screenshot(path=evidence_dir / f'telegram-unlinked-{width}.png', animations='disabled')
         other.close()
 
-        for width, height in ((320, 640), (390, 844)):
+        for width, height in ((320, 640), (390, 844), (820, 1024)):
             target = launch_url(SENDER)
             parent = TELEGRAM_WEB + '/k/'
             frame_page = open_iframe(context, parent, target)
@@ -125,12 +160,27 @@ def check_linked_launch(browser, evidence_dir):
             account_paths = []
             frame_page.on('request', lambda request: account_paths.append(urlsplit(request.url).path)
                           if '/account/api/' in request.url else None)
-            frame_page.goto(parent)
+            delayed = []
+            if width == 390:
+                pattern = '**/account/api/telegram-mini/session'
+                frame_page.route(pattern, lambda route: delayed.append(route))
+                with frame_page.expect_request(pattern):
+                    frame_page.goto(parent)
+            else:
+                frame_page.goto(parent)
             frame_page.locator('iframe').evaluate("""(el, size) => {
                 document.body.style.margin = '0'; Object.assign(el.style,
                     {width: size[0] + 'px', height: size[1] + 'px', border: '0', display: 'block'});
             }""", [width, height])
             frame = frame_page.frame_locator('iframe')
+            if width == 390:
+                expect(frame.locator('.boot-splash [role=status]')).to_have_text('Открываем ваш аккаунт…')
+                expect(frame.locator('input[name=password], .nav')).to_have_count(0)
+                assert len(delayed) == 1
+                if evidence_dir:
+                    frame_page.locator('iframe').screenshot(path=evidence_dir / 'telegram-launch-loading-390.png',
+                                                            animations='disabled')
+                delayed[0].continue_()
             expect(frame.get_by_role('heading', name='Сегодня', exact=True)).to_be_visible()
             assert account_paths.count('/account/api/telegram-mini/session') == 1
             assert '/account/api/login' not in account_paths
@@ -139,7 +189,7 @@ def check_linked_launch(browser, evidence_dir):
             if evidence_dir:
                 frame_page.locator('iframe').screenshot(path=evidence_dir / f'telegram-linked-{width}.png',
                                                         animations='disabled')
-            frame.locator('.nav').get_by_role('button', name='Задачи', exact=True).click()
+            open_tab(frame, 'Задачи')
             expect(frame.get_by_text('Подготовить план на неделю', exact=True).first).to_be_visible()
             frame_page.close()
 
@@ -150,6 +200,14 @@ def check_linked_launch(browser, evidence_dir):
             assert reused.value.json()['error'] == 'telegram_mini_replayed'
             expect(duplicate.locator('.nav')).to_have_count(0)
             duplicate.close()
+
+        # The native chat-menu button starts a fresh session too.
+        native = context.new_page()
+        native.add_init_script('window.TelegramWebviewProxy = {postEvent() {}}')
+        native.goto(launch_url(SENDER))
+        expect(native.get_by_role('heading', name='Сегодня', exact=True)).to_be_visible()
+        expect(native.locator('input[name=password]')).to_have_count(0)
+        native.close()
 
         def mini_session_status(frame_page, token):
             # A real same-origin request with exactly the credential issued to this synthetic launch.
@@ -251,7 +309,7 @@ def main():
                 expect(page.frame_locator('iframe').locator('#root')).to_have_count(0)
                 page.close()
         check_linked_launch(browser, args.linked_evidence_dir)
-        print(f'TELEGRAM_WEB_FRAME_PASS Chromium {browser.version} signed paired launches, sign-out, unlink, fallback and frame policies')
+        print(f'TELEGRAM_WEB_FRAME_PASS Chromium {browser.version} old link, typed chat/menu, first frame, paired launches, sign-out, unlink and frame policies')
         browser.close()
 
 

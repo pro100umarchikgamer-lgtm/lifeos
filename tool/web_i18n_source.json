@@ -10715,6 +10715,166 @@
         "ru": "Это обращение недоступно для этого аккаунта.",
         "en": "This case is unavailable for this account."
       }
+    },
+    "control_family_title": {
+      "values": {
+        "az": "Ailə girişi",
+        "de": "Familienzugang",
+        "en": "Family access",
+        "es": "Acceso familiar",
+        "fr": "Accès familial",
+        "hy": "Ընտանեկան հասանելիություն",
+        "it": "Accesso familiare",
+        "ka": "ოჯახური წვდომა",
+        "kk": "Отбасылық қолжетімділік",
+        "ky": "Үй-бүлөлүк жеткилик",
+        "pt": "Acesso familiar",
+        "ru": "Семейный доступ",
+        "tg": "Дастрасии оилавӣ",
+        "uk": "Сімейний доступ",
+        "uz-Cyrl": "Оилавий фойдаланиш",
+        "uz-Latn": "Oilaviy foydalanish"
+      }
+    },
+    "control_family_preview": {
+      "values": {
+        "az": "Hazırda hamı üçün pulsuzdur. Ailə məkanları Plus-a keçəndə, həmin tarixdə yaradıcısı və ən azı bir başqa yetkin tərəfdaşı üzv olan məkanlar həmişəlik pulsuz qalacaq.",
+        "de": "Derzeit für alle kostenlos. Beim Wechsel zu Plus bleiben Familienbereiche dauerhaft kostenlos, wenn an diesem Tag die Person, die den Bereich erstellt hat, und mindestens ein weiterer erwachsener Partner Mitglied sind.",
+        "en": "Free for everyone today. When family spaces move to Plus, access will remain permanently free for spaces whose creator and at least one other adult partner are members on that date.",
+        "es": "Ahora es gratis para todos. Al pasar a Plus, seguirán siendo gratuitos de forma permanente los espacios en los que, ese día, participen su creador y al menos otra persona adulta como pareja.",
+        "fr": "Actuellement gratuit pour tous. Lors du passage à Plus, les espaces dont le créateur et au moins un autre partenaire adulte seront membres à cette date resteront gratuits à vie.",
+        "hy": "Այժմ անվճար է բոլորի համար։ Plus-ին անցնելիս մշտապես անվճար կմնան այն ընտանեկան տարածքները, որոնց այդ օրը անդամ են ստեղծողը և առնվազն մեկ այլ չափահաս զուգընկեր։",
+        "it": "Ora è gratuito per tutti. Al passaggio a Plus resteranno gratuiti per sempre gli spazi in cui, in quella data, saranno presenti il creatore e almeno un altro partner adulto.",
+        "ka": "ამჟამად ყველასთვის უფასოა. Plus-ზე გადასვლისას მუდმივად უფასო დარჩება ის ოჯახური სივრცეები, რომელთა წევრებიც იმ დღეს არიან შემქმნელი და სულ მცირე ერთი სხვა სრულწლოვანი პარტნიორი.",
+        "kk": "Қазір барлығына тегін. Plus жоспарына көшкен күні отбасылық кеңістікте оны құрған адам және кемінде бір басқа кәмелетке толған серіктес мүше болса, кеңістік мерзімсіз тегін қалады.",
+        "ky": "Азыр баарына акысыз. Plus планына өткөн күнү мейкиндикти түзгөн адам жана кеминде дагы бир бойго жеткен өнөктөш мүчө болсо, ал үй-бүлөлүк мейкиндик мөөнөтсүз акысыз калат.",
+        "pt": "Atualmente é gratuito para todos. Na mudança para o Plus, continuarão gratuitos de forma permanente os espaços que, nessa data, tiverem como membros o criador e pelo menos mais um parceiro adulto.",
+        "ru": "Сейчас бесплатно для всех. После перехода на Plus доступ останется бесплатным бессрочно для семей, где на дату перехода будут создатель и хотя бы один присоединившийся взрослый партнёр.",
+        "tg": "Ҳоло барои ҳама ройгон аст. Ҳангоми гузариш ба Plus фазоҳои оилавие ҳамеша ройгон мемонанд, ки дар рӯзи гузариш созанда ва ҳадди ақал як шарики дигари болиғ узви онҳо бошанд.",
+        "uk": "Зараз безкоштовно для всіх. Після переходу на Plus доступ залишиться безкоштовним назавжди для сімей, у яких на дату переходу будуть творець простору й щонайменше один інший дорослий партнер.",
+        "uz-Cyrl": "Ҳозир ҳамма учун бепул. Plus тарифига ўтилган куни оилавий маконда уни яратган шахс ва камида яна бир вояга етган ҳамкор аъзо бўлса, макон доимий бепул бўлиб қолади.",
+        "uz-Latn": "Hozir hamma uchun bepul. Plus tarifiga o‘tilgan kuni oilaviy makonda uni yaratgan shaxs va kamida yana bir voyaga yetgan hamkor a’zo bo‘lsa, makon doimiy bepul bo‘lib qoladi."
+      }
+    },
+    "control_family_fixed": {
+      "values": {
+        "az": "Plus-a keçid zamanı ({date}) yaradıcısı və ən azı bir başqa yetkin tərəfdaşı üzv olan məkanlar həmişəlik pulsuz qaldı.",
+        "de": "Beim Wechsel zu Plus ({date}) blieben Familienbereiche dauerhaft kostenlos, wenn die Person, die den Bereich erstellt hatte, und mindestens ein weiterer erwachsener Partner Mitglied waren.",
+        "en": "At the transition to Plus ({date}), spaces with their creator and at least one other adult partner as members kept permanently free access.",
+        "es": "Al pasar a Plus ({date}), los espacios en los que participaban su creador y al menos otra persona adulta como pareja conservaron el acceso gratuito permanente.",
+        "fr": "Lors du passage à Plus ({date}), les espaces dont le créateur et au moins un autre partenaire adulte étaient membres ont conservé la gratuité à vie.",
+        "hy": "Plus-ին անցնելու օրը ({date}) ստեղծողն ու առնվազն մեկ այլ չափահաս զուգընկեր ունեցող տարածքներում հասանելիությունը մնացել է ընդմիշտ անվճար։",
+        "it": "Al passaggio a Plus ({date}), gli spazi di cui facevano parte il creatore e almeno un altro partner adulto hanno mantenuto l’accesso gratuito permanente.",
+        "ka": "Plus-ზე გადასვლისას ({date}) მუდმივად უფასო წვდომა შეუნარჩუნდათ სივრცეებს, რომლებშიც გაწევრებული იყვნენ შემქმნელი და სულ მცირე ერთი სხვა სრულწლოვანი პარტნიორი.",
+        "kk": "Plus жоспарына көшкен күні ({date}) оны құрған адам мен кемінде бір басқа кәмелетке толған серіктес мүше болған кеңістіктер мерзімсіз тегін қалды.",
+        "ky": "Plus планына өткөн күнү ({date}) мейкиндикти түзгөн адам жана кеминде дагы бир бойго жеткен өнөктөш мүчө болгон мейкиндиктер мөөнөтсүз акысыз калды.",
+        "pt": "Na mudança para o Plus ({date}), os espaços que tinham como membros o criador e pelo menos mais um parceiro adulto mantiveram o acesso gratuito permanente.",
+        "ru": "При переходе на Plus ({date}) бесплатный доступ бессрочно сохранили семьи, где были создатель и хотя бы один присоединившийся взрослый партнёр.",
+        "tg": "Ҳангоми гузариш ба Plus ({date}) фазоҳое, ки созанда ва ҳадди ақал як шарики дигари болиғ узви онҳо буданд, дастрасии ройгони бемӯҳлатро нигоҳ доштанд.",
+        "uk": "Під час переходу на Plus ({date}) сім’ї, у яких були творець простору й щонайменше один інший дорослий партнер, зберегли безкоштовний доступ назавжди.",
+        "uz-Cyrl": "Plus тарифига ўтилган куни ({date}) маконни яратган шахс ва камида яна бир вояга етган ҳамкор аъзо бўлган маконлар доимий бепул бўлиб қолди.",
+        "uz-Latn": "Plus tarifiga o‘tilgan kuni ({date}) makonni yaratgan shaxs va kamida yana bir voyaga yetgan hamkor a’zo bo‘lgan makonlar doimiy bepul bo‘lib qoldi."
+      }
+    },
+    "control_family_eligible": {
+      "values": {
+        "az": "Hazırda şərtə uyğundur",
+        "de": "Voraussetzung derzeit erfüllt",
+        "en": "Currently qualifies",
+        "es": "Cumple el requisito actualmente",
+        "fr": "Condition actuellement remplie",
+        "hy": "Պայմանը ներկայում կատարված է",
+        "it": "Requisito attualmente soddisfatto",
+        "ka": "პირობა ამჟამად შესრულებულია",
+        "kk": "Шарт қазір орындалған",
+        "ky": "Азыр шарт аткарылган",
+        "pt": "Cumpre o requisito atualmente",
+        "ru": "Условие сейчас выполнено",
+        "tg": "Шарт ҳоло иҷро шудааст",
+        "uk": "Умову зараз виконано",
+        "uz-Cyrl": "Шарт ҳозир бажарилган",
+        "uz-Latn": "Shart hozir bajarilgan"
+      }
+    },
+    "control_family_waiting": {
+      "values": {
+        "az": "Hələ şərtə uyğun deyil",
+        "de": "Voraussetzung noch nicht erfüllt",
+        "en": "Does not yet qualify",
+        "es": "Aún no cumple el requisito",
+        "fr": "Condition pas encore remplie",
+        "hy": "Պայմանը դեռ կատարված չէ",
+        "it": "Requisito non ancora soddisfatto",
+        "ka": "პირობა ჯერ არ არის შესრულებული",
+        "kk": "Шарт әзірге орындалмаған",
+        "ky": "Шарт азырынча аткарыла элек",
+        "pt": "Ainda não cumpre o requisito",
+        "ru": "Условие пока не выполнено",
+        "tg": "Шарт ҳанӯз иҷро нашудааст",
+        "uk": "Умову поки не виконано",
+        "uz-Cyrl": "Шарт ҳали бажарилмаган",
+        "uz-Latn": "Shart hali bajarilmagan"
+      }
+    },
+    "control_family_permanent": {
+      "values": {
+        "az": "Həmişəlik pulsuz",
+        "de": "Dauerhaft kostenlos",
+        "en": "Permanently free",
+        "es": "Gratis de forma permanente",
+        "fr": "Gratuit à vie",
+        "hy": "Մշտապես անվճար",
+        "it": "Gratuito per sempre",
+        "ka": "მუდმივად უფასო",
+        "kk": "Мерзімсіз тегін",
+        "ky": "Мөөнөтсүз акысыз",
+        "pt": "Gratuito de forma permanente",
+        "ru": "Бесплатно бессрочно",
+        "tg": "Ройгони бемӯҳлат",
+        "uk": "Безкоштовно безстроково",
+        "uz-Cyrl": "Доимий бепул",
+        "uz-Latn": "Doimiy bepul"
+      }
+    },
+    "control_family_standard": {
+      "values": {
+        "az": "Plus şərtləri tətbiq olunur",
+        "de": "Plus-Konditionen gelten",
+        "en": "Standard Plus terms apply",
+        "es": "Se aplican las condiciones de Plus",
+        "fr": "Conditions Plus applicables",
+        "hy": "Կիրառվում են Plus-ի պայմանները",
+        "it": "Si applicano le condizioni di Plus",
+        "ka": "მოქმედებს Plus-ის პირობები",
+        "kk": "Plus шарттары қолданылады",
+        "ky": "Plus шарттары колдонулат",
+        "pt": "Aplicam-se as condições do Plus",
+        "ru": "Действуют условия Plus",
+        "tg": "Шартҳои Plus амал мекунанд",
+        "uk": "Діють умови Plus",
+        "uz-Cyrl": "Plus шартлари амал қилади",
+        "uz-Latn": "Plus shartlari amal qiladi"
+      }
+    },
+    "control_family_empty": {
+      "values": {
+        "az": "Bu hesabda aktiv ailə məkanı yoxdur.",
+        "de": "Dieses Konto hat keine aktiven Familienbereiche.",
+        "en": "This account has no active family spaces.",
+        "es": "Esta cuenta no tiene espacios familiares activos.",
+        "fr": "Ce compte ne possède aucun espace familial actif.",
+        "hy": "Այս հաշիվը չունի ակտիվ ընտանեկան տարածքներ։",
+        "it": "Questo account non ha spazi familiari attivi.",
+        "ka": "ამ ანგარიშს აქტიური ოჯახური სივრცეები არ აქვს.",
+        "kk": "Бұл аккаунтта белсенді отбасылық кеңістік жоқ.",
+        "ky": "Бул аккаунтта активдүү үй-бүлөлүк мейкиндик жок.",
+        "pt": "Esta conta não tem espaços familiares ativos.",
+        "ru": "В этом аккаунте нет активных семейных пространств.",
+        "tg": "Ин ҳисоб фазои фаъоли оилавӣ надорад.",
+        "uk": "У цьому обліковому записі немає активних сімейних просторів.",
+        "uz-Cyrl": "Бу ҳисобда фаол оилавий маконлар йўқ.",
+        "uz-Latn": "Bu hisobda faol oilaviy makonlar yo‘q."
+      }
     }
   },
   "groups": {
@@ -13312,7 +13472,15 @@
     "web_feedback_case_choose",
     "web_feedback_cases",
     "web_feedback_cases_empty",
-    "web_feedback_case_unavailable"
+    "web_feedback_case_unavailable",
+    "control_family_title",
+    "control_family_preview",
+    "control_family_fixed",
+    "control_family_eligible",
+    "control_family_waiting",
+    "control_family_permanent",
+    "control_family_standard",
+    "control_family_empty"
   ],
   "occurrences": [
     {

@@ -130,6 +130,12 @@ class PublicWebMetadataTests(unittest.TestCase):
         self.assertIn('data-telegram-bot="ULADIMFixtureBot"', raw)
         self.assertNotIn('data-telegram-bot=', self.request('/docs')[2])
         self.assertNotIn('data-telegram-bot=', self.request('/app?telegram=1')[2])
+        self.assertNotIn('data-telegram-reopen=', self.request('/app')[2])
+        self.app.web.settings = replace(self.app.web.settings, telegram_pilot_audience='open')
+        for path in ('/app', '/app?telegram=1'):
+            _, headers, raw = self.request(path)
+            self.assertIn('data-telegram-reopen="https://t.me/ULADIMFixtureBot?start=uladim_open"', raw)
+            self.assertEqual(headers['Cache-Control'], 'no-store')
 
     def test_sitemap_points_to_only_canonical_public_pages(self):
         status, headers, raw = self.request('/sitemap.xml')

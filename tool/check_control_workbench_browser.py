@@ -66,6 +66,19 @@ def main():
   assert page.locator('main script').count()==0
   page.get_by_role('button',name='Следующая страница',exact=True).click();expect(page.get_by_text('contact@example.test',exact=True)).to_be_visible();checks.append('directory_loads_by_default_and_pages_without_html_injection')
   page.get_by_label('Имя, почта или ID',exact=True).fill('Наталья');page.get_by_role('button',name='Найти',exact=True).click();expect(page.get_by_text('original@example.test',exact=True)).to_be_visible();expect(page.get_by_text('contact@example.test',exact=True)).to_have_count(0);checks.append('unicode_search_replaces_previous_results')
+  held['path']='user'
+  open_account=page.get_by_role('button',name='Открыть аккаунт',exact=True)
+  prior_button=open_account.element_handle()
+  with page.expect_request(lambda request:urlsplit(request.url).path=='/control/api/user'):
+   open_account.click()
+  choose_control_section(page,'dashboard')
+  overview=page.get_by_role('heading',name='Обзор сервиса',exact=True)
+  expect(overview).to_be_visible()
+  held['route'].fulfill(json=held['data']);held.clear()
+  page.wait_for_function('(button)=>!button.disabled',arg=prior_button)
+  expect(overview).to_be_visible()
+  expect(page.get_by_role('button',name='Раздел Control',exact=True)).to_be_visible()
+  checks.append('late_account_response_preserves_the_selected_section')
   choose_control_section(page,'support');page.get_by_role('button',name='Открыть обращение',exact=True).click();page.get_by_role('button',name='Создать дело восстановления',exact=True).click()
   expect(page.get_by_role('button',name='Создать дело',exact=True)).to_be_disabled();page.get_by_label('Имя, почта или ID',exact=True).fill('original');page.get_by_role('button',name='Найти',exact=True).click();page.get_by_role('button',name='Выбрать аккаунт',exact=True).click()
   page.get_by_label('Причина для журнала аудита',exact=True).fill('Контакт из другого аккаунта; выбран оригинал');fail_next['recovery-cases']='revision_conflict';page.get_by_role('button',name='Создать дело',exact=True).click();expect(page.locator('main')).to_contain_text('Данные изменились');expect(page.get_by_label('Причина для журнала аудита',exact=True)).to_have_value('Контакт из другого аккаунта; выбран оригинал');expect(page.get_by_role('button',name='Создать дело',exact=True)).to_be_enabled();held['path']='recovery-cases';page.get_by_role('button',name='Создать дело',exact=True).click();expect(page.get_by_role('button',name='Создать дело',exact=True)).to_be_disabled();held.pop('path');held['route'].fulfill(json=held['data']);checks.append('failed_and_pending_case_writes_preserve_reason_and_disable_duplicates');expect(page.get_by_role('heading',name='Дело восстановления',exact=True)).to_be_visible()

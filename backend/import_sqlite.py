@@ -23,7 +23,8 @@ OPTIONAL_TABLES |= {'public_page_revisions', 'public_page_states', 'public_page_
 TELEGRAM_TABLES={'telegram_pilot_links','telegram_pilot_invites','telegram_pilot_receipts','telegram_login_identities',
                  'telegram_finance_settings','telegram_finance_drafts',
                  'notification_channel_routes','telegram_alert_consents','telegram_alert_queue','telegram_mini_launches'}
-OPTIONAL_TABLES |= TELEGRAM_TABLES
+FAMILY_BILLING_TABLES = {'family_billing_cutoff', 'family_legacy_workspaces'}
+OPTIONAL_TABLES |= TELEGRAM_TABLES | FAMILY_BILLING_TABLES
 
 def import_server(backend,source,apply=False):
     path=Path(source).resolve()
@@ -35,6 +36,8 @@ def import_server(backend,source,apply=False):
         if old.execute('PRAGMA foreign_key_check').fetchone():raise ValueError('Source foreign-key integrity check failed')
         if any(old.execute('SELECT 1 FROM '+name+' LIMIT 1').fetchone() for name in TELEGRAM_TABLES & names):
             raise ValueError('Disconnect and clear Telegram pilot metadata before importing a development database')
+        if any(old.execute('SELECT 1 FROM '+name+' LIMIT 1').fetchone() for name in FAMILY_BILLING_TABLES & names):
+            raise ValueError('Production family access decisions cannot be imported from a development database')
         counts={name:old.execute('SELECT COUNT(*) FROM '+name).fetchone()[0] if name in names else 0 for name in TABLES}
         if not apply:return counts
         with backend.transaction() as db:

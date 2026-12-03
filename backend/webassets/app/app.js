@@ -17,6 +17,21 @@ const TELEGRAM_ENTRY_COPY={
  'uz-Cyrl':{pair:'Telegram’ни ULADIM билан уланг',steps:'ULADIM созламаларидаги Telegram бўлимида ҳавола яратинг. Чатдаги кодни сайтда киритинг, кейин мини-иловани қайта очинг.',settings:'ULADIM созламаларини очиш',reopen:'ULADIM’ни ботдан қайта очинг',fresh:'Бу ойнани ёпинг ва бот чатидаги мини-илова тугмасини яна босинг. Telegram янги сеансда ҳисобингизни тасдиқлайди.',back:'Чатга қайтиш',load:'ULADIM юкланмади',retry:'Интернет алоқасини текширинг ва қайта уриниб кўринг.',linkEffect:'Кодни тасдиқлаганингиздан сўнг мини-илова ҳисобингизни паролсиз очади.',push:'Қурилмада браузер билдиришномаларини олиш учун бу созламаларни браузерда очинг.'}
 };
 function telegramEntryCopy(){return TELEGRAM_ENTRY_COPY[state.lang]||TELEGRAM_ENTRY_COPY.en;}
+const TELEGRAM_REOPEN_COPY={
+ ru:['Открыть мини-приложение в Telegram','В чате нажмите «Запустить», если Telegram предложит это, а затем «Открыть Уладим».','Открываем ваш аккаунт…'],
+ en:['Open the Mini App in Telegram','In the chat, tap Start if prompted, then tap Open ULADIM.','Opening your account…'],
+ 'uz-Latn':['Telegramda mini-ilovani ochish','Chatda so‘ralsa, «Boshlash»ni, keyin «ULADIMni ochish»ni bosing.','Hisobingiz ochilmoqda…'],
+ 'uz-Cyrl':['Telegram’да мини-иловани очиш','Чатда сўралса, «Бошлаш»ни, кейин «ULADIM’ни очиш»ни босинг.','Ҳисобингиз очилмоқда…']
+};
+function telegramReopenCopy(){return TELEGRAM_REOPEN_COPY[state.lang]||TELEGRAM_REOPEN_COPY.en;}
+function telegramReopenLink(){
+ const destination=document.documentElement.dataset.telegramReopen;
+ if(!destination)return null;
+ const link=anchor(telegramReopenCopy()[0],destination);
+ link.target='_blank';link.rel='noopener noreferrer';
+ link.addEventListener('click',event=>{if(telegramShell?.openBotInvite(new URL(destination)))event.preventDefault();});
+ return link;
+}
 const TELEGRAM_SHELL_COPY={
  ru:{browser:'Открыть в браузере',google:'Войти через Google в браузере',googleLink:'Подключить Google в браузере',telegramLink:'Подключить вход в браузере',unlinkHint:'Отключение завершит все сеансы ULADIM. Войдите снова с паролем. Если был подключён чат с ботом, подключите его заново.',hint:'Если Telegram не открывает файл, перейдите в Safari или другой браузер. Там может потребоваться вход.'},
  en:{browser:'Open in browser',google:'Sign in with Google in your browser',googleLink:'Connect Google in your browser',telegramLink:'Connect sign-in in your browser',unlinkHint:'Disconnecting signs you out of all ULADIM sessions. Sign in again with your password. If you connected the bot chat, reconnect it afterwards.',hint:'If Telegram cannot open a file, switch to Safari or another browser. You may need to sign in there.'},
@@ -96,22 +111,27 @@ function telegramWebHandoff(){
  link.target='_blank';link.rel='noopener noreferrer';
  const panel=E('section',undefined,'telegram-entry-panel');
  append(panel,E('h1','ULADIM'),E('p',hint),link);
+ const reopen=telegramReopenLink();
+ if(reopen)append(panel,E('p',telegramReopenCopy()[1],'small'),reopen);
  root.replaceChildren(append(E('main',undefined,'telegram-entry'),panel));
 }
 function telegramEntry(reason,retry){
  delete document.body.dataset.referenceLayout;
  const copy=telegramEntryCopy(),unlinked=reason==='telegram_mini_unlinked';
+ const reopen=!retry&&!unlinked&&telegramReopenLink();
  const panel=E('section',undefined,'telegram-entry-panel');
  const title=E('h1',retry?copy.load:unlinked?copy.pair:copy.reopen);
- append(panel,title,E('p',retry?copy.retry:unlinked?copy.steps:copy.fresh));
+ append(panel,title,E('p',retry?copy.retry:unlinked?copy.steps:reopen?telegramReopenCopy()[1]:copy.fresh));
  if(retry)panel.append(button(t('retry'),retry,'primary'));
  else if(unlinked){
   const link=anchor(copy.settings,telegramShell.url('pair',state.lang));
   link.target='_blank';link.rel='noopener noreferrer';
   if(telegramShell.native)link.addEventListener('click',event=>{event.preventDefault();telegramShell.open('pair',state.lang);});
   panel.append(link);
- }else if(telegramShell.native||telegramShell.framed){
-  panel.append(button(copy.back,()=>telegramShell.close(),'primary'));
+ }else{
+  if(reopen)panel.append(reopen);
+  if(telegramShell.native||telegramShell.framed)panel.append(button(copy.back,()=>telegramShell.close(),reopen?'secondary':'primary'));
+  else if(reopen)panel.append(telegramBrowser('app'));
  }
  root.replaceChildren(append(E('main',undefined,'telegram-entry'),panel));
 }
@@ -794,6 +814,8 @@ function login(emailHint=''){
  if(telegramShell)m.append(telegramBrowser('app'));
  const actions=E('div',undefined,'focus-login-links');
  append(actions,button(t('family_register'),signup),button(t('family_recovery'),recover));
+ const reopen=telegramReopenLink();
+ if(reopen){reopen.classList.add('secondary');actions.append(reopen);}
  m.append(actions);
  const locale=E('div',undefined,'focus-login-language');
  language(locale);
@@ -3037,11 +3059,15 @@ telegramShell?.start(()=>{
    if(useHint)preferences();
   }
   await globalThis.UladimI18n.load(packs);globalThis.UladimI18n.setLanguage(state.lang);window.UladimReferrals?.configureCopies(packs);applyTheme();
-  if(telegramShell?.signedLaunch){await startTelegramSession();return;}
+  if(telegramShell?.signedLaunch){
+   const status=root.querySelector('.boot-splash [role=status]');
+   if(status)status.textContent=telegramReopenCopy()[2];
+   await startTelegramSession();return;
+  }
   // Without Telegram proof, a cross-site frame cannot use the ordinary Strict cookie.
   if(telegramWebFrame){telegramWebHandoff();return;}
-  const config=await loadAccountConfig();
-  if(config.telegram_mini_enabled===true&&telegramShell?.native){telegramEntry('reopen');return;}
+  if(telegramShell&&document.documentElement.dataset.telegramReopen){telegramEntry('reopen');return;}
+  await loadAccountConfig();
   if(telegramShell?.suppliedLaunch){login();return;}
   try{
    const callback=new URLSearchParams(location.search);

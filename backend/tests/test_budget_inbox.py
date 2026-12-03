@@ -94,6 +94,36 @@ class BudgetInboxScenarios(InboxScenarios):
         self.assertEqual(value['budget_evaluation']['state'], 'skipped_limit')
         self.assertEqual(value['notifications'], [])
 
+    def test_paid_budget_limits_include_only_the_eligible_workspace(self):
+        from backend.entitlements import catalog, record_family_cutoff
+        from backend.service import canonical
+
+        kept, empty = uid(), uid()
+        for wid in (kept, empty):
+            self.backend.family(self.first, {'id':uid(), 'action':'workspace.create',
+                'workspace_id':wid, 'kind':'family', 'name':'Fixture budget family'})
+        invite = self.backend.family(self.first, {'id':uid(), 'action':'invite.create', 'workspace_id':kept,
+            'email':self.second['email'], 'role':'adult', 'profile_id':None})
+        self.backend.accept(self.second, {'id':uid(), 'invitation':invite['invitation']})
+        with self.backend.transaction() as db:
+            old = catalog(db)
+            future = {**old, 'sales_enabled': True, 'version': old['version'] + 1}
+            future['tiers']['Free']['features'].remove('family_sync')
+            record_family_cutoff(db, old, future, self.now)
+            db.execute('INSERT INTO plan_catalog VALUES(?,?,?,?)',
+                       (future['version'], canonical(future), self.now, 'future-catalog-fixture'))
+        self.budget(kept)
+        self.expense(kept, 799)
+        self.budget(empty)
+        self.budget(empty)
+        self.expense(empty, 99999)
+        self.settings({'budget_enabled': True})
+        with patch('backend.budget_inbox.MAX_BUDGETS', 1), patch('backend.budget_inbox.MAX_EXPENSES', 1):
+            value = self.customer()[1]
+        self.assertEqual(value['budget_evaluation']['state'], 'evaluated')
+        self.assertEqual(len(value['notifications']), 1)
+        self.assertIn('50%', value['notifications'][0]['body'])
+
     def test_budget_revoked_workspace_does_not_generate_new_private_progress(self):
         wid = self.workspace()
         self.budget(wid)

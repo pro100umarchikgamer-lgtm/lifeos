@@ -2,6 +2,7 @@
 import base64
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
+from pathlib import Path
 import json
 import unittest
 from unittest.mock import patch
@@ -76,6 +77,29 @@ class MiniScenarios(fixture.PilotFixture):
         self.assertEqual(self.request(self.other, 'session')[1]['user_id'], self.other['id'])
         self.assertEqual(self.exchange(self.proof())[0], 409)
         self.assertEqual(self.exchange(self.proof(query_id='reopened'))[0], 200)
+
+    def test_existing_chat_pairing_survives_launch_receipts_upgrade(self):
+        self.link()
+        # Recreate a pre-033 schema in this isolated fixture. Pairing itself
+        # was already possible and is unchanged by adding launch receipts.
+        postgres = hasattr(self.backend, 'migrate')
+        with self.backend.transaction() as db:
+            db.execute('DROP TABLE telegram_mini_launches')
+            if postgres:
+                db.execute("DELETE FROM schema_migrations WHERE version='033_telegram_mini_sessions.sql'")
+        if postgres:
+            self.backend.migrate()
+        else:
+            upgrade = Path(__file__).resolve().parents[1] / 'migrations' / '033_telegram_mini_sessions.sql'
+            with self.backend.connect() as db:
+                db.executescript(upgrade.read_text())
+        self.web = Web(self.backend, self.settings)
+        self.assertEqual(self.request(self.owner)[1], {'state': 'linked'})
+        for query in ('first-after-upgrade', 'next-after-upgrade'):
+            status, launch, _ = self.exchange(self.proof(query_id=query))
+            self.assertEqual(status, 200, launch)
+            status, session, _ = self.api('session', credential=launch['session_token'])
+            self.assertEqual((status,session['user_id']), (200,self.owner['id']))
 
     def test_invalid_unpaired_expired_other_bot_and_modified_proof_do_not_create_authority(self):
         raw = self.proof()

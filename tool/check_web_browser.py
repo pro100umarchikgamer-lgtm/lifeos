@@ -8,6 +8,7 @@ import json
 import os
 import tempfile
 import threading
+import uuid
 from pathlib import Path
 from wsgiref.simple_server import make_server, WSGIRequestHandler
 from cryptography.fernet import Fernet
@@ -41,6 +42,77 @@ def check_header_layout(page):
     page.set_viewport_size({'width':390,'height':844})
 
 
+
+def check_family_access(page, backend, creator, partner):
+    from backend.entitlements import record_family_cutoff
+    from backend.control import StaffPrincipal
+    from backend.service import Failure
+
+    family = page.get_by_role('region', name='Семейный доступ')
+    expect(family).to_contain_text('нет активных семейных пространств')
+    def operation(workspace, action, **fields):
+        return backend.family(creator, {'id':str(uuid.uuid4()), 'workspace_id':workspace,
+                                       'action':action, **fields})
+
+    def reopen():
+        choose_control_section(page, 'users')
+        page.get_by_label('Имя, почта или ID',exact=True).fill(creator['email'])
+        page.get_by_role('button',name='Найти',exact=True).click()
+        page.locator('.cw-user-row').filter(has_text=creator['email']).get_by_role('button',name='Открыть аккаунт').click()
+        expect(family).to_be_visible()
+
+    accepted, pending = str(uuid.uuid4()), str(uuid.uuid4())
+    for wid in (accepted, pending):
+        operation(wid, 'workspace.create', kind='family', name='Hidden family name')
+        invitation=operation(wid, 'invite.create', role='adult', email=partner['email'])
+        if wid == accepted:
+            backend.accept(partner, {'id':str(uuid.uuid4()), 'invitation':invitation['invitation']})
+    control = Control(backend)
+    for role in ('owner','admin','billing_manager'):
+        staff = StaffPrincipal('fixture', partner['id'], (role,))
+        projection = control.user(staff, creator['id'])['entitlements']['family_legacy']
+        assert {s['workspace_id'] for s in projection['workspaces']} == {accepted, pending}
+        partner_projection = control.user(staff, partner['id'])['entitlements']['family_legacy']
+        assert partner_projection['workspaces'] == []
+    for role, denied in (('support',()),('moderator',()),('owner',('plans.grant',))):
+        staff = StaffPrincipal('fixture', partner['id'], (role,), denied)
+        assert 'family_legacy' not in control.user(staff, creator['id'])['entitlements']
+    assert all(set(s) == {'workspace_id','grandfathered','qualifies_now'} for s in projection['workspaces'])
+    for staff in (StaffPrincipal('fixture', partner['id'], ('auditor',)),
+                  StaffPrincipal('fixture', partner['id'], ('support',), ('users.read',))):
+        try:
+            control.user(staff, creator['id'])
+        except Failure as err:
+            assert err.code == 'staff_forbidden'
+        else:
+            raise AssertionError('Account read permission is required for family status')
+
+    reopen()
+    expect(family.locator('li').filter(has_text=accepted)).to_contain_text('Условие сейчас выполнено')
+    expect(family.locator('li').filter(has_text=pending)).to_contain_text('Условие пока не выполнено')
+    expect(family).not_to_contain_text('Hidden family name')
+    expect(family).not_to_contain_text(partner['email'])
+    expect(family.get_by_role('button')).to_have_count(0)
+    for width,height in ((320,640),(390,844),(820,1000)):
+        page.set_viewport_size({'width':width,'height':height})
+        family.evaluate("element=>element.scrollIntoView({block:'center'})")
+        assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        assert family.evaluate('node=>node.scrollWidth<=node.clientWidth')
+        page.screenshot(path=str(OUT/f'family-preview-{width}.png'))
+    # Simulate the future catalog transition only in the disposable fixture.
+    cutoff = int(backend.clock())
+    with backend.transaction() as db:
+        record_family_cutoff(db, {'sales_enabled':False}, {'sales_enabled':True}, cutoff)
+    backend.family(partner, {'id':str(uuid.uuid4()), 'workspace_id':accepted, 'action':'workspace.leave','revision':1})
+    reopen()
+    expect(family.locator('li').filter(has_text=accepted)).to_contain_text('Бесплатно бессрочно')
+    expect(family.locator('li').filter(has_text=pending)).to_contain_text('Действуют условия Plus')
+    date = page.evaluate("stamp=>new Date(stamp*1000).toLocaleDateString('ru')", cutoff)
+    expect(family.locator('.cw-family-policy')).to_contain_text(date)
+    page.set_viewport_size({'width':390,'height':844})
+    family.evaluate("node=>node.scrollIntoView({block:'center'})")
+    page.screenshot(path=str(OUT/'family-future-fixture-390.png'))
+
 def main():
     OUT.mkdir(exist_ok=True)
     with tempfile.TemporaryDirectory() as folder:
@@ -48,8 +120,10 @@ def main():
         backend=Backend(Path(folder)/'synthetic.db',deliver=lambda e,c:mail.update({e:c}))
         backend.cipher=Fernet(Fernet.generate_key())
         with backend.connect() as db:db.execute('CREATE TABLE http_limits(key TEXT PRIMARY KEY,count BIGINT NOT NULL,until_at BIGINT NOT NULL)')
+        people = {}
         for email in ('owner@example.test','tester@example.test'):
             session=backend.register(email,PASSWORD);actor=backend.authenticate(session['token']);backend.verify(actor,mail[email])
+            people[email] = backend.authenticate(session['token'])
         control=Control(backend);enrollment=control.bootstrap('owner@example.test')
         settings=Settings.load({'DATABASE_URL':'postgresql://example/db','EMAIL_QUEUE_KEY':Fernet.generate_key().decode(),'RATE_LIMIT_KEY':'synthetic-browser-rate-key-'+'x'*32,'SMTP_HOST':'127.0.0.1','SMTP_TLS':'none','EMAIL_FROM':'fixture@example.test'})
         server=make_server('127.0.0.1',0,lambda e,s:[],handler_class=Quiet)
@@ -155,6 +229,7 @@ def main():
                         expect(page.get_by_role('heading',name='Plus · Отозван',exact=True)).to_be_visible()
                         assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
                         page.screenshot(path=str(OUT/'control_user_revoked_light.png'),full_page=True)
+                        check_family_access(page,backend,people['tester@example.test'],people['owner@example.test'])
                     assert not errors,errors
                     context.close()
                 browser.close()

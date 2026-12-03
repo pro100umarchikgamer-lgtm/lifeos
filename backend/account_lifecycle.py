@@ -178,7 +178,7 @@ class AccountLifecycle:
         self.backend.reserve_reauth(actor)
         with self.backend.transaction() as db:
             self._reauthenticate(db, actor, password, reauth_token, code)
-            space = self.backend._workspace(db, actor, wid)
+            space = self.backend._workspace(db, actor, wid, allow_exit=True)
             require(space['kind'] == 'family' and space['creator_id'] == actor['id'], 'creator_only', 403)
             self.backend._revision(space, revision)
             # Identical to workspace.dissolve: explicitly close access for every

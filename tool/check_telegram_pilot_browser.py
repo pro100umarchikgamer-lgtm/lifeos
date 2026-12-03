@@ -39,6 +39,25 @@ NATIVE = """(() => {
 })()"""
 
 
+
+# WebKit may report fixed viewport edges in 1/64 CSS-pixel steps. Allow
+# subpixel alignment while separately checking the usable hit area.
+EDGE_TOLERANCE = 0.5
+
+
+def assert_button_reachable(button, *, top, bottom, minimum_height=44):
+    expect(button).to_be_enabled()
+    bounds = button.bounding_box()
+    assert bounds and bounds['height'] >= minimum_height, bounds
+    assert bounds['y'] >= top - EDGE_TOLERANCE, bounds
+    assert bounds['y'] + bounds['height'] <= bottom + EDGE_TOLERANCE, bounds
+    assert button.evaluate("""node=>{
+      const box=node.getBoundingClientRect();
+      return [.25,.5,.75].every(fraction=>node.contains(document.elementFromPoint(
+          box.left+box.width*fraction,box.top+box.height/2)));
+    }"""), bounds
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--engine', choices=('chromium', 'webkit'), default='chromium')
@@ -233,7 +252,7 @@ def main():
         workspace_picker=sidebar.locator('.reference-workspace .field-menu-trigger')
         head,nav=page.locator('#root>header').bounding_box(),sidebar.bounding_box()
         assert head['y']>=29 and workspace_picker.bounding_box()['y']>=29,(head,nav)
-        assert nav['y']+nav['height']==844,nav
+        assert abs(nav['y'] + nav['height'] - 844) <= EDGE_TOLERANCE, nav
         current_tab=sidebar.locator('button[aria-current=page]').bounding_box()
         assert current_tab['y']+current_tab['height']<=844-24,current_tab
         assert page.evaluate("document.elementFromPoint(innerWidth/2,innerHeight-2).closest('.reference-sidebar') !== null")
@@ -242,10 +261,9 @@ def main():
         # Telegram may expose a compact area while innerHeight remains full-screen.
         native_event('viewport_changed',{'height':622,'is_state_stable':True})
         nav=sidebar.bounding_box()
-        assert nav['y']+nav['height']==622,nav
+        assert abs(nav['y'] + nav['height'] - 622) <= EDGE_TOLERANCE, nav
         for tab in sidebar.locator('.reference-nav-item:visible').all():
-            target=tab.bounding_box()
-            assert target['height']>=44 and target['y']+target['height']<=622-24,target
+            assert_button_reachable(tab, top=29, bottom=622-24)
         evidence(page,'05-mini-navigation-compact')
 
         page.set_viewport_size({'width':820,'height':1024})
@@ -258,7 +276,8 @@ def main():
         native_event('viewport_changed',{'height':622,'is_state_stable':True})
         sidebar.locator('.reference-identity').scroll_into_view_if_needed()
         nav,identity=sidebar.bounding_box(),sidebar.locator('.reference-identity').bounding_box()
-        assert nav['y']+nav['height']==622 and 0<=identity['y']<=622-identity['height'],(nav,identity)
+        assert abs(nav['y'] + nav['height'] - 622) <= EDGE_TOLERANCE, nav
+        assert 0 <= identity['y'] <= 622 - identity['height'], identity
         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
         page.set_viewport_size({'width':390,'height':844})
         native_event('safe_area_changed',{'top':22,'bottom':20,'left':0,'right':0})
@@ -284,14 +303,23 @@ def main():
         native_event('viewport_changed',{'height':420})
         expect(page.locator('html')).to_have_attribute('data-telegram-keyboard','true')
         bounds=editor.bounding_box()
-        assert bounds['y']>=27+29+8 and bounds['y']+bounds['height']<=27+420-24-8,bounds
+        keyboard_top, keyboard_bottom = 27 + 29 + 8, 27 + 420 - 24 - 8
+        assert bounds['y'] >= keyboard_top - EDGE_TOLERANCE, bounds
+        assert bounds['y'] + bounds['height'] <= keyboard_bottom + EDGE_TOLERANCE, bounds
+        for action in editor.locator('.editor-actions button:visible').all():
+            assert_button_reachable(action, top=keyboard_top, bottom=keyboard_bottom)
+        evidence(page,'06-task-editor-keyboard')
         focused=field.bounding_box()
         assert focused['y']>=bounds['y'] and focused['y']+focused['height']<=27+420,focused
         assert events('web_app_setup_closing_behavior')[-1]=={'need_confirmation':True}
         native_event('back_button_pressed')
-        expect(editor.get_by_role('button',name='Продолжить редактирование',exact=True)).to_be_visible()
+        keep = editor.get_by_role('button',name='Продолжить редактирование',exact=True)
+        discard = editor.get_by_role('button',name='Не сохранять',exact=True)
+        expect(keep).to_be_visible()
+        for action in (keep, discard):
+            assert_button_reachable(action, top=keyboard_top, bottom=keyboard_bottom)
         expect(field).to_have_value('Синтетический черновик')
-        editor.get_by_role('button',name='Не сохранять',exact=True).click()
+        discard.click()
         expect(editor).to_have_count(0)
         page.evaluate("()=>{window.syntheticHeight=0;delete visualViewport.offsetTop;visualViewport.dispatchEvent(new Event('resize'));}")
         native_event('viewport_changed',{'height':844,'is_state_stable':True})

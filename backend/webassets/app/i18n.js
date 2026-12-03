@@ -63,7 +63,8 @@
   if(nextPacks&&typeof nextPacks==='object')packs=nextPacks;
   if(!loading)loading=(async()=>{
    try{
-    const response=await root.fetch('/app/assets/translations.json',{credentials:'omit',cache:'no-store'});
+    const credentials=root.document?.documentElement?.dataset.surface==='control'?'same-origin':'omit';
+    const response=await root.fetch('/app/assets/translations.json',{credentials,cache:'no-store'});
     if(!response.ok)return false;
     const data=await response.json();
     if(data.schemaVersion!==1||!plain(data.source)||!plain(data.groups)||!plain(data.translations)||!Array.isArray(data.required))return false;

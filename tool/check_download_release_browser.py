@@ -132,7 +132,7 @@ def main():
             page.route('**/download/release.json',lambda route:pending.append(route))
             page.goto(origin+'/download');page.wait_for_function('()=>window.releaseFetches.length===1')
             page.evaluate("history.pushState({},'', '/faq'); publicPage({});")
-            expect(page.locator('.help-question')).to_have_count(21)
+            expect(page.locator('.help-question')).to_have_count(22)
             pending.pop().fulfill(status=200,content_type='application/json',body=json.dumps(NEXT))
             page.wait_for_timeout(60);assert page.locator('.help-android-release').count()==0
             expect(page.locator('h1')).to_have_text('Найдём ответ');results.append({'late_response':'cannot overwrite navigated FAQ'})

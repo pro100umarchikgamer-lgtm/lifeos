@@ -213,14 +213,14 @@ class Backend(AccountSessions):
             db.execute('UPDATE users SET salt=?,password_hash=? WHERE id=?',(salt,encoded,actor['id']))
             self.revoke_all_in(db,actor['id'])
         return {'signed_out':True}
-    def _workspace(self,db,actor,wid,parent=False):
+    def _workspace(self,db,actor,wid,parent=False,*,allow_exit=False):
         require(actor['verified']==1,'verify_email',403)
         self._account_available(db,actor['id'])
         row=db.execute('SELECT w.*,m.role,m.profile_id,m.revision AS member_revision FROM workspaces w JOIN memberships m ON m.workspace_id=w.id WHERE w.id=? AND m.user_id=? AND m.active=1 AND w.dissolved=0',(wid,actor['id'])).fetchone()
         require(row is not None,'workspace_forbidden',403)
-        if row['kind']=='family':
-            from .entitlements import resolve
-            require(resolve(db,actor['id'],int(self.clock()))['features']['family_sync'],'service_restricted',403)
+        if row['kind']=='family' and not allow_exit:
+            from .entitlements import family_available
+            require(family_available(db, row['creator_id'], wid, int(self.clock())), 'service_restricted', 403)
         if parent: require(row['role'] in ('parent','owner'),'parent_required',403)
         return dict(row)
     def _audit(self,db,wid,actor,op,kind,rid=None):
@@ -241,13 +241,17 @@ class Backend(AccountSessions):
         with self.transaction() as db:
             self._account_available(db,actor['id'])
             wid=identifier(op.get('workspace_id'))
-            space=None if kind=='workspace.create' else self._workspace(db,actor,wid,parent=kind not in ('workspace.leave',))
+            space=None if kind=='workspace.create' else self._workspace(db,actor,wid,parent=kind != 'workspace.leave',
+                allow_exit=kind in ('workspace.leave', 'workspace.dissolve'))
             if (space and space['kind']=='family') or (kind=='workspace.create' and op.get('kind')=='family'):
                 self.check_service(db,actor['id'],'family_write')
             prior=self._idempotent(db,actor,op)
             if prior:return prior
             if kind=='workspace.create':
                 require(op.get('kind') in ('personal','family'));text(op.get('name'),100)
+                if op['kind'] == 'family':
+                    from .entitlements import family_available
+                    require(family_available(db, actor['id'], None, int(self.clock())), 'service_restricted', 403)
                 db.execute('INSERT INTO workspaces(id,name,creator_id,kind) VALUES(?,?,?,?)',(wid,op['name'],actor['id'],op['kind']))
                 db.execute('INSERT INTO memberships(workspace_id,user_id,role) VALUES(?,?,?)',(wid,actor['id'],'parent' if op['kind']=='family' else 'owner'))
                 result={'workspace_id':wid,'revision':1}
@@ -300,9 +304,12 @@ class Backend(AccountSessions):
             prior=self._idempotent(db,actor,op)
             if prior:
                 self._workspace(db,actor,prior['workspace_id']);return prior
-            invite=db.execute('SELECT i.*,w.dissolved FROM invitations i JOIN workspaces w ON w.id=i.workspace_id WHERE i.hash=?',(token_hash(code),)).fetchone()
+            invite=db.execute('SELECT i.*,w.dissolved,w.creator_id FROM invitations i JOIN workspaces w ON w.id=i.workspace_id WHERE i.hash=?',(token_hash(code),)).fetchone()
             require(invite is not None and not invite['dissolved'] and invite['used_by'] is None and invite['expires_at']>int(self.clock()) and invite['email']==actor['email'],'invitation_invalid',403)
             require(db.execute("SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND active=1 AND role='parent'",(invite['workspace_id'],invite['issued_by'])).fetchone() is not None,'invitation_invalid',403)
+            from .entitlements import family_available
+            require(family_available(db, invite['creator_id'], invite['workspace_id'], int(self.clock())),
+                    'service_restricted', 403)
             current=db.execute('SELECT role FROM memberships WHERE workspace_id=? AND user_id=? AND active=1',(invite['workspace_id'],actor['id'])).fetchone()
             require(current is None,'already_member',409)
             if invite['role']=='parent':require(db.execute("SELECT COUNT(*) FROM memberships WHERE workspace_id=? AND role='parent' AND active=1",(invite['workspace_id'],)).fetchone()[0]<2,'parent_slots_full')
@@ -313,8 +320,16 @@ class Backend(AccountSessions):
     def spaces(self,actor):
         require(actor['verified']==1,'verify_email',403)
         with self.connect() as db:
-            rows=db.execute('SELECT w.*,m.role,m.profile_id,m.revision AS member_revision FROM workspaces w JOIN memberships m ON m.workspace_id=w.id WHERE m.user_id=? AND m.active=1 AND w.dissolved=0',(actor['id'],)).fetchall()
-            return [dict(r) for r in rows]
+            return self._spaces_in(db, actor['id'])
+
+    def _spaces_in(self, db, uid):
+        from .entitlements import accessible_spaces
+        rows = db.execute('SELECT w.*,m.role,m.profile_id,m.revision AS member_revision,g.workspace_id AS legacy_workspace '
+                          'FROM workspaces w JOIN memberships m ON m.workspace_id=w.id '
+                          'LEFT JOIN family_legacy_workspaces g ON g.workspace_id=w.id '
+                          'WHERE m.user_id=? AND m.active=1 AND w.dissolved=0', (uid,)).fetchall()
+        return [{key: row[key] for key in row.keys() if key != 'legacy_workspace'}
+                for row in accessible_spaces(db, rows, int(self.clock()))]
     def roster(self,actor,wid):
         with self.connect() as db:
             space=self._workspace(db,actor,wid)

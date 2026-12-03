@@ -69,7 +69,7 @@ def main():
             search.fill('definitely-no-answer')
             expect(page.locator('.help-empty')).to_be_visible()
             search.fill('')
-            expect(page.locator('.help-question:visible')).to_have_count(21)
+            expect(page.locator('.help-question:visible')).to_have_count(22)
             summary=page.locator('#today summary');summary.focus();page.keyboard.press('Enter')
             expect(page.locator('#today')).to_have_attribute('open','')
             for anchor in ANCHORS:
@@ -127,6 +127,33 @@ def main():
                 expect(answer).to_have_text(plan_text)
                 assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             results.append({'telegram_open_beta': 'pricing and searchable FAQ match in RU, EN and both Uzbek scripts'})
+            # Every supported language exposes the same family policy on both routes.
+            localized_answers = set()
+            languages = json.loads(Path('backend/webassets/app/locales.json').read_text())
+            page.set_viewport_size({'width': 320, 'height': 740})
+            for locale in languages:
+                next_window += 61
+                page.goto(origin+'/plans?lang='+locale)
+                policy = page.locator('[data-tier="Free"] .family-beta-terms')
+                expect(policy).to_contain_text('Plus')
+                text = policy.inner_text()
+                localized_answers.add(text)
+                if locale == 'ru':
+                    page.locator('[data-tier="Free"]').screenshot(path=OUT/'family-plan-320.png')
+                page.goto(origin+'/faq?lang='+locale+'#family-access')
+                family = page.locator('details#family-access')
+                expect(family.locator('summary')).to_be_visible()
+                expect(family.locator('.family-beta-terms')).to_have_text(text)
+                page.locator('#help-search').fill('Plus')
+                expect(family.locator('.family-beta-terms')).to_be_visible()
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), locale
+                if locale == 'ru':
+                    family.screenshot(path=OUT/'family-faq-320.png')
+                    for phrase in ('Во время открытого теста', 'второй тариф', 'при смене тарифа',
+                                   'принял приглашение', 'остаётся участником', 'ждёт ответа'):
+                        assert phrase in text, phrase
+            assert len(localized_answers) == len(languages) == 16
+            results.append({'family_open_beta': 'all 16 locales have distinct, searchable FAQ terms matching the Free plan at 320px'})
             browser.close()
     (OUT/'browser-results.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
     print(json.dumps(results,ensure_ascii=False))

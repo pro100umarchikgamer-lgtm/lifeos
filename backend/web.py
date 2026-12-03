@@ -793,7 +793,13 @@ class Web:
         if relative == 'index.html': result['Referrer-Policy'] = 'strict-origin'
         if relative == 'sw.js': result['Service-Worker-Allowed'] = '/app'
         raw = (root / relative).read_bytes()
-        if telegram and relative == 'index.html':
-            raw = raw.replace(b'<html lang="ru">', b'<html lang="ru" data-telegram-mini="true">', 1)
+        if relative == 'index.html' and path in ('/app', '/app/'):
+            attributes = ' data-telegram-mini="true"' if telegram else ''
+            if self.settings.telegram_pilot_audience == 'open' and self.settings.telegram_pilot_ready():
+                from .telegram_pilot import OPEN_APP_START
+
+                bot = escape(self.settings.telegram_pilot_bot, quote=True)
+                attributes += f' data-telegram-reopen="https://t.me/{bot}?start={OPEN_APP_START}"'
+            raw = raw.replace(b'<html lang="ru">', f'<html lang="ru"{attributes}>'.encode(), 1)
         return raw, list(result.items())
 

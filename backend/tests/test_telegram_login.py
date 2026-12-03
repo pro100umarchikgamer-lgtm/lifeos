@@ -309,6 +309,44 @@ class TelegramLoginTests(unittest.TestCase):
             identities={row['user_id']:row['subject'] for row in db.execute('SELECT user_id,subject FROM telegram_login_identities')}
         self.assertEqual(identities,{self.owner['id']:'provider-preview-sub',self.other['id']:'other-existing'})
 
+    def test_public_launch_preserves_preview_identity_and_requires_mfa_before_session(self):
+        seed = self.enable_owner_mfa()
+        self.preview(self.owner)
+        subject = 'opaque-preview-owner'
+        linked, _ = self.finish(subject, self.owner, totp(seed, self.now//30))
+        self.assertEqual(linked, {'linked': True})
+        self.assertEqual(self.idp.exchanges[-1][-1], 'https://getuladim.space/account/api/telegram-login/callback')
+
+        # Changing the API's preview flag must preserve the identity previously
+        # linked by the owner while discarding unfinished preview challenges.
+        self.now += 30
+        pending, binding = self.start(subject, self.owner, totp(seed, self.now//30))
+        self.settings = Settings.load(self.settings_env)
+        self.web = Web(self.backend, self.settings)
+        self.web.telegram_login.verifier = self.idp
+        self.assertTrue(self.request('config', 'GET')[0]['telegram_login_enabled'])
+        self.assertTrue(self.request('telegram-login', 'GET', cookie=self.owner['cookie'])[0]['linked'])
+        before = len(self.idp.exchanges)
+        self.assertEqual(self.complete(binding, self.callback(pending, binding))[0]['error'], 'telegram_login_invalid')
+        self.assertEqual(len(self.idp.exchanges), before)
+
+        self.now += 30
+        login, headers = self.finish(subject)
+        self.assertTrue(login['mfa_required'])
+        self.assertFalse(any(value.startswith('__Host-uladim_account=') for key, value in headers if key == 'Set-Cookie'))
+        self.assert_failure('unauthorized', self.request, 'session', 'GET')
+        signed, headers = self.request('telegram-login/mfa', body={'challenge': login['challenge'], 'code': totp(seed, self.now//30)})
+        self.assertTrue(signed['authenticated'])
+        owner_cookie = self.cookie(headers, '__Host-uladim_account')
+        self.assertEqual(self.request('session', 'GET', cookie=owner_cookie)[0]['user_id'], self.owner['id'])
+        self.assertEqual(self.finish('unlinked', email='one@example.test', email_verified=True)[0]['error'],
+                         'telegram_login_unlinked')
+        self.assertEqual(self.finish(subject, self.other)[0]['error'], 'telegram_login_already_linked')
+        self.assertEqual(self.finish('new-participant', self.other)[0], {'linked': True})
+        _, other_headers = self.finish('new-participant')
+        other_cookie = self.cookie(other_headers, '__Host-uladim_account')
+        self.assertEqual(self.request('session', 'GET', cookie=other_cookie)[0]['user_id'], self.other['id'])
+
     def test_preview_blocks_pending_public_attempts_results_and_mfa(self):
         seed=self.enable_owner_mfa()
         self.assertEqual(self.finish('stable',self.owner,totp(seed,self.now//30))[0],{'linked':True})
