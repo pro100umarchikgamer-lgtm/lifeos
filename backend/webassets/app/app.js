@@ -879,6 +879,23 @@ async function telegramReturn(){
  await start();
  if(result.linked){openSettings('security');toast(telegramLoginCopy().linked);}
 }
+const TELEGRAM_UNLINK_COPY={
+ ru:'Все сеансы ULADIM завершатся, а чат Telegram отвяжется. Чтобы снова открыть кабинет из Telegram, войдите на сайте с паролем и привяжите чат новым кодом в «Профиль → Уведомления → Telegram».',
+ en:'This signs you out of all ULADIM sessions and disconnects your Telegram chat. To open your account from Telegram again, sign in on the website with your password and pair the chat with a new code in Profile → Notifications → Telegram.',
+ 'uz-Latn':'ULADIMdagi barcha seanslaringiz tugaydi va Telegram chati uziladi. Telegramda kabinetingizni yana ochish uchun saytga parol bilan kiring va Profil → Bildirishnomalar → Telegram bo‘limida chatni yangi kod bilan ulang.',
+ 'uz-Cyrl':'ULADIMдаги барча сеансларингиз тугайди ва Telegram чати узилади. Telegramда кабинетингизни яна очиш учун сайтга парол билан киринг ва Профил → Билдиришномалар → Telegram бўлимида чатни янги код билан уланг.',
+ az:'Bütün ULADIM sessiyaları bağlanacaq və Telegram çatı ayrılacaq. Telegramda hesabınızı yenidən açmaq üçün sayta parolla daxil olun və Profil → Bildirişlər → Telegram bölməsində çatı yeni kodla qoşun.',
+ de:'Alle ULADIM-Sitzungen werden beendet und der Telegram-Chat wird getrennt. Um dein Konto wieder in Telegram zu öffnen, melde dich auf der Website mit deinem Passwort an und verknüpfe den Chat mit einem neuen Code unter Profil → Benachrichtigungen → Telegram.',
+ es:'Se cerrarán todas las sesiones de ULADIM y se desvinculará el chat de Telegram. Para volver a abrir tu cuenta desde Telegram, inicia sesión en el sitio con tu contraseña y vincula el chat con un código nuevo en Perfil → Notificaciones → Telegram.',
+ fr:'Toutes vos sessions ULADIM seront fermées et le chat Telegram sera dissocié. Pour rouvrir votre compte depuis Telegram, connectez-vous sur le site avec votre mot de passe et associez le chat avec un nouveau code dans Profil → Notifications → Telegram.',
+ hy:'ULADIM-ի բոլոր աշխատաշրջանները կավարտվեն, և Telegram-ի զրույցը կանջատվի։ Հաշիվը Telegram-ից կրկին բացելու համար մուտք գործեք կայք գաղտնաբառով և նոր կոդով կապեք զրույցը «Պրոֆիլ → Ծանուցումներ → Telegram» բաժնում։',
+ it:'Tutte le sessioni ULADIM verranno chiuse e la chat Telegram sarà scollegata. Per riaprire il tuo account da Telegram, accedi al sito con la password e collega la chat con un nuovo codice in Profilo → Notifiche → Telegram.',
+ ka:'ULADIM-ის ყველა სესია დასრულდება და Telegram-ის ჩატი გაითიშება. ანგარიშის Telegram-იდან ხელახლა გასახსნელად შედით საიტზე პაროლით და დააკავშირეთ ჩატი ახალი კოდით: პროფილი → შეტყობინებები → Telegram.',
+ kk:'ULADIM-дегі барлық сеанс аяқталып, Telegram чаты ажыратылады. Telegram арқылы кабинетіңізді қайта ашу үшін сайтқа құпиясөзбен кіріп, Профиль → Хабарландырулар → Telegram бөлімінде чатты жаңа кодпен байланыстырыңыз.',
+ ky:'ULADIMдеги бардык сеанстар аяктап, Telegram чаты ажыратылат. Кабинетиңизди Telegram аркылуу кайра ачуу үчүн сайтка сырсөз менен кирип, Профиль → Билдирмелер → Telegram бөлүмүндө чатты жаңы код менен байланыштырыңыз.',
+ tg:'Ҳамаи сеансҳои ULADIM қатъ шуда, пайванди чати Telegram канда мешавад. Барои боз кардани ҳисоби худ аз Telegram, ба сомона бо гузарвожа ворид шавед ва чатро дар Профил → Огоҳиҳо → Telegram бо рамзи нав пайваст кунед.',
+ uk:'Усі сеанси ULADIM завершаться, а чат Telegram буде від’єднано. Щоб знову відкрити кабінет із Telegram, увійдіть на сайті з паролем і прив’яжіть чат новим кодом у розділі «Профіль → Сповіщення → Telegram».'
+};
 async function telegramLoginSettings(host){
  const copy=telegramLoginCopy(),epoch=privateEpoch;
  const cardNode=card(copy.title,copy.help);host.append(cardNode);
@@ -890,25 +907,40 @@ async function telegramLoginSettings(host){
   if(telegramShell&&!status.linked){
    cardNode.append(button(miniCopy().telegramLink,()=>telegramShell.open('security',state.lang),'secondary'));return;
   }
+  const recheckFields=fields=>({
+   password:input(fields,'password',t('family_password'),'password'),
+   code:mfa.enabled?input(fields,'code',t('family_code')):null
+  });
+  const recheck=async(fields,run)=>{
+   const credentials={password:fields.password.value,code:fields.code?.value};
+   try{if(usable())await run(credentials);}
+   finally{fields.password.value='';if(fields.code)fields.code.value='';}
+  };
   if(status.linked){
-   cardNode.append(E('p',copy.linked));
-   if(telegramShell)cardNode.append(E('p',miniCopy().unlinkHint,'small'));
+   const warning=TELEGRAM_UNLINK_COPY[state.lang]||TELEGRAM_UNLINK_COPY.en;
+   cardNode.append(E('p',copy.linked),E('p',warning,'small'),button(copy.unlink,()=>{
+    dialog(copy.unlink,d=>{
+     d.append(E('p',warning));
+     const unlinkForm=form(d,'',recheckFields,fields=>recheck(fields,async credentials=>{
+      await call('telegram-login/unlink',credentials);
+      d.close();clearIdentity();login();
+     }),copy.unlink);
+     const cancel=button(t('cancel'),()=>d.close(),'secondary');
+     const close=d.querySelector('.dialog-close');
+     unlinkForm.addEventListener('pendingchange',()=>{
+      cancel.disabled=close.disabled=unlinkForm.dataset.pending==='true';
+     });
+     d.addEventListener('cancel',event=>{if(unlinkForm.dataset.pending==='true')event.preventDefault();});
+     d.append(cancel);
+    });
+   },'secondary'));
+   return;
   }
   form(cardNode,'',fields=>{
-   const password=input(fields,'password',t('family_password'),'password');
-   const code=mfa.enabled?input(fields,'code',t('family_code')):null;
-   let consent=null;
-   if(!status.linked){consent=input(fields,'telegram-signin-consent',copy.consent,'checkbox');consent.required=true;}
-   return {password,code,consent};
-  },async fields=>{
-   const credentials={password:fields.password.value,code:fields.code?.value};
-   try{
-    if(status.linked){
-     await call('telegram-login/unlink',credentials);
-     clearIdentity();login();
-    }else await beginTelegram({...credentials,allow_signin:fields.consent.checked});
-   }finally{fields.password.value='';if(fields.code)fields.code.value='';}
-  },status.linked?copy.unlink:copy.link);
+   const credentials=recheckFields(fields);
+   const consent=input(fields,'telegram-signin-consent',copy.consent,'checkbox');consent.required=true;
+   return {...credentials,consent};
+  },fields=>recheck(fields,credentials=>beginTelegram({...credentials,allow_signin:fields.consent.checked})),copy.link);
  }catch(error){
   if(!usable())return;
   if(error.code==='unauthorized'){report(error);return;}
@@ -3483,7 +3515,7 @@ const RECORD_EXPORT_COPY={
 };
 function recordExportCopy(){return RECORD_EXPORT_COPY[state.lang]||RECORD_EXPORT_COPY.en;}
 function recordExportPanel(host){
- const [heading,intro,workspaceLabel,sectionLabel,all,prepare,download,ready,tooLarge,noSpaces]=recordExportCopy();
+ const [heading,intro,workspaceLabel,sectionLabel,all,prepare,download,ready,,noSpaces]=recordExportCopy();
  const panel=card(heading,intro);host.append(panel);
  if(!state.session.verified||!state.spaces.length){panel.append(E('p',noSpaces));return;}
  const epoch=privateEpoch;
@@ -3491,7 +3523,7 @@ function recordExportPanel(host){
  const status=E('p',undefined,'small');status.setAttribute('role','status');
  const save=button(download,()=>{
   if(!snapshot||epoch!==privateEpoch||!panel.isConnected)return;
-  const url=URL.createObjectURL(new Blob([JSON.stringify(snapshot,null,2)+'\n'],{type:'application/json'}));
+  const url=URL.createObjectURL(snapshot);
   const file=anchor(download,url);file.download='ULADIM-records.json';file.hidden=true;
   document.body.append(file);file.click();file.remove();
   setTimeout(()=>URL.revokeObjectURL(url),30000);
@@ -3506,15 +3538,28 @@ function recordExportPanel(host){
   return {workspace,section};
  },async fields=>{
   reset();
-  let value;
-  try{value=await call('export',{workspace_id:fields.workspace.value,section:fields.section.value});}
-  catch(error){
-   error.uncertain=false; // A failed read can be retried without creating or changing records.
-   if(error.code==='export_limit')error.displayMessage=tooLarge;
+  const selection={workspace_id:fields.workspace.value,section:fields.section.value};
+  const parts=[];
+  let cursor=null,hasRecords=false;
+  try{
+   do{
+    const page=await call('export/page',cursor?{...selection,cursor}:selection);
+    if(epoch!==privateEpoch||!panel.isConnected)return;
+    if(!cursor)parts.push(JSON.stringify(page.metadata).slice(0,-1)+',"records":[');
+    if(page.records.length){
+     if(hasRecords)parts.push(',');
+     parts.push(JSON.stringify(page.records).slice(1,-1));
+     hasRecords=true;
+    }
+    cursor=page.next_cursor;
+   }while(cursor);
+  }catch(error){
+   error.uncertain=false; // A failed read can be retried without changing records.
+   if(error.code==='export_snapshot_changed')error.displayMessage=t('web_view_changed');
    throw error;
   }
-  if(epoch!==privateEpoch||!panel.isConnected)return;
-  snapshot=value;status.textContent=ready;save.hidden=false;
+  snapshot=new Blob([...parts,']}\n'],{type:'application/json'});
+  status.textContent=ready;save.hidden=false;
  },prepare);
  append(panel,status,save);
  if(telegramShell)panel.append(telegramBrowser('export',true));

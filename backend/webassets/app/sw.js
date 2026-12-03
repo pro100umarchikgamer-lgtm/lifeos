@@ -1,5 +1,5 @@
 'use strict';
-const CACHE='uladim-interface-v78-export-family-labels';
+const CACHE='uladim-interface-v79-export-pages-telegram-revoke';
 const FILES=['/app/assets/appearance-boot.js','/app/assets/field-menu.js','/app/assets/field-menu.css','/app/assets/install.js','/app/assets/record-erasure.js','/app/assets/i18n.js','/app/assets/translations.json','/app/assets/layout-order.js','/app/assets/referrals.js','/app/assets/referrals.css','/app/assets/task-reminders.js','/app/assets/password-policy.js','/app/assets/appearance-intensity.js','/app/assets/account-deletion.js','/app/assets/account-deletion.css','/app/assets/recovery.js','/app/assets/recovery.css','/app/assets/inbox.js','/app/assets/inbox.css','/app/assets/domain.js','/app/assets/auth-texture.webp','/assets/design.css','/app/assets/money.js','/app/assets/statement-formats.js','/app/assets/import.js','/app/assets/personal-import.js','/app/assets/statement-xlsx.js','/app/assets/statement-worker.js','/app/assets/telegram-shell.js','/app/assets/app.js','/app/assets/app.css','/app/assets/locales.json','/app/assets/offline.html','/app/assets/offline.js','/app/assets/icon-192.png','/app/assets/icon-512.png','/app/assets/apple-touch-icon.png'];
 self.addEventListener('install',event=>event.waitUntil(caches.open(CACHE).then(cache=>cache.addAll(FILES))));
 self.addEventListener('activate',event=>event.waitUntil(caches.keys().then(keys=>Promise.all([...keys.filter(key=>key.startsWith('uladim-interface-')&&key!==CACHE).map(key=>caches.delete(key)),self.clients.claim()]))));
@@ -16,6 +16,7 @@ self.addEventListener('fetch',event=>{
 // Push contents never enter CacheStorage. A fresh session check also protects
 // against an in-flight message after logout or switching to another account.
 self.addEventListener('message',event=>{
+  if(event.origin!==self.location.origin)return;
   if(event.data?.type==='uladim-notifications-capabilities')event.ports[0]?.postMessage({supported:true,version:1});
 });
 const PUSH_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

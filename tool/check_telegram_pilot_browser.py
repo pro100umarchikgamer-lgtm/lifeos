@@ -930,6 +930,13 @@ def main():
                               body=f'<meta http-equiv="refresh" content="0;url={escape(callback, quote=True)}">')
 
             page=public.new_page()
+            completed = []
+            page.on('request', lambda request: completed.append(request.url)
+                    if request.url.endswith('/telegram-login/complete') else None)
+            page.goto(public_origin+'/account?telegramLogin=return')
+            expect(page.get_by_role('button', name='Войти через Telegram', exact=True)).to_be_visible()
+            assert completed == []
+            assert page.request.get(public_origin+'/account/api/session').status == 401
             page.route('https://oauth.telegram.org/**', telegram_callback)
             page.goto(public_origin+'/')
             sign_in=page.get_by_role('link',name='Войти',exact=True).first
@@ -938,6 +945,7 @@ def main():
             page.get_by_role('button',name='Войти через Telegram',exact=True).click()
             page.wait_for_url(public_origin+'/account')
             expect(page.get_by_role('heading',name='Двухфакторная защита',exact=True)).to_be_visible()
+            assert len(completed) == 1
             assert page.request.get(public_origin+'/account/api/session').status==401
             page.locator('input[name=code]').fill(totp(seed,int(public_backend.clock())//30+1))
             with page.expect_response(lambda response: response.url.endswith('/account/api/telegram-login/mfa')) as mfa:
@@ -1048,10 +1056,13 @@ def main():
                     panel=page.locator('section.card').filter(has=page.get_by_role('heading',name='Вход через Telegram',exact=True))
                     expect(panel.get_by_text('Вход через Telegram подключён.',exact=True)).to_be_visible()
                     evidence(page,'06-mini-provider-settings',panel)
+                    panel.get_by_role('button',name=submit_label,exact=True).click()
+                    panel=page.get_by_role('dialog')
+                    expect(panel).to_contain_text('Все сеансы ULADIM завершатся, а чат Telegram отвяжется.')
                 else:
                     page.get_by_role('button',name='Google',exact=True).click()
                     panel=page.locator('.settings-inline-panel')
-                expect(panel).to_contain_text('Отключение завершит все сеансы ULADIM.')
+                    expect(panel).to_contain_text('Отключение завершит все сеансы ULADIM.')
                 submit=panel.get_by_role('button',name=submit_label,exact=True)
                 endpoint=providers_origin+'/account/api/'+route+'/unlink'
                 password=panel.locator('input[name=password]')

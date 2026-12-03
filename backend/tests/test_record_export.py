@@ -110,6 +110,66 @@ class ExportScenarios(fixture.PilotFixture):
         self.assertEqual(status, 200, payload)
         self.assertEqual([row['kind'] for row in json.loads(payload)['records']], ['note'])
 
+    def page(self, actor, workspace, section='notes', cursor=None):
+        body = {'workspace_id': workspace, 'section': section}
+        if cursor is not None:
+            body['cursor'] = cursor
+        return self.request(actor, 'export/page', 'POST', body)
+
+    def test_paged_export_recovers_all_5101_large_notes_in_order(self):
+        record_ids = [str(uuid4()) for _ in range(5101)]
+        notes = 'Ж' * 1450
+        with self.backend.transaction() as db:
+            for record in record_ids:
+                seq = self.backend._audit(db, self.personal, self.owner, str(uuid4()), 'record.put', record)
+                db.execute("INSERT INTO records VALUES(?,?,?,'note','private','[]',1,0,?)",
+                           (record, self.personal, self.owner['id'], seq))
+                db.execute('INSERT INTO notes VALUES(?,?)', (record, notes))
+        self.assertGreater(len(notes.encode()) * len(record_ids), 12 * 1024 * 1024)
+        output, cursor, metadata = [], None, None
+        while True:
+            status, page = self.page(self.owner, self.personal, cursor=cursor)
+            self.assertEqual(status, 200, page)
+            if metadata is None:
+                metadata = page['metadata']
+            self.assertEqual(page['metadata'], metadata)
+            self.assertLessEqual(len(page['records']), 256)
+            self.assertLess(len(json.dumps(page, ensure_ascii=False).encode()), 530_000)
+            self.assertTrue(all(row['data']['body'] == notes for row in page['records']))
+            output.extend(row['id'] for row in page['records'])
+            cursor = page['next_cursor']
+            if not cursor:
+                break
+        self.assertEqual(output, record_ids)
+
+    def test_pages_recheck_session_workspace_revision_and_expiry(self):
+        family = self.workspace(self.owner, 'family')
+        invitation = self.backend.family(self.owner, {'id': str(uuid4()), 'workspace_id': family,
+            'action': 'invite.create', 'role': 'adult', 'email': self.other['email']})['invitation']
+        self.backend.accept(self.other, {'id': str(uuid4()), 'invitation': invitation})
+        for title in ('Моя заметка', 'Ещё одна заметка'):
+            self.put(self.other, family, 'note', {'body': title})
+        with patch('backend.record_export.PAGE_ROWS', 1):
+            status, first = self.page(self.other, family)
+            self.assertEqual(status, 200)
+            cursor = first['next_cursor']
+            self.assertTrue(cursor)
+            self.assertEqual(self.page(self.other, family, 'all', cursor)[0], 400)
+            self.assertEqual(self.page(self.owner, family, cursor=cursor)[0], 400)
+            self.assertEqual(self.page(self.other, family, cursor=cursor[:-2]+'AA')[0], 400)
+            self.assertEqual(self.page(self.other, family, cursor=cursor)[1]['records'][0]['data']['body'],
+                             'Ещё одна заметка')
+            self.put(self.other, family, 'note', {'body': 'Добавлена между порциями'})
+            self.assertEqual(self.page(self.other, family, cursor=cursor),
+                             (409, {'error': 'export_snapshot_changed'}))
+            cursor = self.page(self.other, family)[1]['next_cursor']
+            self.now += 1801
+            self.assertEqual(self.page(self.other, family, cursor=cursor)[0], 409)
+            cursor = self.page(self.other, family)[1]['next_cursor']
+            self.backend.family(self.owner, {'id': str(uuid4()), 'workspace_id': family,
+                'action': 'member.remove', 'user_id': self.other['id'], 'revision': 1})
+            self.assertEqual(self.page(self.other, family, cursor=cursor)[0], 403)
+
 
 class ExportSQLiteTests(ExportScenarios, unittest.TestCase):
     setUp = fixture.TelegramSQLiteTests.setUp

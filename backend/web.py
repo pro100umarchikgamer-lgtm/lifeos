@@ -234,6 +234,13 @@ class Web:
             require(path in allowed, 'not_found', 404)
             page = (ASSETS / 'index.html').read_text().replace('__SURFACE__', 'control' if staff else 'site')
             if not staff:
+                if (path == '/account' and self.telegram_login.enabled
+                        and self.telegram_cookie_value(env, 'binding').startswith('vA.')
+                        and self.telegram_cookie_value(env, 'result')):
+                    # This only selects a view. The result is consumed and
+                    # authorized by telegram_complete before login can proceed.
+                    page = page.replace('<body class="surface-loading">',
+                                        '<body class="surface-loading" data-telegram-return="true">', 1)
                 if path == '/' and self.settings.telegram_pilot_ready():
                     page = page.replace('<body class="surface-loading">',
                                         f'<body class="surface-loading" data-telegram-bot="{escape(self.settings.telegram_pilot_bot)}">', 1)
@@ -333,13 +340,15 @@ class Web:
         else:
             token = self.token(env, staff)
         agent = env.get('HTTP_USER_AGENT', '')[:500]
-        if not staff and action == 'export' and method == 'POST':
-            from .record_export import export_records
+        if not staff and action in ('export', 'export/page') and method == 'POST':
+            from .record_export import export_page, export_records
 
             require(hmac.compare_digest(env.get('HTTP_X_CSRF_TOKEN', ''), self.csrf(token)), 'csrf_invalid', 403)
             require(not env.get('QUERY_STRING'), 'invalid_fields')
             with self.backend.transaction() as db:
                 actor = self.account_in(db, token, agent, mini=mini)
+                if action == 'export/page':
+                    return export_page(self.backend, db, actor, token_hash(token), body), headers
                 snapshot = export_records(self.backend, db, actor, body)
             return snapshot, headers + [('Content-Disposition', 'attachment; filename="ULADIM-records.json"')]
         actor = self.control.authenticate(token, agent) if staff else self.account(token, agent, mini=mini)
@@ -459,8 +468,8 @@ class Web:
             db.execute('DELETE FROM oauth_web_results WHERE expires_at<=?',(now,))
             db.execute('INSERT INTO oauth_web_results VALUES(?,?,?,?,?)',
                        (token_hash(raw),token_hash(agent),token_hash(binding),payload,now+120))
-        destination='/account' if binding.startswith('vA.') else '/app'
-        return b'',headers+[('X-ULADIM-Status','303'),('Location',destination+'?telegramLogin=return'),
+        destination='/account' if binding.startswith('vA.') else '/app?telegramLogin=return'
+        return b'',headers+[('X-ULADIM-Status','303'),('Location',destination),
                             self.telegram_cookie('result',raw)]
 
     def telegram_complete(self, env, headers):

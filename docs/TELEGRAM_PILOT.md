@@ -175,9 +175,14 @@ Finance alerts also require the budget thresholds setting to be enabled.
 The existing scheduler creates one Inbox history entry per source. It can
 schedule a Telegram-only reminder without a browser subscription. The Telegram
 worker sends generic text and the ULADIM link, with no record names, amounts,
-dates or workspace IDs. For calendar alerts sent to both channels, the
-Telegram scheduler uses the latest active browser subscription's time zone and
-lead time. Enabling Telegram budget alerts records already reached thresholds
+dates or workspace IDs. For calendar alerts sent to both channels, Telegram
+uses the latest active browser subscription's time zone to match floating and
+all-day occurrences. If no browser subscription is active, it uses the Inbox
+time zone selected from the device that saved the settings. An explicit
+Telegram lead time applies to timed events independently of the browser's lead
+time. Without an explicit lead, Telegram uses the active browser subscription's
+lead time in both-channel mode, or the event start if none is active. Enabling
+Telegram budget alerts records already reached thresholds
 in history without sending them to the chat. Each queued budget delivery
 rechecks that same threshold against current accessible expenses. Turning a
 category off cancels unsent Telegram alerts. Unlinking the chat clears its
