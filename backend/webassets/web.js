@@ -708,7 +708,7 @@ const PUBLIC_TOUR_COPY = {
   family:'Семейное пространство', members:'Участники', names:['Анна','Тимур'], sharedTasks:'Общие задачи', tickets:'Купить билеты на выходные',
   how:'Как это работает', dayStory:'День начинается с одного экрана', dayBody:'Проверьте встречу в календаре, запишите задачу и посмотрите расходы за месяц в «Сегодня».',
   sharedStory:'Общие планы без пересылок', sharedBody:'Соберите список покупок в семейном пространстве, распределите дела и сверяйтесь с общим бюджетом.',
-  web:'В браузере и на домашнем экране', android:'Клиент для Android', budgetHint:'Расходы по категориям и остаток бюджета.',
+  ios:'Установка на iPhone и iPad', android:'Клиент для Android', budgetHint:'Расходы по категориям и остаток бюджета.',
   planHint:'Сроки задач, повторяющиеся события и заметки к планам.',
   familyHint:'Семейные задачи, участники и общие расходы в отдельном пространстве.'
  },
@@ -721,7 +721,7 @@ const PUBLIC_TOUR_COPY = {
   family:'Family workspace', members:'Members', names:['Anna','Timur'], sharedTasks:'Shared tasks', tickets:'Buy weekend tickets',
   how:'How it works', dayStory:'Start your day on one screen', dayBody:'Check a calendar event, capture a task and review your monthly expenses in Today.',
   sharedStory:'Make plans together', sharedBody:'Build a shopping list in a family workspace, assign tasks and check the shared budget.',
-  web:'Browser and home screen', android:'Android client', budgetHint:'Spending by category and the budget you have left.',
+  ios:'Install on iPhone and iPad', android:'Android client', budgetHint:'Spending by category and the budget you have left.',
   planHint:'Task deadlines, recurring events and notes for your plans.',
   familyHint:'Family tasks, members and shared expenses in a separate workspace.'
  },
@@ -734,7 +734,7 @@ const PUBLIC_TOUR_COPY = {
   family:'Oilaviy makon', members:'A’zolar', names:['Anna','Temur'], sharedTasks:'Umumiy vazifalar', tickets:'Dam olish kuniga chipta olish',
   how:'Qanday ishlaydi', dayStory:'Kunni bitta ekranda boshlang', dayBody:'«Bugun» bo‘limida kalendardagi tadbirni tekshiring, vazifa yozing va oylik xarajatlarni ko‘ring.',
   sharedStory:'Rejalarni birga tuzing', sharedBody:'Oilaviy makonda xaridlar ro‘yxatini tuzing, ishlarni taqsimlang va umumiy budjetni kuzating.',
-  web:'Brauzerda va bosh ekranda', android:'Android ilovasi', budgetHint:'Toifalar bo‘yicha xarajatlar va budjet qoldig‘i.',
+  ios:'iPhone va iPad’ga o‘rnatish', android:'Android ilovasi', budgetHint:'Toifalar bo‘yicha xarajatlar va budjet qoldig‘i.',
   planHint:'Vazifa muddati, takroriy tadbirlar va rejalar uchun qaydlar.',
   familyHint:'Alohida makonda oilaviy vazifalar, a’zolar va umumiy xarajatlar.'
  },
@@ -747,7 +747,7 @@ const PUBLIC_TOUR_COPY = {
   family:'Оилавий макон', members:'Аъзолар', names:['Анна','Темур'], sharedTasks:'Умумий вазифалар', tickets:'Дам олиш кунига чипта олиш',
   how:'Қандай ишлайди', dayStory:'Кунни битта экранда бошланг', dayBody:'«Бугун» бўлимида календардаги тадбирни текширинг, вазифа ёзинг ва ойлик харажатларни кўринг.',
   sharedStory:'Режаларни бирга тузинг', sharedBody:'Оилавий маконда харидлар рўйхатини тузинг, ишларни тақсимланг ва умумий бюджетни кузатинг.',
-  web:'Браузерда ва бош экранда', android:'Android иловаси', budgetHint:'Тоифалар бўйича харажатлар ва бюджет қолдиғи.',
+  ios:'iPhone ва iPad’га ўрнатиш', android:'Android иловаси', budgetHint:'Тоифалар бўйича харажатлар ва бюджет қолдиғи.',
   planHint:'Вазифа муддати, такрорий тадбирлар ва режалар учун қайдлар.',
   familyHint:'Алоҳида маконда оилавий вазифалар, аъзолар ва умумий харажатлар.'
  }
@@ -966,9 +966,10 @@ async function landing(config) {
  const demoLink=link(tour.explore,'#product-tour',true);
  copy.append(add(el('div',undefined,'hero-entry'),actions,demoLink));
  copy.append(el('p',config.entry==='signed-in'?globalThis.UladimI18n.text("literal_91a004c79995",{},"Ваш аккаунт уже открыт в этом браузере."):pageCopy("guest-note",globalThis.UladimI18n.text("literal_6f4d88788598",{},"Сейчас все возможности доступны бесплатно.")),'hero-caption'));
+ const ios=el('a',tour.ios);ios.href='/download#installation';
  const android=el('a',tour.android);android.href='/download#android';
  copy.append(add(el('ul',undefined,'hero-platforms'),
-  add(el('li'),homeIcon('today'),el('span',tour.web)),
+  add(el('li'),homeIcon('today'),ios),
   add(el('li'),homeIcon('tasks'),android)));
  const stage=add(el('div',undefined,'tour-stage'),todayPreview());
  app.append(add(hero,copy,stage));

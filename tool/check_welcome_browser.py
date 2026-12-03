@@ -122,6 +122,10 @@ def main():
                     expect(page.locator('.hero-actions > a')).to_have_count(1)
                     expect(page.locator('.hero-actions > a')).to_have_attribute('href','/app?action=signup')
                     expect(page.locator('.hero-actions > a')).to_have_text('Создать аккаунт')
+                    platforms=page.locator('.hero-platforms')
+                    ios=platforms.get_by_role('link',name='Установка на iPhone и iPad',exact=True)
+                    expect(ios).to_have_attribute('href','/download#installation')
+                    expect(platforms.get_by_role('link',name='Клиент для Android',exact=True)).to_have_attribute('href','/download#android')
                     assert page.locator('main .plan-comparison, main .product-faq, main .install-guide,dialog').count()==0
                     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),(width,theme)
                     assert page.locator('.welcome-resources a').count()==5
@@ -160,6 +164,13 @@ def main():
                     expect(page.locator('footer .global-language select')).to_be_visible()
                     assert not errors,errors
                     checks.append({'case':'guest','width':width,'theme':theme,'overflow':False,'tourTabs':6,'demoTasks':'toggle, summary, reload, reset, no writes','errors':errors})
+                    if width in (320,390) and theme=='light':
+                        ios.click()
+                        page.wait_for_url(site+'/download#installation')
+                        expect(page.locator('#installation')).to_be_visible()
+                        assert len(context.pages)==1
+                        assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),width
+                        checks.append({'case':'iphone-ipad-install-link','width':width,'sameTab':True})
                     context.close()
                 # A real fixture login establishes a server session in the browser.
                 context=browser.new_context(viewport={'width':1440,'height':1000},service_workers='block')
