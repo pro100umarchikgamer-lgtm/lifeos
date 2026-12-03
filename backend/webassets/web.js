@@ -1,5 +1,6 @@
 'use strict';
 const app=document.querySelector('#app');
+const initialTitle=document.title;
 try{const appearance=JSON.parse(localStorage.getItem('uladim-interface')||'{}');document.body.dataset.theme=appearance.theme||'system';}catch{document.body.dataset.theme='system';}
 const staff=document.documentElement.dataset.surface==='control';
 if(staff){document.body.dataset.control='true';document.title='ULADIM Control';}
@@ -318,6 +319,7 @@ async function renderPublicPage(config={}) {
  lastPublicConfig=config;
  publicExperience.configure(config.public_legal);
  const path=location.pathname;
+ if(path==='/'||path==='/docs')document.title=authLanguage==='ru'?initialTitle:'ULADIM';
  if(path==='/account') {
   if(new URLSearchParams(location.search).get('telegramLogin')==='return'){await telegramLoginReturn();return;}
   try{await dashboard();}catch(e){if(e.code==='unauthorized'||e.code==='staff_unauthorized')login();else throw e;}

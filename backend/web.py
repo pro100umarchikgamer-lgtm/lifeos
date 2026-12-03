@@ -3,6 +3,7 @@ import hashlib
 import hmac
 import json
 import secrets
+from html import escape
 from http.cookies import SimpleCookie
 from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
@@ -16,6 +17,18 @@ from . import entitlements
 ASSETS = Path(__file__).with_name('webassets')
 CONTROL_COOKIE = '__Host-uladim_control'
 ACCOUNT_COOKIE = '__Host-uladim_account'
+PUBLIC_PAGE_METADATA = {
+    '/': ('ULADIM — задачи, планы и финансы',
+          'Задачи, календарь и личные финансы в одном аккаунте. Планируйте дела, ведите бюджет и пользуйтесь семейным пространством.'),
+    '/docs': ('Руководство по ULADIM',
+              'Начало работы с ULADIM, задачи и события, личные и семейные финансы, импорт и экспорт записей.'),
+    '/download': ('Скачать и установить ULADIM',
+                  'Скачайте APK для Android или добавьте ULADIM на главный экран iPhone и iPad. Инструкции для телефона, планшета и компьютера.'),
+    '/faq': ('Вопросы и ответы · ULADIM',
+             'Ответы на вопросы об установке ULADIM, аккаунте, уведомлениях, семейном доступе, импорте и удалении записей.'),
+    '/privacy': ('Конфиденциальность · ULADIM',
+                 'Какие данные нужны ULADIM, зачем они используются и как управлять своими данными и аккаунтом.'),
+}
 
 
 class Web:
@@ -178,6 +191,13 @@ class Web:
             require(path in allowed, 'not_found', 404)
             page = (ASSETS / 'index.html').read_text().replace('__SURFACE__', 'control' if staff else 'site')
             if not staff:
+                metadata = PUBLIC_PAGE_METADATA.get(path)
+                if metadata:
+                    title, description = metadata
+                    page = page.replace('<title>ULADIM</title>',
+                                        f'<title>{escape(title)}</title>'
+                                        f'<meta name="description" content="{escape(description)}">'
+                                        f'<link rel="canonical" href="{escape(self.site + path)}">', 1)
                 headers = [(key, value.replace("default-src 'none';", "default-src 'none'; manifest-src 'self';") if key == 'Content-Security-Policy' else value) for key, value in headers]
             return page.encode(), [('Content-Type', 'text/html; charset=utf-8')] + headers[1:]
         require(path.startswith(prefix), 'not_found', 404)
