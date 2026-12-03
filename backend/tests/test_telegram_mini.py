@@ -93,6 +93,16 @@ class MiniScenarios(fixture.PilotFixture):
         with self.backend.connect() as db:
             self.assertEqual(db.execute('SELECT COUNT(*) FROM telegram_mini_launches').fetchone()[0], 0)
 
+    def test_launch_before_site_confirmation_requires_reopen_only(self):
+        before_confirmation = self.proof()
+        self.now += 2
+        self.link()
+        self.assertEqual(self.exchange(before_confirmation)[0:2], (401, {'error': 'telegram_mini_invalid'}))
+        self.assertEqual(self.request(self.owner)[1], {'state': 'linked'})
+        with self.backend.connect() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM telegram_mini_launches').fetchone()[0], 0)
+        self.assertEqual(self.exchange(self.proof(query_id='opened-after-confirmation'))[0], 200)
+
     def test_canonical_replay_and_concurrent_exchange(self):
         self.link()
         proof = self.proof()
@@ -109,7 +119,7 @@ class MiniScenarios(fixture.PilotFixture):
         self.assertEqual(self.api('session', credential=old)[0], 401)
         self.link(number=3)
         self.assertEqual(self.api('session', credential=old)[0], 401)
-        self.assertIn(self.exchange(proof)[0], (403, 409))
+        self.assertEqual(self.exchange(proof)[0], 409)
         fresh = self.exchange(self.proof(query_id='fresh'))[1]['session_token']
         with self.backend.transaction() as db:
             self.backend.revoke_all_in(db, self.owner['id'])

@@ -55,8 +55,8 @@ def exchange(backend, settings, raw, agent):
         now = int(backend.clock())
         require(issued >= now - PROOF_SECONDS, 'telegram_mini_invalid', 401)
         link = pilot._link_for_sender(db, sender)
-        require(link and pilot.active_chat_actor(db, link) and issued >= link['linked_at'],
-                'telegram_mini_unlinked', 403)
+        require(link and pilot.active_chat_actor(db, link), 'telegram_mini_unlinked', 403)
+        require(issued >= link['linked_at'], 'telegram_mini_invalid', 401)
         # Transactions serialize with link confirmation, unlink, and other exchanges.
         # Receipts survive logout and unlink for at least as long as a proof is fresh.
         db.execute('DELETE FROM web_sessions WHERE hash IN '
