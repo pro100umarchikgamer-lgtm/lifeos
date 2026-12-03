@@ -6,7 +6,7 @@ from zoneinfo import ZoneInfo
 
 from backend.budget_inbox import BudgetInbox
 from backend.inbox import Inbox
-from backend.telegram_worker import TransportError
+from backend.telegram_worker import Poller, TransportError
 from backend.tests import test_telegram_pilot as pilot_tests
 from backend.web_push import WebPush
 
@@ -28,6 +28,54 @@ class RoutingScenarios:
         at = datetime.fromtimestamp(self.now+after,device_zone or timezone.utc).replace(tzinfo=None).isoformat()
         return self.record('event',{'title':'Never send this title','schedule':{
             'localStart':at,'timezone':'device' if device_zone else 'UTC','allDay':False,'repeat':'none','interval':1,'until':None}})
+
+    def test_explicit_telegram_test_respects_account_routes_and_sends_only_generic_copy(self):
+        path = 'telegram/alert-test'
+        self.assertEqual(self.request(None,path,'POST')[0],401)
+        self.assertEqual(self.request(self.owner,path,'POST',csrf=False)[0],403)
+        self.assertEqual(self.request(self.owner,path,'POST',origin='https://other.test')[0],403)
+        self.assertEqual(self.request(self.owner,path,'POST',{'chat_id':pilot_tests.OTHER_SENDER})[0],400)
+        self.assertEqual(self.request(self.owner,path,'POST',query='chat_id=')[0],400)
+        self.assertEqual(self.request(self.owner,path,'POST')[1],{'error':'telegram_not_linked'})
+        self.link()
+        self.assertEqual(self.request(self.owner,path,'POST')[1],{'error':'telegram_test_requires_route'})
+        self.assertEqual(self.routes(tasks='web',calendar='off',finances='off')[0],200)
+        self.assertEqual(self.request(self.owner,path,'POST')[1],{'error':'telegram_test_requires_route'})
+        self.assertIsNone(self.job())
+        self.assertEqual(self.routes(tasks='web',calendar='off',finances='both')[0],200)
+        self.assertEqual(self.request(self.owner,path,'POST'),(200,{'state':'queued'}))
+        self.assertEqual(self.request(self.owner,path,'POST')[0],429)
+        self.assertEqual(self.request(self.other,path,'POST')[1],{'error':'telegram_not_linked'})
+        self.assertEqual(self.job()['category'],'finances')
+
+        sent = []
+        fake_api = SimpleNamespace(call=lambda method, body:sent.append((method,body)))
+        worker = Poller(fake_api,self.pilot,lambda:None)
+        self.assertTrue(self.pilot.alerts.deliver(worker._send_alert))
+        self.assertFalse(self.pilot.alerts.deliver(worker._send_alert))
+        self.assertEqual(sent,[('sendMessage',{
+            'chat_id':pilot_tests.SENDER,'text':'ULADIM · Проверка уведомлений',
+            'link_preview_options':{'is_disabled':True},
+        })])
+        self.assertEqual(Inbox(self.backend).list(self.owner)['notifications'],[])
+
+    def test_telegram_test_is_cancelled_on_preference_change_and_keeps_cooldown(self):
+        path = 'telegram/alert-test'
+        self.link()
+        self.assertEqual(self.routes(tasks='telegram',calendar='off',finances='off')[0],200)
+        self.assertEqual(self.request(self.owner,path,'POST')[0],200)
+        self.assertEqual(self.routes(tasks='web',calendar='telegram',finances='off')[0],200)
+        self.assertEqual(self.job()['state'],'cancelled')
+        self.assertEqual(self.routes(opt_in=False)[0],200)
+        self.assertEqual(self.routes()[0],200)
+        self.assertEqual(self.request(self.owner,path,'POST')[0],429)
+        self.now += 60
+        self.assertEqual(self.request(self.owner,path,'POST')[0],200)
+        self.assertEqual(self.request(self.owner,'telegram/disconnect','POST')[0],200)
+        self.link(number=3)
+        self.assertEqual(self.routes()[0],200)
+        self.assertEqual(self.request(self.owner,path,'POST')[0],429)
+        self.assertFalse(self.pilot.alerts.deliver(lambda *_: self.fail('Revoked chat must not receive the test')))
 
     def test_telegram_only_scheduler_and_cancellation_keep_inbox(self):
         self.assertEqual(self.routes()[0],403)
@@ -316,7 +364,6 @@ class RoutingScenarios:
         self.now += 2
         WebPush(self.backend).scan()
         sent = []
-        from backend.telegram_worker import Poller
         worker = Poller(SimpleNamespace(call=lambda method,value:sent.append((method,value))),self.pilot,lambda:None)
         self.assertTrue(self.pilot.alerts.deliver(worker._send_alert))
         self.assertFalse(self.pilot.alerts.deliver(worker._send_alert))

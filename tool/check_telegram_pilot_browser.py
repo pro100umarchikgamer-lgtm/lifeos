@@ -238,8 +238,10 @@ def main():
         assert task_count(title)==1
 
         channels=panel.locator('.telegram-alert-settings')
+        test_alert=channels.get_by_role('button',name='Отправить проверочное уведомление в Telegram',exact=True)
         alerts_opt_in=channels.get_by_role('checkbox',name='Разрешить уведомления в этом чате Telegram')
         expect(alerts_opt_in).not_to_be_checked()
+        expect(test_alert).not_to_be_visible()
         expect(page.get_by_role('heading',name='Уведомления браузера',exact=True)).to_be_visible()
         alerts_opt_in.check()
         choose_field(channels.get_by_label('Финансы',exact=True),'telegram')
@@ -259,6 +261,14 @@ def main():
         assert routing['routes']['finances']=='telegram' and routing['routes']['calendar']=='both'
         assert routing['telegram_calendar_lead_minutes']==30
         assert routing['inbox_timezone']=='Europe/Moscow' and routing['browser_calendar_timezone'] is None
+        expect(test_alert).to_be_visible()
+        test_alert.click()
+        expect(channels.get_by_text('Проверка поставлена в очередь.',exact=False)).to_be_visible()
+        test_messages=[]
+        assert pilot.alerts.deliver(lambda *args:test_messages.append(args))
+        assert test_messages==[(SENDER,'ru','test')]
+        test_alert.click()
+        expect(channels.get_by_text('Повторить проверку можно через минуту.',exact=True)).to_be_visible()
         choose_field(calendar_route,'telegram')
         expect(no_browser).to_have_count(0)
         expect(channels.get_by_text('09:00 (Europe/Moscow)',exact=False)).to_be_visible()

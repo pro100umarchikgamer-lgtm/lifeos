@@ -1,12 +1,15 @@
 """Account alert channels with separately revocable access to a private Telegram chat."""
 from .budget_inbox import BudgetInbox
-from .service import Failure, require
+from .service import Failure, require, token_hash
 
 CATEGORIES = ('tasks','calendar','finances')
 ROUTES = ('web','telegram','both','off')
 DEFAULTS = {'tasks':'web','calendar':'web','finances':'off'}
 CALENDAR_LEADS = frozenset({5, 15, 30, 60})
 TELEGRAM_CALENDAR_LEADS = CALENDAR_LEADS | {0}
+TELEGRAM_TEST_SOURCE = 'uladim:test-notification'
+TELEGRAM_TEST_COOLDOWN = 60
+TELEGRAM_TEST_EXPIRY = 300
 
 
 def route_for(db, uid, category):
@@ -95,6 +98,32 @@ class NotificationRoutes:
                     'telegram_calendar_lead_minutes':lead,'inbox_timezone':inbox_timezone,
                     'browser_calendar_timezone':browser['timezone'] if browser else None}
 
+    def test(self, actor):
+        uid = actor['id']
+        with self.backend.transaction(account_id=uid) as db:
+            now = int(self.backend.clock())
+            self.pilot._authorize_web(db, actor, now)
+            link = db.execute('SELECT * FROM telegram_pilot_links WHERE bot_id=? AND user_id=?',
+                              (self.pilot.bot_id, uid)).fetchone()
+            require(link and self.pilot.active_chat_actor(db, link), 'telegram_not_linked', 409)
+            require(db.execute('SELECT 1 FROM telegram_alert_consents WHERE user_id=?', (uid,)).fetchone(),
+                    'telegram_test_requires_route', 409)
+            category = next((name for name in CATEGORIES if allows(db, uid, name, 'telegram')), None)
+            require(category, 'telegram_test_requires_route', 409)
+
+            limit_key = token_hash('telegram-alert-test:' + uid)
+            prior = db.execute('SELECT until_at FROM auth_limits WHERE key=?', (limit_key,)).fetchone()
+            require(prior is None or prior['until_at'] <= now, 'rate_limited', 429)
+            db.execute('INSERT INTO auth_limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET until_at=excluded.until_at',
+                       (limit_key, now + TELEGRAM_TEST_COOLDOWN))
+            # A test uses a real enabled route without referencing a user record.
+            # Its source cannot be a record UUID or a budget occurrence key.
+            db.execute("""INSERT INTO telegram_alert_queue
+                (user_id,category,source_id,revision,occurrence,expires_at,next_attempt,state)
+                VALUES(?,?,?,?,?,?,?,'queued')""",
+                (uid, category, TELEGRAM_TEST_SOURCE, 0, now, now + TELEGRAM_TEST_EXPIRY, now))
+        return {'state':'queued'}
+
     def deliver(self, send):
         if not self.pilot.settings.telegram_pilot_ready():
             return False
@@ -139,7 +168,8 @@ class NotificationRoutes:
             from .telegram_worker import TransportError
 
             try:
-                send(link['sender_id'],link['locale'],current['category'])
+                kind = 'test' if current['source_id'] == TELEGRAM_TEST_SOURCE else current['category']
+                send(link['sender_id'],link['locale'],kind)
             except TransportError as error:
                 if error.terminal:
                     raise
@@ -152,6 +182,8 @@ class NotificationRoutes:
         return True
 
     def _source_available(self, db, actor, job, now):
+        if job['source_id'] == TELEGRAM_TEST_SOURCE:
+            return True
         if job['category'] == 'finances':
             # Old queue rows had only the budget UUID, which cannot prove
             # a specific period and threshold. They cannot be delivered.

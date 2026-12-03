@@ -317,7 +317,7 @@ class Web:
                     db.execute('DELETE FROM web_sessions WHERE hash=?', (token_hash(token),))
             return {'logged_out': True}, headers + [self.cookie('', staff, True)]
         query = parse_qs(env.get('QUERY_STRING', ''), keep_blank_values=(
-            action in ('layout-order', 'recovery/purge-preview', 'recovery/purge')
+            action in ('layout-order', 'recovery/purge-preview', 'recovery/purge', 'telegram/alert-test')
             or action == 'pages' or action.startswith('pages/')
             or action == 'android-releases' or action.startswith('android-releases/')))
         if staff and method == 'GET' and action.startswith('pages/media/'):
@@ -568,6 +568,11 @@ class Web:
 
             require(not q, 'invalid_fields')
             return TelegramPilot(self.backend,self.settings).alerts.settings(actor,b if method=='POST' else None)
+        if action == 'telegram/alert-test' and method == 'POST':
+            from .telegram_pilot import TelegramPilot
+
+            require(not b and not q, 'invalid_fields')
+            return TelegramPilot(self.backend,self.settings).alerts.test(actor)
         if action == 'telegram/finance' and method in ('GET','POST'):
             from .telegram_pilot import TelegramPilot
 

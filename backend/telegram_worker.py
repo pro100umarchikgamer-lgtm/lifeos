@@ -236,11 +236,15 @@ class Poller:
         from .notification_copy import message
         from .notification_routes import BUDGET_ALERT
 
-        keys = {'tasks':'system_task_reminder','calendar':'system_calendar_reminder'}
+        keys = {'tasks':'system_task_reminder','calendar':'system_calendar_reminder',
+                'test':'system_test_notification'}
         body = BUDGET_ALERT.get(locale,BUDGET_ALERT['en']) if category=='finances' else message(keys[category],locale)
+        text = 'ULADIM · ' + body
+        if category != 'test':
+            text += '\n' + self.pilot.settings.site_origin + '/app'
         self.api.call('sendMessage', {
             'chat_id':chat_id,
-            'text':'ULADIM · '+body+'\n'+self.pilot.settings.site_origin+'/app',
+            'text':text,
             'link_preview_options':{'is_disabled':True},
         })
 

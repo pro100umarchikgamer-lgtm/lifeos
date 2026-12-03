@@ -134,7 +134,7 @@ def erase_in(backend, db, uid, now):
             db.execute('DELETE FROM auth_limits WHERE key=?', (key,))
         for prefix in ('email:', 'confirm:'):
             db.execute('DELETE FROM early_access_limits WHERE key=?', (token_hash('early-access:'+prefix+email),))
-    for prefix in ('reauth:', 'verify:'):
+    for prefix in ('reauth:', 'verify:', 'telegram-alert-test:'):
         db.execute('DELETE FROM auth_limits WHERE key=?', (token_hash(prefix+uid),))
     # Linked child profiles can carry the deleted account holder's display name.
     db.execute("UPDATE profiles SET name='Deleted member',permissions='[]',archived=1,revision=revision+1 WHERE id IN (SELECT profile_id FROM memberships WHERE user_id=?)", (uid,))
