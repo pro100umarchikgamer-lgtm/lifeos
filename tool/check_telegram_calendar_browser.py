@@ -73,6 +73,8 @@ def check_calendar(page, origin, width, evidence):
     plan = agenda.get_by_role('heading', name='Планирование недели', exact=True)
     expect(period).to_have_text(re.compile(r'^декабрь 2026 г\.$', re.I))
     assert first_line(period) and first_line(today), (width, 'period wraps or clips')
+    modes = page.locator('.calendar-modes')
+    assert all(first_line(control) for control in modes.get_by_role('button').all()), (width, 'calendar mode label wraps or clips')
     assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), width
     expect(date_heading).to_have_accessible_name('четверг, 3 декабря')
     expect(plan).to_be_visible()
@@ -115,7 +117,6 @@ def check_calendar(page, origin, width, evidence):
     expect(date_heading).to_have_accessible_name('четверг, 3 декабря')
     expect(plan).to_be_visible()
 
-    modes = page.locator('.calendar-modes')
     modes.get_by_role('button', name='Неделя', exact=True).click()
     expect(page.locator('.calendar-layout')).to_have_attribute('data-mode', 'week')
     expect(grid.locator('button.calendar-date')).to_have_count(7)

@@ -166,7 +166,7 @@ function calendar(m){
   const control=button(label,()=>{
    calendarMode=key;render();
    root.querySelector('.calendar-modes [aria-pressed=true]')?.focus({preventScroll:true});
-  },'secondary');
+  });
   control.setAttribute('aria-pressed',String(calendarMode===key));modes.append(control);
  }
  const layout=E('div',undefined,'calendar-layout'),monthPanel=card(),agenda=card();
