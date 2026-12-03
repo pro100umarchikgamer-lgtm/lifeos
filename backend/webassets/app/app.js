@@ -986,7 +986,7 @@ function render({revealFinanceTab=false}={}){window.UladimFieldMenu?.close();wri
  const financeScroll=state.tab==='money'&&previous===view&&!revealFinanceTab
   ?previousMain.querySelector('.finance-navigation')?.scrollLeft:undefined;
  const m=shell();m.dataset.view=view;if(previous!==view)m.classList.add('view-enter');backgroundDirty=false;inboxCenter().stage();if(state.tab==='inbox'){inboxCenter().page(m);return;}if(state.tab==='account'){account(m);workspaceContextHelp(m);return;}if(!state.space){onboarding(m);return;}
- if(state.tab==='today')today(m);else if(state.tab==='tasks')listTasks(m);else if(state.tab==='calendar')calendar(m);else if(state.tab==='notes')listNotes(m);else if(state.tab==='money')finance(m,financeScroll);workspaceContextHelp(m);
+ if(state.tab==='today')today(m);else if(state.tab==='tasks')listTasks(m);else if(state.tab==='calendar')calendar(m);else if(state.tab==='notes')listNotes(m,previousMain);else if(state.tab==='money')finance(m,financeScroll);workspaceContextHelp(m);
 }
 function openTabSection(tab,selector){
  state.referenceSection=tab==='money'?({'#finance-ledger':'ledger','#finance-accounts':'accounts','#finance-budgets':'budgets','#finance-analysis':'analysis'}[selector]||''):'';
@@ -1430,7 +1430,7 @@ function clearNoteDrafts(){
   }
  }catch{}
 }
-function listNotes(m){
+function listNotes(m,previousMain){
  const copy=globalThis.UladimI18n.copy("grp_12edc7202d57",{
   ru:['Ваши идеи','Важное, к чему хочется вернуться.','Новая заметка','Все заметки'],
   en:['Your ideas','Keep what you want to come back to.','New note','All notes'],
@@ -1448,7 +1448,11 @@ function listNotes(m){
  const count=E('span',undefined,'notes-count');
  append(libraryHeading,E('h2',copy[3]),count);
  const searchField=E('div',undefined,'notes-search');
- const search=input(searchField,'search',NOTE_SEARCH_COPY[state.lang]||NOTE_SEARCH_COPY.en,'search','',false);
+ const searchScope=privateEpoch+':'+state.space;
+ const previousQuery=previousMain?.dataset.noteSearchScope===searchScope
+  ?previousMain.querySelector('.notes-search input')?.value:'';
+ m.dataset.noteSearchScope=searchScope;
+ const search=input(searchField,'search',NOTE_SEARCH_COPY[state.lang]||NOTE_SEARCH_COPY.en,'search',previousQuery||'',false);
  search.placeholder=NOTE_SEARCH_COPY[state.lang]||NOTE_SEARCH_COPY.en;
  const searchIcon=icon(''),searchPath=document.createElementNS(searchIcon.namespaceURI,'path');
  searchPath.setAttribute('d','M17.5 10.5a7 7 0 1 1-14 0 7 7 0 0 1 14 0Zm-2 5 5 5');
