@@ -147,6 +147,23 @@ class PilotScenarios(PilotFixture):
             self.assertIsNone(TelegramPilot(self.backend,config).process(self.update(1,'/help')))
         self.assertFalse(Settings.__dataclass_fields__['telegram_pilot_enabled'].default)
 
+    def test_public_audience_allows_verified_participants_with_separate_private_links(self):
+        self.settings = replace(self.settings, telegram_pilot_audience='open', telegram_pilot_allowlist=())
+        self.web = Web(self.backend, self.settings)
+        self.pilot = TelegramPilot(self.backend, self.settings)
+        self.assertTrue(self.request(self.other, 'session')[1]['telegram_pilot_available'])
+        self.assertNotIn('telegram_pilot_available', self.request(self.pending, 'session')[1])
+        self.assertEqual(self.request(self.pending, 'telegram/invite', 'POST')[0], 401)
+        self.assertEqual(self.pilot.process(self.update(1, '/task Private')).kind, 'unlinked')
+        self.link(self.other, SENDER, 2)
+        self.assertEqual(self.pilot.process(self.update(3, '/task Visible to participant')).kind, 'created')
+        self.assertEqual(self.pilot.process(self.update(4, 'Unrelated chat', OTHER_SENDER)).kind, 'unlinked')
+        self.assertEqual(self.tasks(), [])
+        self.assertEqual([r['data']['title'] for r in self.tasks(self.other, self.other_personal)],
+                         ['Visible to participant'])
+        self.assertEqual(self.request(self.other, 'telegram/disconnect', 'POST')[0], 200)
+        self.assertEqual(self.pilot.process(self.update(5, '/task Disconnected')).kind, 'unlinked')
+
     def test_forwarded_invite_claim_needs_exact_original_session_and_code(self):
         raw=self.issue(self.owner)
         with self.backend.connect() as db:
@@ -226,10 +243,12 @@ class PilotScenarios(PilotFixture):
         poller._send(code)
         method,body=api.call.call_args_list[-2].args
         self.assertEqual(method,'sendMessage')
-        button,=body['reply_markup']['inline_keyboard'][0]
-        settings_url=self.settings.site_origin+'/app?telegram=1&lang=ru&view=account&section=notifications'
-        self.assertEqual(button['web_app'],{'url':settings_url})
-        self.assertNotIn(code.code,settings_url)
+        [copy_button], [button] = body['reply_markup']['inline_keyboard']
+        self.assertEqual(copy_button['copy_text'], {'text': code.code})
+        home_url = self.settings.site_origin+'/app?telegram=1&lang=ru'
+        settings_url = home_url+'&view=account&section=notifications'
+        self.assertEqual(button['web_app'], {'url': home_url})
+        self.assertNotIn(code.code, home_url)
         method,body=api.call.call_args.args
         self.assertEqual(method,'setChatMenuButton')
         self.assertEqual(body['menu_button']['web_app'],{'url':self.settings.site_origin+'/app?telegram=1&lang=ru'})
@@ -241,8 +260,11 @@ class PilotScenarios(PilotFixture):
         self.assertEqual(method,'sendMessage')
         self.assertIn('Чат подключён',body['text'])
         self.assertIn('/task Позвонить врачу',body['text'])
-        button,=body['reply_markup']['inline_keyboard'][0]
-        self.assertEqual(button['web_app'],{'url':self.settings.site_origin+'/app?telegram=1&lang=ru'})
+        [button], [tasks, ledger] = body['reply_markup']['inline_keyboard']
+        self.assertEqual(button['web_app'], {'url': home_url})
+        self.assertEqual(tasks['web_app'], {'url': home_url+'&view=tasks'})
+        self.assertEqual(ledger['web_app'], {'url': home_url+'&view=money&section=ledger'})
+        self.assertNotIn(self.settings.site_origin, body['text'])
 
         reply=self.pilot.process(self.update(7,'/finance 350'))
         self.assertEqual(reply.kind,'finance_disabled')

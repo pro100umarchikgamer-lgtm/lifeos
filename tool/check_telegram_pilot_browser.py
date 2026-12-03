@@ -316,9 +316,10 @@ def main():
         poller._send(proof)
         method,body=sent[-2]
         assert method=='sendMessage'
-        resume_url=body['reply_markup']['inline_keyboard'][0][0]['web_app']['url']
-        assert resume_url==setup_url and token not in resume_url and proof.code not in resume_url
-        page.goto(resume_url)
+        [copy_button], [home_button] = body['reply_markup']['inline_keyboard']
+        assert copy_button['copy_text']['text'] == proof.code
+        assert home_button['web_app']['url'] == origin+'/app?telegram=1&lang=ru'
+        page.reload()  # Confirm in the same window that issued the invitation.
         expect(panel.locator('input[name=code]')).to_be_visible()
         panel.locator('input[name=code]').fill(proof.code)
         panel.get_by_role('button',name='Подтвердить подключение',exact=True).click()

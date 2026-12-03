@@ -40,13 +40,16 @@ class Settings:
     telegram_login_client_id: str = ''
     telegram_login_client_secret: str = field(default='', repr=False)
     telegram_login_preview_user_id: str = ''
+    telegram_pilot_audience: str = 'allowlist'
 
     def telegram_available(self, user_id):
-        return self.telegram_pilot_ready() and user_id in self.telegram_pilot_allowlist
+        return self.telegram_pilot_ready() and bool(user_id) and (
+            self.telegram_pilot_audience == 'open' or user_id in self.telegram_pilot_allowlist)
 
     def telegram_pilot_ready(self):
         return bool(self.telegram_pilot_enabled and self.telegram_pilot_bot
-                    and self.telegram_pilot_bot_id and self.telegram_pilot_allowlist)
+                    and self.telegram_pilot_bot_id
+                    and (self.telegram_pilot_audience == 'open' or self.telegram_pilot_allowlist))
 
     @classmethod
     def load(cls, env=None):
@@ -85,6 +88,7 @@ class Settings:
             telegram_pilot_bot=e.get('TELEGRAM_PILOT_BOT','').strip().lower(),
             telegram_pilot_bot_id=int(bot_id or '0'),
             telegram_pilot_allowlist=tuple(v.strip() for v in e.get('TELEGRAM_PILOT_ALLOWLIST','').split(',') if v.strip()),
+            telegram_pilot_audience=e.get('TELEGRAM_PILOT_AUDIENCE','allowlist'),
             telegram_login_client_id=e.get('TELEGRAM_LOGIN_CLIENT_ID',''),
             telegram_login_client_secret=e.get('TELEGRAM_LOGIN_CLIENT_SECRET',''),
             telegram_login_preview_user_id=e.get('TELEGRAM_LOGIN_PREVIEW_USER_ID',''),
@@ -122,6 +126,8 @@ class Settings:
                 raise ValueError('Record erasure paths must be separate from account erasure')
         if value.telegram_pilot_bot and not re.fullmatch(r'[a-z][a-z0-9_]{1,28}bot', value.telegram_pilot_bot):
             raise ValueError('TELEGRAM_PILOT_BOT requires a Telegram bot username without @')
+        if value.telegram_pilot_audience not in ('allowlist', 'open'):
+            raise ValueError('TELEGRAM_PILOT_AUDIENCE must be allowlist or open')
         if any(not re.fullmatch(r'[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}', uid) for uid in value.telegram_pilot_allowlist):
             raise ValueError('TELEGRAM_PILOT_ALLOWLIST requires exact account UUIDs')
         if (bool(value.telegram_login_client_id) != bool(value.telegram_login_client_secret)

@@ -32,6 +32,9 @@ MINI_APP_DESTINATIONS = {
     'calendar': ({'view': 'calendar'}, {
         'ru': 'Открыть календарь', 'en': 'Open calendar', 'uz-Latn': 'Taqvimni ochish',
     }),
+    'ledger': ({'view': 'money', 'section': 'ledger'}, {
+        'ru': 'Операции', 'en': 'Transactions', 'uz-Latn': 'Amallar',
+    }),
     'finances': ({'view': 'money', 'section': 'budgets'}, {
         'ru': 'Открыть бюджеты', 'en': 'Open budgets', 'uz-Latn': 'Budjetlarni ochish',
     }),
@@ -47,7 +50,9 @@ COPY = {
         'finance_format': 'Отправьте сумму и валюту, например «−350 ₽». Для задачи отправьте «/task Позвонить врачу» одним сообщением.',
         'finance_accounts': 'Подходящий личный счёт недоступен. Проверьте настройки в ULADIM.',
         'finance_rejected': 'Операцию не удалось сохранить. Проверьте счёт в ULADIM.',
-        'code': 'Код ULADIM: {code}. Вернитесь в то же окно ULADIM, где создали ссылку, и введите код там. Никому его не пересылайте.',
+        'copy_code': 'Скопировать код',
+        'beta': 'Во время открытого теста Telegram бесплатен. О переходе на второй тариф предупредим минимум за два месяца.',
+        'code': 'Код подключения: {code}\n\nВведите его в том окне ULADIM, где создали ссылку. После подтверждения нажмите «Открыть ULADIM» здесь в чате. Никому не передавайте код.',
         'help': 'Откройте настройки кнопкой ниже. Войдите или создайте аккаунт в мини-приложении ULADIM. В разделе Telegram нажмите «Создать ссылку», откройте по ней бота и введите восемь цифр из чата в том же окне ULADIM.',
         'help_connected': 'Чат подключён. Для задачи отправьте название или «/task Позвонить врачу». Для отключения отправьте /disconnect.',
         'unlinked': 'Подключите чат через «Профиль → Уведомления → Telegram» в ULADIM.',
@@ -69,7 +74,9 @@ COPY = {
         'finance_format': 'Send an amount and currency, such as “−350 RUB”. For a task, send “/task Call the doctor” in one message.',
         'finance_accounts': 'A matching personal account is unavailable. Check ULADIM settings.',
         'finance_rejected': 'Could not save the transaction. Check the account in ULADIM.',
-        'code': 'ULADIM code: {code}. Return to the ULADIM window where you created the link and enter the code there. Do not share it.',
+        'copy_code': 'Copy code',
+        'beta': 'Telegram is free during the open test. We will give at least two months’ notice before moving it to the second subscription tier.',
+        'code': 'Connection code: {code}\n\nEnter it in the ULADIM window where you created the link. Then tap “Open ULADIM” here in the chat. Keep the code private.',
         'help': 'Use the button below to open settings. Sign in or create an account in the ULADIM Mini App. Under Telegram, select Create link, open the bot from that link, and enter the eight digits from the chat in the same ULADIM window.',
         'help_connected': 'This chat is connected. Send a task title or “/task Call the doctor”. Send /disconnect to unlink the chat.',
         'unlinked': 'Connect this chat under Profile → Notifications → Telegram in ULADIM.',
@@ -91,7 +98,9 @@ COPY = {
         'finance_format': '«−350 UZS» kabi summa va valyutani yuboring. Vazifa uchun «/task Shifokorga qo‘ng‘iroq qilish»ni bitta xabarda yuboring.',
         'finance_accounts': 'Mos shaxsiy hisob topilmadi. ULADIM sozlamalarini tekshiring.',
         'finance_rejected': 'Amalni saqlab bo‘lmadi. ULADIMda hisobni tekshiring.',
-        'code': 'ULADIM kodi: {code}. Havolani yaratgan ULADIM oynasiga qayting va kodni o‘sha yerda kiriting. Kodni hech kimga yubormang.',
+        'copy_code': 'Kodni nusxalash',
+        'beta': 'Ochiq sinov davomida Telegram bepul. Ikkinchi tarifga o‘tishdan kamida ikki oy oldin xabar beramiz.',
+        'code': 'Ulash kodi: {code}\n\nKodni havola yaratilgan ULADIM oynasiga kiriting. Tasdiqlagach, shu chatda «ULADIMni ochish»ni bosing. Kodni hech kimga bermang.',
         'help': 'Quyidagi tugma orqali sozlamalarni oching. ULADIM mini ilovasiga kiring yoki hisob yarating. Telegram bo‘limida «Havola yaratish»ni bosing, botni havola orqali oching va chatdagi sakkiz xonali kodni ULADIMning o‘sha oynasiga kiriting.',
         'help_connected': 'Chat ulangan. Vazifa nomini yoki «/task Shifokorga qo‘ng‘iroq qilish» xabarini yuboring. Uzish uchun /disconnect yuboring.',
         'unlinked': 'Bu chatni ULADIMdagi Profil → Bildirishnomalar → Telegram bo‘limida ulang.',
@@ -283,20 +292,37 @@ class Poller:
                     raise
         copy_key = 'help_connected' if reply.kind == 'help' and reply.help_connected else reply.kind
         text = reply.description or COPY[reply.locale][copy_key].format(code=reply.code)
-        origin = self.pilot.settings.site_origin
-        if copy_key in ('created', 'help_connected', 'finance_help', 'workspace_required', 'capture_rejected',
-                          'finance_saved', 'finance_accounts', 'finance_rejected'):
-            text += '\n' + origin + '/app'
+        if copy_key == 'help' and self.pilot.settings.telegram_pilot_audience == 'open':
+            text += '\n\n' + COPY[reply.locale]['beta']
         launcher = self._mini_app_button('home',reply.locale)
         body = {'chat_id': reply.chat_id, 'text': text, 'link_preview_options': {'is_disabled': True}}
+        rows = []
         if reply.buttons:
-            body['reply_markup'] = {'inline_keyboard': [
-                [{'text':label,'callback_data':value}] for label,value in reply.buttons
-            ]}
-        elif copy_key in ('help', 'unlinked', 'invite_invalid', 'finance_disabled', 'code'):
-            body['reply_markup'] = {'inline_keyboard': [[self._mini_app_button('settings',reply.locale)]]}
-        elif copy_key in ('help_connected', 'finance_help', 'created'):
-            body['reply_markup'] = {'inline_keyboard': [[launcher]]}
+            # The last action always cancels the draft. Keep it separate from
+            # choices and put longer account names on their own row.
+            choices = [{'text': label, 'callback_data': value} for label, value in reply.buttons]
+            for button in choices[:-1]:
+                if (rows and len(rows[-1]) == 1 and len(rows[-1][0]['text']) <= 12
+                        and len(button['text']) <= 12):
+                    rows[-1].append(button)
+                else:
+                    rows.append([button])
+            rows.append([choices[-1]])
+        elif copy_key == 'code':
+            rows = [[{'text': COPY[reply.locale]['copy_code'], 'copy_text': {'text': reply.code}}], [launcher]]
+        elif copy_key in ('help', 'unlinked', 'invite_invalid', 'finance_disabled', 'finance_accounts',
+                          'finance_rejected'):
+            rows = [[self._mini_app_button('settings', reply.locale)]]
+        elif copy_key in ('help_connected', 'finance_help'):
+            rows = [[launcher], [self._mini_app_button('tasks', reply.locale),
+                                 self._mini_app_button('ledger', reply.locale)]]
+        elif copy_key in ('workspace_required', 'capture_rejected'):
+            rows = [[launcher]]
+        elif copy_key in ('created', 'finance_saved'):
+            destination = 'tasks' if copy_key == 'created' else 'ledger'
+            rows = [[self._mini_app_button(destination, reply.locale)]]
+        if rows:
+            body['reply_markup'] = {'inline_keyboard': rows}
         try:
             self.api.call('sendMessage', body)
         except TransportError as error:
