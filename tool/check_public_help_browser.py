@@ -111,6 +111,22 @@ def main():
             assert not errors,errors
             results.append({'legal_metadata':'partial/invalid/unverified facts retain draft; complete verified synthetic facts publish; public support email shown'})
             results.append({'search':'match/empty/clear passed','keyboard':'native details Enter passed','context_anchors':len(ANCHORS),'config_outage':'six informational routes passed','page_errors':errors})
+            # A published price notice and its searchable FAQ answer must remain consistent.
+            for locale, notice in [('ru', 'минимум за два месяца'), ('en', 'at least two months'),
+                                   ('uz-Latn', 'kamida ikki oy'), ('uz-Cyrl', 'камида икки ой')]:
+                next_window += 61
+                page.goto(origin+'/plans?lang='+locale)
+                terms = page.locator('.telegram-beta-terms')
+                expect(terms).to_contain_text(notice)
+                plan_text = terms.inner_text()
+                assert 'Telegram' in plan_text and 'Plus' in plan_text
+                page.goto(origin+'/faq?lang='+locale)
+                page.locator('#help-search').fill('Telegram Plus')
+                answer = page.locator('#plans .telegram-beta-terms')
+                expect(answer).to_be_visible()
+                expect(answer).to_have_text(plan_text)
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            results.append({'telegram_open_beta': 'pricing and searchable FAQ match in RU, EN and both Uzbek scripts'})
             browser.close()
     (OUT/'browser-results.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
     print(json.dumps(results,ensure_ascii=False))

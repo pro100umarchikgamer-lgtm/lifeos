@@ -1035,9 +1035,32 @@ function applicationPage() {
  const target=document.getElementById(location.hash.slice(1));
  if(target)requestAnimationFrame(()=>target.scrollIntoView());
 }
+// These terms apply to Telegram linking throughout the open beta, including edited public pages.
+const telegramBetaTerms = {
+ ru: 'Во время открытого теста привязка Telegram бесплатна. Позже она войдёт в платный тариф Plus. Мы предупредим об этом минимум за два месяца.',
+ en: 'Telegram account linking is free during the open beta. It will later be part of the paid Plus plan. We’ll give you at least two months’ notice before this changes.',
+ 'uz-Latn': 'Ochiq sinov davrida Telegram hisobini ulash bepul. Keyinchalik bu imkoniyat pullik Plus tarifiga o‘tadi. Bu haqda kamida ikki oy oldin xabar beramiz.',
+ 'uz-Cyrl': 'Очиқ синов даврида Telegram ҳисобини улаш бепул. Кейинчалик бу имконият пуллик Plus тарифига ўтади. Бу ҳақда камида икки ой олдин хабар берамиз.',
+ de: 'Während der offenen Beta ist die Verknüpfung mit Telegram kostenlos. Später wird sie Teil des kostenpflichtigen Plus-Tarifs. Wir informieren dich mindestens zwei Monate vor der Umstellung.',
+ fr: 'Pendant la bêta ouverte, la liaison avec Telegram est gratuite. Elle fera ensuite partie de l’offre payante Plus. Nous vous préviendrons au moins deux mois avant ce changement.',
+ es: 'Vincular Telegram es gratis durante la beta abierta. Más adelante, esta función formará parte del plan de pago Plus. Te avisaremos con al menos dos meses de antelación.',
+ it: 'Durante la beta aperta puoi collegare Telegram gratuitamente. In seguito questa funzione farà parte del piano Plus a pagamento. Ti avviseremo con almeno due mesi di anticipo.',
+ pt: 'Vincular o Telegram é grátis durante a fase beta aberta. Depois, essa função fará parte do plano pago Plus. Avisaremos com pelo menos dois meses de antecedência.',
+ kk: 'Ашық сынақ кезінде Telegram аккаунтын байланыстыру тегін. Кейін бұл мүмкіндік ақылы Plus тарифіне кіреді. Өзгеріс туралы кемінде екі ай бұрын хабарлаймыз.',
+ uk: 'Під час відкритого тестування прив’язка Telegram безплатна. Згодом вона увійде до платного тарифу Plus. Ми попередимо про це щонайменше за два місяці.',
+ ka: 'ღია ბეტატესტის დროს Telegram-ის ანგარიშის დაკავშირება უფასოა. მოგვიანებით ეს ფუნქცია ფასიან Plus გეგმაში შევა. ცვლილების შესახებ სულ მცირე ორი თვით ადრე შეგატყობინებთ.',
+ az: 'Açıq sınaq müddətində Telegram hesabını əlaqələndirmək pulsuzdur. Sonradan bu imkan ödənişli Plus tarifinə daxil olacaq. Dəyişiklik barədə ən azı iki ay əvvəl xəbər verəcəyik.',
+ hy: 'Բաց փորձարկման ընթացքում Telegram հաշիվը կապելն անվճար է։ Հետագայում այս հնարավորությունը կներառվի վճարովի Plus սակագնում։ Փոփոխության մասին կտեղեկացնենք առնվազն երկու ամիս առաջ։',
+ tg: 'Дар давраи озмоиши кушода пайваст кардани ҳисоби Telegram ройгон аст. Баъдтар ин имконият ба тарофаи пулакии Plus дохил мешавад. Мо дар ин бора на камтар аз ду моҳ пеш хабар медиҳем.',
+ ky: 'Ачык сыноо учурунда Telegram аккаунтун байланыштыруу акысыз. Кийин бул мүмкүнчүлүк акы төлөнүүчү Plus тарифине кирет. Өзгөрүү тууралуу кеминде эки ай мурда кабарлайбыз.'
+};
+function telegramLinkTerms(){
+ return telegramBetaTerms[authLanguage] || telegramBetaTerms.en;
+}
 async function planComparison(target){
  const data=await api('plans');const section=el('section',undefined,'plan-comparison help-plans');
  add(section,el('h2',pageCopy("comparison.title",globalThis.UladimI18n.text("literal_bcb6c49db733",{},"Планируйте в своём ритме"))),el('p',pageCopy("comparison.note",globalThis.UladimI18n.text("literal_3c107369393b",{},"Все текущие возможности доступны бесплатно.")),'access-free-note'),el('p',pageCopy("comparison.body",globalThis.UladimI18n.text("literal_2cdea298da98",{},"Задачи, заметки, календарь, финансы, импорт и семейное пространство. Начните без карты и обязательств."))));
+ section.append(el('p',telegramLinkTerms(),'telegram-beta-terms'));
  const grid=el('div',undefined,'access-plan-grid');
  for(const [tier,label,title,text,items]of [
   ['Free',pageCopy("free.label",globalThis.UladimI18n.text("literal_fcbfc557515d",{},"Можно начать сейчас")),pageCopy("free.title",globalThis.UladimI18n.text("literal_3f555b1a8a35",{},"Важное под рукой")),pageCopy("free.body",globalThis.UladimI18n.text("literal_de7c0c72a41d",{},"Всё, что уже работает в ULADIM, доступно бесплатно.")),[
@@ -1283,8 +1306,12 @@ const publicExperience=(()=>{
    editorialRegion(section,'topic.'+id,questions,({id:anchor,fields})=>{
     if(!Object.hasOwn(hrefs,anchor))return null;
     const details=node('details',undefined,'help-question');details.id=anchor;present.add(anchor);
-    const body=node('div',undefined,'help-answer');body.append(node('p',fields.body),inline(fields.label,hrefs[anchor]));
-    details.append(node('summary',fields.title),body);publishedText.set(details,fields.title+' '+fields.body);return details;
+    const body=node('div',undefined,'help-answer');
+    body.append(node('p',fields.body));
+    if(anchor==='plans')body.append(node('p',telegramLinkTerms(),'telegram-beta-terms'));
+    const searchableText=fields.title+' '+body.textContent;
+    body.append(inline(fields.label,hrefs[anchor]));
+    details.append(node('summary',fields.title),body);publishedText.set(details,searchableText);return details;
    });
    for(const item of [...section.children].slice(2))entries.push({details:item,section,text:(title+' '+(publishedText.get(item)??item.textContent)).toLocaleLowerCase(authLanguage)});
    for(const original of questions){
