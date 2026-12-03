@@ -340,7 +340,8 @@ def main():
         help_action = page.get_by_role('button', name='Открыть справку', exact=True)
         page.route(lambda url: '/public-pages/document?' in url,
                    lambda route: route.fulfill(status=503), times=1)
-        help_action.click()
+        # A pointer activation in some WebViews does not focus the button.
+        help_action.evaluate('control=>{control.blur();control.click()}')
         help_dialog = page.get_by_role('dialog', name='Как пользоваться', exact=True)
         expect(help_dialog.get_by_text('Добавьте задачу и при необходимости', exact=False)).to_be_visible()
         help_dialog.get_by_role('button', name='Повторить', exact=True).click()
