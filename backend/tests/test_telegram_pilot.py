@@ -202,7 +202,6 @@ class PilotScenarios:
         self.now+=INVITE_SECONDS
         api=Mock()
         poller=Poller(api,self.pilot,lambda:None)
-        settings_url=self.settings.site_origin+'/app?view=account&section=notifications'
         cases=(('/start','help','ru','Настройки Telegram в ULADIM','Создать ссылку'),
                ('/help','help','en','Telegram settings in ULADIM','eight digits'),
                ('Yangi vazifa','unlinked','uz-Latn','ULADIMda Telegram sozlamalari','Bildirishnomalar'),
@@ -218,9 +217,20 @@ class PilotScenarios:
                 self.assertEqual(method,'sendMessage')
                 self.assertIn(phrase,body['text'])
                 self.assertNotIn(raw,repr(body))
-                self.assertEqual(body['reply_markup']['inline_keyboard'],[[{'text':label,'url':settings_url}]])
+                settings_url=self.settings.site_origin+f'/app?telegram=1&lang={locale}&view=account&section=notifications'
+                self.assertEqual(body['reply_markup']['inline_keyboard'],[[{'text':label,'web_app':{'url':settings_url}}]])
 
-        self.link(number=5)
+        code=self.link(number=5)
+        poller._send(code)
+        method,body=api.call.call_args_list[-2].args
+        self.assertEqual(method,'sendMessage')
+        button,=body['reply_markup']['inline_keyboard'][0]
+        settings_url=self.settings.site_origin+'/app?telegram=1&lang=ru&view=account&section=notifications'
+        self.assertEqual(button['web_app'],{'url':settings_url})
+        self.assertNotIn(code.code,settings_url)
+        method,body=api.call.call_args.args
+        self.assertEqual(method,'setChatMenuButton')
+        self.assertEqual(body['menu_button']['web_app'],{'url':self.settings.site_origin+'/app?telegram=1&lang=ru'})
         reply=self.pilot.process(self.update(6,'/help'))
         self.assertEqual(reply.kind,'help')
         self.assertTrue(reply.help_connected)
@@ -236,7 +246,7 @@ class PilotScenarios:
         self.assertEqual(reply.kind,'finance_disabled')
         poller._send(reply)
         button,=api.call.call_args.args[1]['reply_markup']['inline_keyboard'][0]
-        self.assertEqual(button['url'],settings_url)
+        self.assertEqual(button['web_app'],{'url':settings_url})
         self.assertEqual(self.tasks(),[])
 
     def test_private_unicode_capture_in_web_sync_ignores_selected_family_and_replays(self):

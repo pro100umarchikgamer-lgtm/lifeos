@@ -33,8 +33,8 @@ COPY = {
         'finance_format': 'Отправьте сумму и валюту, например «−350 ₽». Для задачи отправьте «/task Позвонить врачу» одним сообщением.',
         'finance_accounts': 'Подходящий личный счёт недоступен. Проверьте настройки в ULADIM.',
         'finance_rejected': 'Операцию не удалось сохранить. Проверьте счёт в ULADIM.',
-        'code': 'Код ULADIM: {code}. Введите его в той же вкладке ULADIM. Никому не пересылайте код.',
-        'help': 'Откройте в ULADIM «Профиль → Уведомления → Telegram». Нажмите «Создать ссылку», откройте бота по ней и введите восемь цифр из чата в той же вкладке ULADIM.',
+        'code': 'Код ULADIM: {code}. Вернитесь в то же окно ULADIM, где создали ссылку, и введите код там. Никому его не пересылайте.',
+        'help': 'Откройте настройки кнопкой ниже. Войдите или создайте аккаунт в мини-приложении ULADIM. В разделе Telegram нажмите «Создать ссылку», откройте по ней бота и введите восемь цифр из чата в том же окне ULADIM.',
         'help_connected': 'Чат подключён. Для задачи отправьте название или «/task Позвонить врачу». Для отключения отправьте /disconnect.',
         'unlinked': 'Подключите чат через «Профиль → Уведомления → Telegram» в ULADIM.',
         'invite_invalid': 'Приглашение недоступно. Проверьте подключение в ULADIM. Если чат ещё не подключён, нажмите «Создать ссылку».',
@@ -55,8 +55,8 @@ COPY = {
         'finance_format': 'Send an amount and currency, such as “−350 RUB”. For a task, send “/task Call the doctor” in one message.',
         'finance_accounts': 'A matching personal account is unavailable. Check ULADIM settings.',
         'finance_rejected': 'Could not save the transaction. Check the account in ULADIM.',
-        'code': 'ULADIM code: {code}. Enter it in the same ULADIM tab. Do not share this code.',
-        'help': 'Open Profile → Notifications → Telegram in ULADIM. Select Create link, open the bot from that link, and enter the eight digits from the chat in the same ULADIM tab.',
+        'code': 'ULADIM code: {code}. Return to the ULADIM window where you created the link and enter the code there. Do not share it.',
+        'help': 'Use the button below to open settings. Sign in or create an account in the ULADIM Mini App. Under Telegram, select Create link, open the bot from that link, and enter the eight digits from the chat in the same ULADIM window.',
         'help_connected': 'This chat is connected. Send a task title or “/task Call the doctor”. Send /disconnect to unlink the chat.',
         'unlinked': 'Connect this chat under Profile → Notifications → Telegram in ULADIM.',
         'invite_invalid': 'This invitation is unavailable. Check your connection in ULADIM. If the chat is still unlinked, select Create link.',
@@ -77,8 +77,8 @@ COPY = {
         'finance_format': '«−350 UZS» kabi summa va valyutani yuboring. Vazifa uchun «/task Shifokorga qo‘ng‘iroq qilish»ni bitta xabarda yuboring.',
         'finance_accounts': 'Mos shaxsiy hisob topilmadi. ULADIM sozlamalarini tekshiring.',
         'finance_rejected': 'Amalni saqlab bo‘lmadi. ULADIMda hisobni tekshiring.',
-        'code': 'ULADIM kodi: {code}. Uni ULADIMning o‘sha varag‘ida kiriting. Kodni hech kimga yubormang.',
-        'help': 'ULADIMda Profil → Bildirishnomalar → Telegram bo‘limini oching. «Havola yaratish»ni bosing, botni havola orqali oching va chatdagi sakkiz xonali kodni ULADIMning o‘sha varag‘iga kiriting.',
+        'code': 'ULADIM kodi: {code}. Havolani yaratgan ULADIM oynasiga qayting va kodni o‘sha yerda kiriting. Kodni hech kimga yubormang.',
+        'help': 'Quyidagi tugma orqali sozlamalarni oching. ULADIM mini ilovasiga kiring yoki hisob yarating. Telegram bo‘limida «Havola yaratish»ni bosing, botni havola orqali oching va chatdagi sakkiz xonali kodni ULADIMning o‘sha oynasiga kiriting.',
         'help_connected': 'Chat ulangan. Vazifa nomini yoki «/task Shifokorga qo‘ng‘iroq qilish» xabarini yuboring. Uzish uchun /disconnect yuboring.',
         'unlinked': 'Bu chatni ULADIMdagi Profil → Bildirishnomalar → Telegram bo‘limida ulang.',
         'invite_invalid': 'Taklifdan foydalanib bo‘lmaydi. Ulanishni ULADIMda tekshiring. Chat hali ulanmagan bo‘lsa, «Havola yaratish»ni bosing.',
@@ -263,18 +263,18 @@ class Poller:
         if copy_key in ('created', 'help_connected', 'finance_help', 'workspace_required', 'capture_rejected',
                           'finance_saved', 'finance_accounts', 'finance_rejected'):
             text += '\n' + origin + '/app'
-        web_app = {'url': origin + '/app?telegram=1&lang=' + reply.locale}
-        launcher = {'text': OPEN_ULADIM[reply.locale], 'web_app': web_app}
+        mini_app_url = origin + '/app?telegram=1&lang=' + reply.locale
+        launcher = {'text': OPEN_ULADIM[reply.locale], 'web_app': {'url': mini_app_url}}
         body = {'chat_id': reply.chat_id, 'text': text, 'link_preview_options': {'is_disabled': True}}
         if reply.buttons:
             body['reply_markup'] = {'inline_keyboard': [
                 [{'text':label,'callback_data':value}] for label,value in reply.buttons
             ]}
-        elif copy_key in ('help', 'unlinked', 'invite_invalid', 'finance_disabled'):
+        elif copy_key in ('help', 'unlinked', 'invite_invalid', 'finance_disabled', 'code'):
             settings = {'text': OPEN_TELEGRAM_SETTINGS[reply.locale],
-                        'url': origin + '/app?view=account&section=notifications'}
+                        'web_app': {'url': mini_app_url + '&view=account&section=notifications'}}
             body['reply_markup'] = {'inline_keyboard': [[settings]]}
-        elif copy_key in ('help_connected', 'finance_help', 'code', 'created'):
+        elif copy_key in ('help_connected', 'finance_help', 'created'):
             body['reply_markup'] = {'inline_keyboard': [[launcher]]}
         try:
             self.api.call('sendMessage', body)

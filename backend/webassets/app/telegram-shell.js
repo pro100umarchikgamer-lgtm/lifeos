@@ -1,6 +1,6 @@
 'use strict';
 // First-party subset of Telegram's native WebView events. The bridge handles
-// window chrome only. It has no access to any account credential by design.
+// window chrome and opens Telegram links after a user action.
 (function(root){
  const document=root.document,html=document.documentElement;
  if(html.dataset.telegramMini!=='true')return;
@@ -26,6 +26,7 @@
   const destination=url(target,language);
   if(!post('web_app_open_link',{url:destination,try_instant_view:false}))root.open(destination,'_blank','noopener,noreferrer');
  }
+ function openBotInvite(invite){return post('web_app_open_tg_link',{path_full:invite.pathname+invite.search});}
  const sides=['top','right','bottom','left'];
  let safe={},content={},viewport=0,back;
  let restingHeight=0,layoutWidth,layoutAngle,keyboardWasOpen=false;
@@ -74,7 +75,7 @@
  document.addEventListener('focusin',update);
  document.addEventListener('focusout',()=>root.requestAnimationFrame(update));
  update();
- root.UladimTelegramShell={native,url,open,close:()=>post('web_app_close'),start(onBack,needsGuard){
+ root.UladimTelegramShell={native,url,open,openBotInvite,close:()=>post('web_app_close'),start(onBack,needsGuard){
   back=onBack;
   if(!native)return;
   let guarded=false;

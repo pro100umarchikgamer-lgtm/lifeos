@@ -2336,9 +2336,9 @@ async function notificationPage(content){
  }catch(error){if(!active())return;status.textContent=copy.error;failure(error);controls.append(button(copy.retry,()=>openSettings('notifications'),'secondary'));}
 }
 const TELEGRAM_SETTINGS_COPY={
- ru:{intro:'Отправьте текст боту Telegram, чтобы создать задачу в личном пространстве.',privacy:'Telegram обрабатывает сообщения боту. ULADIM использует идентификатор чата и текст для записи задачи.',connect:'Создать ссылку',open:'Открыть Telegram',hint:'Откройте бота и введите здесь полученный 8-значный код. Ссылка действует 10 минут.',confirm:'Подтвердить подключение',linked:'Telegram подключён. Чтобы отключить связь из чата, отправьте /disconnect.',disconnect:'Отключить Telegram',invalid:'Код неверен или устарел. Проверьте его или создайте новую ссылку.'},
- en:{intro:'Send text to the Telegram bot to create a task in your personal workspace.',privacy:'Telegram processes messages to the bot. ULADIM uses your chat ID and message to save the task.',connect:'Create link',open:'Open Telegram',hint:'Open the bot and enter the 8-digit code here. The link expires in 10 minutes.',confirm:'Confirm connection',linked:'Telegram is connected. Use /disconnect to unlink from the chat.',disconnect:'Disconnect Telegram',invalid:'The code is incorrect or expired. Check it or create a new link.'},
- 'uz-Latn':{intro:'Shaxsiy makonda vazifa yaratish uchun Telegram botiga matn yuboring.',privacy:'Telegram botga yuborilgan xabarlarni qayta ishlaydi. ULADIM chat identifikatori va matndan vazifa yaratishda foydalanadi.',connect:'Havola yaratish',open:'Telegramni ochish',hint:'Botni oching va olingan 8 xonali kodni shu yerga kiriting. Havola 10 daqiqa amal qiladi.',confirm:'Ulanishni tasdiqlash',linked:'Telegram ulandi. Chatdan uzish uchun /disconnect yuboring.',disconnect:'Telegramni uzish',invalid:'Kod xato yoki muddati tugagan. Kodni tekshiring yoki yangi havola yarating.'}
+ ru:{intro:'Отправьте текст боту Telegram, чтобы создать задачу в личном пространстве.',privacy:'Telegram обрабатывает сообщения боту. ULADIM использует идентификатор чата и текст для записи задачи.',connect:'Создать ссылку',open:'Открыть Telegram',hint:'Откройте бота и введите здесь полученный 8-значный код. Ссылка действует 10 минут.',miniHint:'Откройте чат с ботом и запустите его. Затем вернитесь в это окно ULADIM и введите полученный 8-значный код. Ссылка действует 10 минут.',confirm:'Подтвердить подключение',linked:'Telegram подключён. Чтобы отключить связь из чата, отправьте /disconnect.',disconnect:'Отключить Telegram',invalid:'Код неверен или устарел. Проверьте его или создайте новую ссылку.'},
+ en:{intro:'Send text to the Telegram bot to create a task in your personal workspace.',privacy:'Telegram processes messages to the bot. ULADIM uses your chat ID and message to save the task.',connect:'Create link',open:'Open Telegram',hint:'Open the bot and enter the 8-digit code here. The link expires in 10 minutes.',miniHint:'Open the bot chat and start the bot. Then return to this ULADIM window and enter the 8-digit code. The link expires in 10 minutes.',confirm:'Confirm connection',linked:'Telegram is connected. Use /disconnect to unlink from the chat.',disconnect:'Disconnect Telegram',invalid:'The code is incorrect or expired. Check it or create a new link.'},
+ 'uz-Latn':{intro:'Shaxsiy makonda vazifa yaratish uchun Telegram botiga matn yuboring.',privacy:'Telegram botga yuborilgan xabarlarni qayta ishlaydi. ULADIM chat identifikatori va matndan vazifa yaratishda foydalanadi.',connect:'Havola yaratish',open:'Telegramni ochish',hint:'Botni oching va olingan 8 xonali kodni shu yerga kiriting. Havola 10 daqiqa amal qiladi.',miniHint:'Bot chatini oching va botni ishga tushiring. So‘ng shu ULADIM oynasiga qayting va olingan 8 xonali kodni kiriting. Havola 10 daqiqa amal qiladi.',confirm:'Ulanishni tasdiqlash',linked:'Telegram ulandi. Chatdan uzish uchun /disconnect yuboring.',disconnect:'Telegramni uzish',invalid:'Kod xato yoki muddati tugagan. Kodni tekshiring yoki yangi havola yarating.'}
 };
 const TELEGRAM_FINANCE_COPY={
  ru:{title:'Финансы в Telegram',enable:'Разрешить запись финансов из чата',mode:'Режим записи',quick:'Быстрый',detailed:'Подробный',primary:'Основной личный счёт',auto:'Сохранять однозначные операции сразу',payment:'Варианты оплаты',skip:'Не предлагать',cash:'Наличные',card:'Карта',hint:'Telegram обрабатывает введённые суммы и описания. Чтобы создать задачу после включения финансов, начните сообщение с /task.',empty:'Создайте личный счёт или проверьте настройки личного пространства.',saved:'Настройки записи финансов сохранены.'},
@@ -2475,7 +2475,7 @@ async function telegramPanel(content){
  const panel=card('Telegram');panel.classList.add('notification-panel','telegram-settings');
  const controls=E('div'),channels=E('div'),status=E('p',t('web_loading'),'small');status.setAttribute('role','status');
  append(panel,intro,E('p',copy.privacy,'small'),status,controls,channels);
- content.append(panel);
+ if(telegramShell)content.prepend(panel);else content.append(panel);
  const active=()=>epoch===privateEpoch&&panel.isConnected&&state.tab==='account'&&state.settingsTab==='notifications';
  function draw(value,focus=false){
   if(!active())return;
@@ -2503,11 +2503,14 @@ async function telegramPanel(content){
    if(url.origin!=='https://t.me'||url.username||url.password||url.hash||! /^\/[a-z][a-z0-9_]{1,28}bot$/.test(url.pathname)
      ||! /^[A-Za-z0-9_-]{43}$/.test(url.searchParams.get('start')||'')||[...url.searchParams].length!==1)throw {code:'server_error'};
    open=anchor(copy.open,url.href);open.target='_blank';open.rel='noopener noreferrer';
+   if(telegramShell?.native)open.addEventListener('click',event=>{
+    if(telegramShell.openBotInvite(url))event.preventDefault();
+   });
    actions.append(open);
   }
   actions.append(invite);controls.append(actions);
   if(value.state==='pending'||value.state==='invited'){
-   status.textContent=copy.hint;
+   status.textContent=telegramShell?.native?copy.miniHint:copy.hint;
    form(controls,'',fields=>{
     const code=input(fields,'code',t('family_code'));
     code.inputMode='numeric';code.pattern='[0-9]{8}';code.maxLength=8;

@@ -2,7 +2,7 @@
 
 ## What a participant can do
 
-Open **Profile → Notifications → Telegram** in a verified, active ULADIM account. The Telegram card explains what Telegram processes. Create a link, start the bot in a private chat, then enter the eight-digit code in the same ULADIM web session. Only the original session can confirm it. The invite expires in ten minutes and allows five incorrect attempts. Creating a new link cancels the previous one.
+From the bot's private chat, select **Telegram settings in ULADIM** to open **Profile → Notifications → Telegram** in the Mini App. The same panel is available on the website. Sign in with a verified, active ULADIM account approved for the pilot. The panel explains what Telegram processes. Create a link and start the bot in the private chat. Return to the ULADIM window where you created the link and enter the eight-digit code. Only the original session can confirm it. The invite expires in ten minutes and allows five incorrect attempts. Creating a new link cancels the previous one.
 
 After confirmation, send a new message or `/task <text>`. The worker writes a normal private task using the same validation, operation receipt and sync as Web. It requires exactly one active personal workspace owned by the user, regardless of the space displayed in Web. The reply links to ULADIM and omits the task title. Use **Disconnect Telegram** or `/disconnect` to unlink. Revoking the issuing device or all account sessions also unlinks it.
 
@@ -66,7 +66,7 @@ still delete a linked device during account erasure after an application rollbac
 
 ## Mini App Web parity
 
-The native menu points to `/app?telegram=1&lang=<locale>`. It opens the ordinary HTTPS application in a top-level WebView. The first-party bridge handles window events only. ULADIM uses the ordinary password and 2FA session. Google sign-in and Google account management open the ordinary site in a browser, and Google-only deletion reauthentication follows the same rule. A new browser cookie jar may require sign-in. The bridge does not exchange credentials or read Telegram identity data. Embedded third-party frames remain forbidden.
+The native menu points to `/app?telegram=1&lang=<locale>`. The settings button in the chat opens the same Mini App at the notifications panel. The inline button in the code message returns to that panel. The first-party bridge sends native window events and opens the validated bot invitation in the Telegram chat. ULADIM uses the ordinary password and 2FA session. Google sign-in and Google account management open the ordinary site in a browser, and Google-only deletion reauthentication follows the same rule. A new browser cookie jar may require sign-in. The bridge does not exchange credentials or read Telegram identity data. Embedded third-party frames remain forbidden.
 
 | Real Web surface | Mini App behavior | Automated evidence |
 |---|---|---|
@@ -76,7 +76,7 @@ The native menu points to `/app?telegram=1&lang=<locale>`. It opens the ordinary
 | Finance and statements | Same views, parser and review. Browser fallback leads to Operations. | CSV file chooser and preview, safe fallback URL. Existing Web tests cover exact ledger saves and retry. |
 | Personal import | Same parser and sync. Browser fallback opens the import panel. | File chooser and saved synthetic text upload. |
 | Family | Same permission checks and selected space. Chat capture ignores family selection. | Family screen, ordinary navigation and core tests that keep task writes out of family. |
-| Profile, notifications and devices | Same account and settings. Telegram capture is a distinct opt-in. | Real Telegram pilot UI confirmation in the original session. |
+| Profile, notifications and devices | Same account and settings. Telegram capture is a distinct opt-in. | First-run Mini App button, password sign-in to the requested panel, native chat handoff, confirmation in the original session and browser fallback. |
 | Security and deletion | Same reauthentication and scope. Browser handoff for Google. | Security and deletion screens open without mutations. Google handoff carries no provider proof. |
 | Viewport, safe area and close | Native insets are bounded visual hints. Back uses the app's dialog guards. | Native event simulation in Chromium and WebKit, keyboard geometry, safe areas, dirty editor Back and root close. |
 | Files opened outside the WebView | Explicit browser fallback for imports. The OS determines which browser opens links. | Verify outgoing URLs are same-origin and omit Telegram data and credentials. |

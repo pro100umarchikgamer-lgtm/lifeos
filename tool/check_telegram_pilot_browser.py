@@ -13,15 +13,18 @@ from playwright.sync_api import expect, sync_playwright
 
 from backend.control import totp
 from backend.customer_mfa import CustomerMFA
+from backend.early_access import CONSENT_VERSION, EarlyAccess
 from backend.production import Application
 from backend.telegram_login import ISSUER
 from backend.telegram_pilot import TelegramPilot
+from backend.telegram_worker import Poller
 from tool.check_web_platform import fixture, PASSWORD
 from tool.check_web_personal_import import upload
 from tool.web_browser_navigation import choose_field, open_finance_section, open_settings, open_tab
 
 BOT = 'uladim_fixture_bot'
 SENDER = 1_334_441_222
+ONBOARDING_EMAIL = 'mini-onboarding@example.test'
 NATIVE = """(() => {
  window.nativeEvents = [];
  window.TelegramWebviewProxy = {postEvent(name, data) {
@@ -38,6 +41,7 @@ NATIVE = """(() => {
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--engine', choices=('chromium', 'webkit'), default='chromium')
+    parser.add_argument('--onboarding-evidence-dir', type=Path)
     args = parser.parse_args()
     configuration = {}
     oidc_claims = {}
@@ -57,6 +61,30 @@ def main():
     with patch('tool.check_web_platform.Application', side_effect=configured), fixture(https=True) as (origin, backend, actor, workspace), sync_playwright() as runtime:
         opts = {'executable_path': os.environ['ULADIM_CHROMIUM']} if args.engine == 'chromium' and os.environ.get('ULADIM_CHROMIUM') else {}
         browser = getattr(runtime, args.engine).launch(**opts)
+        pilot=TelegramPilot(backend,configuration['value'])
+        sent=[]
+        poller=Poller(SimpleNamespace(call=lambda *payload:sent.append(payload)),pilot,lambda:None)
+
+        def update(identifier,text):
+            return {'update_id': identifier, 'message': {'message_id':identifier, 'chat': {'type':'private','id':SENDER},
+                    'from': {'id':SENDER,'is_bot':False,'language_code':'ru'}, 'date':int(backend.clock())+1,
+                    'text':text}}
+
+        def evidence(page,name,panel=None):
+            if args.onboarding_evidence_dir:
+                args.onboarding_evidence_dir.mkdir(parents=True,exist_ok=True)
+                if panel is not None:
+                    panel.evaluate("node => { node.scrollIntoView({block:'start'}); scrollBy(0,-120); }")
+                page.screenshot(path=args.onboarding_evidence_dir/(name+'.png'))
+
+        def password_login(page,email):
+            page.locator('input[name=email]').fill(email)
+            page.locator('input[name=password]').fill(PASSWORD)
+            page.get_by_role('button',name='Войти',exact=True).click()
+
+        poller._send(pilot.process(update(101,'/start')))
+        setup_url=sent[-1][1]['reply_markup']['inline_keyboard'][0][0]['web_app']['url']
+        assert setup_url==origin+'/app?telegram=1&lang=ru&view=account&section=notifications'
         context = browser.new_context(viewport={'width': 390, 'height': 844}, locale='ru-RU',timezone_id='Europe/Moscow',
                                       service_workers='block', ignore_https_errors=True, reduced_motion='reduce')
         context.add_init_script(NATIVE)
@@ -82,9 +110,10 @@ def main():
                 folder.mkdir(parents=True, exist_ok=True)
                 page.screenshot(path=str(folder / name), animations='disabled')
 
-        page.goto(origin+'/app?telegram=1&lang=ru#tgWebAppData=synthetic-untrusted')
+        page.goto(setup_url+'#tgWebAppData=synthetic-untrusted')
         expect(page.locator('html')).to_have_attribute('data-telegram-mini','true')
         expect(page.get_by_role('button',name='Войти',exact=True)).to_be_visible()
+        evidence(page,'01-mini-app-sign-in')
         assert page.evaluate("location.hash")=='' and events('web_app_ready') and events('web_app_expand')
         assert page.request.get(origin+'/account/api/session',headers={'X-Telegram-Init-Data':'synthetic-untrusted'}).status==401
         page.get_by_role('button',name='Войти через Google в браузере',exact=True).click()
@@ -102,9 +131,50 @@ def main():
         assert 'SYNTHETIC-INVITE-CODE' not in signup_url and '/account/api/google/start' not in posts
         native_event('back_button_pressed')
         expect(registration).to_have_count(0)
-        page.locator('input[name=email]').fill(actor['email'])
-        page.locator('input[name=password]').fill(PASSWORD)
-        page.get_by_role('button',name='Войти',exact=True).click()
+        with browser.new_context(locale='ru-RU',ignore_https_errors=True,service_workers='block') as signup_context:
+            signup_context.add_init_script(NATIVE)
+            new_page=signup_context.new_page()
+            new_page.goto(setup_url)
+            new_page.locator('.focus-login-links').get_by_role('button',name='Создать аккаунт',exact=True).click()
+            dialog=new_page.locator('.registration-dialog')
+            dialog.locator('input[name=email]').fill(ONBOARDING_EMAIL)
+            dialog.locator('input[name=new-password]').fill(PASSWORD)
+            mail={}
+            with patch.object(backend,'_deliver',side_effect=lambda db,email,code,purpose:mail.update({purpose:code})):
+                gate=EarlyAccess(backend)
+                control=SimpleNamespace(require=lambda *_:None,audit=lambda *_:None)
+                gate.apply(ONBOARDING_EMAIL,CONSENT_VERSION)
+                gate.confirm(ONBOARDING_EMAIL,mail['early_verify'])
+                application,=gate.list(actor,control)['applications']
+                gate.decide(actor,control,application['id'],'approved',application['revision'],'Browser fixture')
+                dialog.locator('input[name=invitation]').fill(mail['early_invite'])
+                dialog.get_by_role('button',name='Создать аккаунт',exact=True).click()
+                expect(dialog.locator('input[name=code]')).to_be_visible()
+            dialog.locator('input[name=code]').fill(mail['verification'])
+            dialog.locator('button[type=submit]').click()
+            expect(dialog).to_have_count(0)
+            password_login(new_page,ONBOARDING_EMAIL)
+            expect(new_page.get_by_role('heading',level=1,name='Уведомления',exact=True)).to_be_visible()
+            assert new_page.request.get(origin+'/account/api/session').json().get('telegram_pilot_available') is not True
+            assert len(signup_context.pages)==1
+
+        with browser.new_context(locale='ru-RU',ignore_https_errors=True,service_workers='block') as ordinary_context:
+            ordinary_context.route('https://t.me/**',lambda route:route.fulfill(body='Synthetic Telegram link'))
+            ordinary=ordinary_context.new_page()
+            ordinary.goto(origin+'/app?view=account&section=notifications')
+            password_login(ordinary,actor['email'])
+            fallback_panel=ordinary.locator('.telegram-settings')
+            fallback_panel.get_by_role('button',name='Создать ссылку',exact=True).click()
+            with ordinary.expect_popup() as popup:
+                fallback_panel.get_by_role('link',name='Открыть Telegram',exact=True).click()
+            expect(popup.value.locator('body')).to_have_text('Synthetic Telegram link')
+            expect(fallback_panel.locator('input[name=code]')).to_be_visible()
+
+        password_login(page,actor['email'])
+        panel=page.locator('.telegram-settings')
+        expect(panel.get_by_role('button',name='Создать ссылку',exact=True)).to_be_in_viewport()
+        evidence(page,'02-telegram-settings')
+        open_tab(page,'Сегодня')
         expect(page.get_by_role('heading',name='Сегодня',exact=True)).to_be_visible()
         assert page.request.get(origin+'/account/api/session').json()['user_id']==actor['id']
 
@@ -137,21 +207,29 @@ def main():
 
         open_tab(page,'Профиль')
         open_settings(page,'notifications')
-        panel=page.locator('.telegram-settings')
         panel.get_by_role('button',name='Создать ссылку',exact=True).click()
         link=panel.get_by_role('link',name='Открыть Telegram',exact=True)
         expect(link).to_be_visible()
-        token=parse_qs(urlsplit(link.get_attribute('href')).query)['start'][0]
-        pilot=TelegramPilot(backend,configuration['value'])
-        def update(identifier,text):
-            return {'update_id': identifier, 'message': {'message_id':identifier, 'chat': {'type':'private','id':SENDER},
-                    'from': {'id':SENDER,'is_bot':False,'language_code':'ru'}, 'date':int(backend.clock())+1,
-                    'text':text}}
-        code=pilot.process(update(1,'/start '+token)).code
+        invite=urlsplit(link.get_attribute('href'))
+        token=parse_qs(invite.query)['start'][0]
+        evidence(page,'03-chat-invite-and-confirmation',panel)
+        external_events=len(events('web_app_open_link'))
+        link.evaluate("node => node.href='/privacy'")
+        link.click()
+        assert events('web_app_open_tg_link')==[{'path_full':invite.path+'?'+invite.query}]
+        assert len(events('web_app_open_link'))==external_events and len(context.pages)==1
+        proof=pilot.process(update(1,'/start '+token))
+        poller._send(proof)
+        method,body=sent[-2]
+        assert method=='sendMessage'
+        resume_url=body['reply_markup']['inline_keyboard'][0][0]['web_app']['url']
+        assert resume_url==setup_url and token not in resume_url and proof.code not in resume_url
+        page.goto(resume_url)
         expect(panel.locator('input[name=code]')).to_be_visible()
-        panel.locator('input[name=code]').fill(code)
+        panel.locator('input[name=code]').fill(proof.code)
         panel.get_by_role('button',name='Подтвердить подключение',exact=True).click()
         expect(panel.get_by_role('button',name='Отключить Telegram',exact=True)).to_be_visible()
+        evidence(page,'04-telegram-connected',panel)
         title='Веб-задача из чата · O‘zbekcha'
         task_update=update(2,title)
         receipt=pilot.process(task_update)
@@ -549,7 +627,7 @@ def main():
             assert page.request.get(public_origin+'/account/api/session').json()['user_id']==public_actor['id']
 
         print('TELEGRAM_MINI_BROWSER_PASS',args.engine,browser.version,
-              'login, saved locale, viewport, Back/Close, real task and finance sync, alert settings, files, Google signup return, public Telegram sign-in with MFA')
+              'Mini App signup and chat setup, ordinary Web fallback, saved locale, viewport, Back/Close, real task and finance sync, alert settings, files, Google signup return, public Telegram sign-in with MFA')
         browser.close()
 
 
