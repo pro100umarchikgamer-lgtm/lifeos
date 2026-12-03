@@ -62,6 +62,9 @@ def main():
     with patch('tool.check_web_platform.Application', side_effect=configured), fixture(https=True) as (origin, backend, actor, workspace), sync_playwright() as runtime:
         opts = {'executable_path': os.environ['ULADIM_CHROMIUM']} if args.engine == 'chromium' and os.environ.get('ULADIM_CHROMIUM') else {}
         browser = getattr(runtime, args.engine).launch(**opts)
+        fixture_clock = backend.clock
+        rate_window_offset = 0
+        backend.clock = lambda: fixture_clock() + rate_window_offset
         pilot=TelegramPilot(backend,configuration['value'])
         sent=[]
         poller=Poller(SimpleNamespace(call=lambda *payload:sent.append(payload)),pilot,lambda:None)
@@ -277,11 +280,17 @@ def main():
             ('calendar','view=calendar','.calendar-layout','Открыть календарь'),
             ('finances','view=money&section=budgets','#finance-budgets','Открыть бюджеты'),
         )
+        # These independent launches share the fixture's loopback IP. Keep the
+        # real limiter in force without spending the preceding flow's budget.
+        rate_window_offset += 61
         with browser.new_context(viewport={'width':390,'height':844},locale='ru-RU',
                                  ignore_https_errors=True,service_workers='block',
                                  reduced_motion='reduce') as reminder_context:
             reminder_context.add_init_script(NATIVE)
             reminder_page=reminder_context.new_page()
+            limited_paths=[]
+            reminder_page.on('response', lambda response:limited_paths.append(urlsplit(response.url).path)
+                             if response.status==429 else None)
             for category,route,selector,label in reminder_destinations:
                 poller._send_alert(SENDER,'ru',category)
                 method,payload=sent[-1]
@@ -289,12 +298,16 @@ def main():
                 button=payload['reply_markup']['inline_keyboard'][0][0]
                 url=button['web_app']['url']
                 assert button['text']==label and url==origin+'/app?telegram=1&lang=ru&'+route
-                reminder_page.goto(url)
+                response=reminder_page.goto(url)
+                assert response.status==200, (category,response.status,limited_paths)
                 expect(reminder_page.locator('html')).to_have_attribute('data-telegram-mini','true')
                 if category=='tasks':
                     expect(reminder_page.get_by_role('button',name='Войти',exact=True)).to_be_visible()
                     password_login(reminder_page,actor['email'])
-                expect(reminder_page.locator(selector)).to_be_visible()
+                try:
+                    expect(reminder_page.locator(selector)).to_be_visible()
+                except AssertionError as error:
+                    raise AssertionError(f'{category} reminder failed (HTTP 429 paths: {limited_paths})') from error
                 if category=='finances':
                     expect(reminder_page.locator('.finance-budget-remaining strong').first).not_to_have_text('—')
                     current=reminder_page.locator('.finance-navigation [data-section="budgets"][aria-current="page"]')
@@ -303,7 +316,9 @@ def main():
                 assert not reminder_page.evaluate("nativeEvents.some(event => event.name==='web_app_open_link')")
                 assert len(reminder_context.pages)==1
                 evidence(reminder_page,'05-reminder-'+category)
+            assert not limited_paths, limited_paths
 
+        rate_window_offset += 61
         choose_field(calendar_route,'telegram')
         expect(no_browser).to_have_count(0)
         expect(channels.get_by_text('09:00 (Europe/Moscow)',exact=False)).to_be_visible()
