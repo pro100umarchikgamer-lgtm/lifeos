@@ -287,6 +287,20 @@ def main():
 
         open_tab(page,'Профиль')
         open_settings(page,'notifications')
+        channels=panel.locator('.telegram-alert-settings')
+        alerts_opt_in=channels.get_by_role('checkbox',name='Разрешить уведомления в этом чате Telegram')
+        route_form=channels.locator('form')
+        paused=channels.get_by_text('Отправка в Telegram приостановлена.',exact=False)
+        save_routes=route_form.get_by_role('button',name='Сохранить',exact=True)
+        expect(alerts_opt_in).to_be_disabled()
+        choose_field(channels.get_by_label('Календарь',exact=True),'telegram')
+        expect(paused).to_contain_text('подключите Telegram и разрешите уведомления')
+        previous_saves=posts.count('/account/api/telegram/alert-routes')
+        save_routes.click()
+        expect(route_form.get_by_role('status')).to_contain_text('подключите Telegram и разрешите уведомления')
+        assert posts.count('/account/api/telegram/alert-routes')==previous_saves
+        assert page.request.get(origin+'/account/api/telegram/alert-routes').json()['routes']['calendar']=='web'
+        evidence(page,'02-telegram-route-requires-connection',channels)
         panel.get_by_role('button',name='Создать ссылку',exact=True).click()
         link=panel.get_by_role('link',name='Открыть Telegram',exact=True)
         expect(link).to_be_visible()
@@ -317,14 +331,16 @@ def main():
         assert TelegramPilot(backend,configuration['value']).process(task_update)==receipt
         assert task_count(title)==1
 
-        channels=panel.locator('.telegram-alert-settings')
         test_alert=channels.get_by_role('button',name='Отправить проверочное уведомление в Telegram',exact=True)
-        alerts_opt_in=channels.get_by_role('checkbox',name='Разрешить уведомления в этом чате Telegram')
         expect(alerts_opt_in).not_to_be_checked()
         expect(test_alert).not_to_be_visible()
         expect(page.get_by_role('heading',name='Уведомления браузера',exact=True)).to_be_visible()
-        alerts_opt_in.check()
         choose_field(channels.get_by_label('Финансы',exact=True),'telegram')
+        expect(paused).to_contain_text('Разрешите уведомления в этом чате Telegram')
+        save_routes.click()
+        expect(route_form.get_by_role('status')).to_have_text('Разрешите уведомления в этом чате Telegram, затем сохраните настройки.')
+        alerts_opt_in.check()
+        expect(paused).to_be_hidden()
         calendar_route=channels.get_by_label('Календарь',exact=True)
         lead_label='Напоминания в Telegram о событиях с указанным временем'
         lead=channels.get_by_role('button',name=lead_label,exact=True)
@@ -401,6 +417,18 @@ def main():
         expect(lead).not_to_be_visible()
         choose_field(calendar_route,'both')
         expect(lead).to_have_text('За 30 мин.')
+
+        alerts_opt_in.uncheck()
+        save_routes.click()
+        expect(test_alert).not_to_be_visible()
+        expect(paused).to_be_visible()
+        page.reload()
+        expect(channels.get_by_role('button',name='Финансы',exact=True)).to_have_text('В Telegram')
+        expect(paused).to_be_visible()
+        evidence(page,'05-telegram-route-paused',channels)
+        alerts_opt_in.check()
+        save_routes.click()
+        expect(test_alert).to_be_visible()
 
         finance_settings=panel.locator('.telegram-finance-settings')
         capture_opt_in=finance_settings.get_by_role('checkbox',name='Разрешить запись финансов из чата')

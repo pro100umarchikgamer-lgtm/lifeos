@@ -2447,6 +2447,20 @@ const CHANNEL_COPY={
  en:{title:'Where to send notifications',intro:'The notification center keeps the history. Telegram gets short reminders without names or amounts.',tasks:'Tasks',calendar:'Calendar',finances:'Finances',web:'Browser',telegram:'Telegram',both:'Browser and Telegram',off:'History only',consent:'Allow alerts in this Telegram chat',link:'Connect Telegram to receive chat alerts.',saved:'Notification channels saved.'},
  'uz-Latn':{title:'Bildirishnomalarni qayerga yuborish',intro:'Tarix bildirishnomalar markazida saqlanadi. Telegramga nomsiz va summasiz qisqa eslatmalar yuboriladi.',tasks:'Vazifalar',calendar:'Taqvim',finances:'Moliya',web:'Brauzerga',telegram:'Telegramga',both:'Brauzer va Telegramga',off:'Faqat tarixga',consent:'Shu Telegram chatida bildirishnomalarga ruxsat berish',link:'Chatdagi bildirishnomalar uchun Telegramni ulang.',saved:'Bildirishnoma kanallari saqlandi.'}
 };
+const TELEGRAM_ROUTE_COPY={
+ ru:{paused:'Отправка в Telegram приостановлена. Напоминания сохраняются в истории.',
+  connect:'Создайте ссылку в этом разделе, подключите Telegram и разрешите уведомления.',
+  consent:'Разрешите уведомления в этом чате Telegram, затем сохраните настройки.'},
+ en:{paused:'Telegram delivery is paused. Reminders stay in your history.',
+  connect:'Create a link in this section, connect Telegram, and allow alerts.',
+  consent:'Allow alerts in this Telegram chat, then save your settings.'},
+ 'uz-Latn':{paused:'Telegramga yuborish to‘xtatilgan. Eslatmalar tarixda qoladi.',
+  connect:'Shu bo‘limda havola yarating, Telegramni ulang va bildirishnomalarga ruxsat bering.',
+  consent:'Shu Telegram chatida bildirishnomalarga ruxsat bering, keyin sozlamalarni saqlang.'},
+ 'uz-Cyrl':{paused:'Telegramга юбориш тўхтатилган. Эслатмалар тарихда қолади.',
+  connect:'Шу бўлимда ҳавола яратинг, Telegramни уланг ва билдиришномаларга рухсат беринг.',
+  consent:'Шу Telegram чатида билдиришномаларга рухсат беринг, кейин созламаларни сақланг.'}
+};
 const TELEGRAM_TEST_COPY={
  ru:{send:'Отправить проверочное уведомление в Telegram',queued:'Проверка поставлена в очередь. Откройте чат с ботом и дождитесь сообщения ULADIM.',
   rateLimited:'Повторить проверку можно через минуту.',unavailable:'Подключите Telegram и сохраните отправку в чат хотя бы для одной категории.'},
@@ -2476,8 +2490,10 @@ const TELEGRAM_CALENDAR_LEAD_COPY={
 };
 async function telegramAlertSettings(parent){
  const copy=CHANNEL_COPY[state.lang]||CHANNEL_COPY.en;
+ const availabilityCopy=TELEGRAM_ROUTE_COPY[state.lang]||TELEGRAM_ROUTE_COPY.en;
  const testCopy=TELEGRAM_TEST_COPY[state.lang]||TELEGRAM_TEST_COPY.en;
  const timing=TELEGRAM_CALENDAR_LEAD_COPY[state.lang]||TELEGRAM_CALENDAR_LEAD_COPY.en;
+ const sendsToTelegram=route=>route==='telegram'||route==='both';
  const panel=E('section',undefined,'telegram-alert-settings');
  panel.append(E('h3',copy.title),E('p',copy.intro,'small'));
  parent.append(panel);
@@ -2485,7 +2501,7 @@ async function telegramAlertSettings(parent){
   const deviceTimezone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
   let value=await call('telegram/alert-routes');
   if(!panel.isConnected)return;
-  if(!value.telegram_linked)panel.append(E('p',copy.link,'small'));
+  const linkHint=E('p',copy.link,'small');panel.append(linkHint);
   const testPanel=E('div'), testStatus=E('p',undefined,'small');
   testStatus.setAttribute('role','status');
   const testButton=button(testCopy.send,async()=>{
@@ -2502,9 +2518,13 @@ async function telegramAlertSettings(parent){
   },'secondary');
   testPanel.append(testButton,testStatus);
   const showTest=()=>{
-   testPanel.hidden=!value.telegram_opt_in||!Object.values(value.routes).some(route=>route==='telegram'||route==='both');
+   testPanel.hidden=!value.telegram_opt_in||!Object.values(value.routes).some(sendsToTelegram);
    testStatus.textContent='';
   };
+  const availability=E('p',undefined,'small');
+  availability.setAttribute('role','status');
+  panel.append(availability);
+  const availabilityAction=()=>value.telegram_linked?availabilityCopy.consent:availabilityCopy.connect;
   form(panel,'',host=>{
    const options=['off','web','telegram','both'].map(key=>[key,copy[key]]);
    const routes={};
@@ -2519,24 +2539,45 @@ async function telegramAlertSettings(parent){
     calendarLead.setAttribute('aria-describedby',hint.id);calendarTiming.append(hint);
     showTiming=()=>{
      const route=routes.calendar.value;
-     calendarTiming.hidden=!['telegram','both'].includes(route);
+     calendarTiming.hidden=!sendsToTelegram(route)||!value.telegram_linked||!consent.checked;
      const browserTimezone=route==='both'?value.browser_calendar_timezone:null;
      const timezone=browserTimezone||value.inbox_timezone||deviceTimezone;
      const text=[browserTimezone?timing.defaultBrowser:timing.defaultStart,timing.allDay(timezone)];
      if(route==='both'&&!browserTimezone)text.unshift(timing.noBrowser);
      hint.textContent=text.join(' ');
     };
-    routes.calendar.addEventListener('change',showTiming);showTiming();
    }
    const consent=input(host,'telegram-alert-consent',copy.consent,'checkbox');
    consent.checked=value.telegram_opt_in;consent.disabled=!value.telegram_linked;
-   return {routes,consent,calendarLead,showTiming};
+   const showAvailability=()=>{
+    const paused=!(value.telegram_linked&&consent.checked)&&Object.values(routes).some(field=>sendsToTelegram(field.value));
+    availability.textContent=paused?availabilityCopy.paused+' '+availabilityAction():'';
+    availability.hidden=!paused;
+    linkHint.hidden=value.telegram_linked||paused;
+    showTiming();
+   };
+   for(const field of [...Object.values(routes),consent])field.addEventListener('change',showAvailability);
+   showAvailability();
+   return {routes,consent,calendarLead,showAvailability};
   },async controls=>{
    const lead=controls.calendarLead.value;
-   value=await call('telegram/alert-routes',{telegram_opt_in:controls.consent.checked,device_timezone:deviceTimezone,
-    telegram_calendar_lead_minutes:lead===''?null:Number(lead),
-    routes:Object.fromEntries(Object.entries(controls.routes).map(([key,field])=>[key,field.value]))});
-   controls.showTiming();showTest();
+   const routes=Object.fromEntries(Object.entries(controls.routes).map(([key,field])=>[key,field.value]));
+   if(!controls.consent.checked&&Object.entries(routes).some(([key,route])=>sendsToTelegram(route)&&route!==value.routes[key]))
+    throw {displayMessage:availabilityAction()};
+   try{
+    value=await call('telegram/alert-routes',{telegram_opt_in:controls.consent.checked,device_timezone:deviceTimezone,
+     telegram_calendar_lead_minutes:lead===''?null:Number(lead),routes});
+   }catch(error){
+    if(error.code==='telegram_not_linked'){
+     value={...value,telegram_linked:false,telegram_opt_in:false};
+     controls.consent.checked=false;controls.consent.disabled=true;
+     controls.showAvailability();showTest();
+    }
+    if(['telegram_not_linked','telegram_route_inactive'].includes(error.code))error.displayMessage=availabilityAction();
+    throw error;
+   }
+   controls.consent.checked=value.telegram_opt_in;controls.consent.disabled=!value.telegram_linked;
+   controls.showAvailability();showTest();
    toast(copy.saved);
   },t('save'));
   panel.append(testPanel);showTest();

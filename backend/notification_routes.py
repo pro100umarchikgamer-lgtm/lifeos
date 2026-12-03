@@ -4,6 +4,7 @@ from .service import Failure, require, token_hash
 
 CATEGORIES = ('tasks','calendar','finances')
 ROUTES = ('web','telegram','both','off')
+TELEGRAM_ROUTES = frozenset({'telegram', 'both'})
 DEFAULTS = {'tasks':'web','calendar':'web','finances':'off'}
 CALENDAR_LEADS = frozenset({5, 15, 30, 60})
 TELEGRAM_CALENDAR_LEADS = CALENDAR_LEADS | {0}
@@ -59,8 +60,9 @@ class NotificationRoutes:
             lead = row['telegram_calendar_lead_minutes'] if row else None
             inbox = db.execute('SELECT timezone FROM inbox_settings WHERE user_id=?',(uid,)).fetchone()
             inbox_timezone = inbox['timezone'] if inbox else None
-            linked = db.execute('SELECT 1 FROM telegram_pilot_links WHERE bot_id=? AND user_id=?',
-                                (self.pilot.bot_id,uid)).fetchone() is not None
+            link = db.execute('SELECT * FROM telegram_pilot_links WHERE bot_id=? AND user_id=?',
+                              (self.pilot.bot_id,uid)).fetchone()
+            linked = bool(link and self.pilot.active_chat_actor(db,link))
             opted_in = linked and db.execute('SELECT 1 FROM telegram_alert_consents WHERE user_id=?',
                                               (uid,)).fetchone() is not None
             if body is not None:
@@ -73,6 +75,10 @@ class NotificationRoutes:
                         and (lead is None or type(lead) is int and lead in TELEGRAM_CALENDAR_LEADS),
                         'notification_routing_invalid')
                 require(not consent or linked, 'telegram_not_linked',403)
+                # Keep paused preferences and allow revoking consent. A new
+                # Telegram route must be able to deliver when it is saved.
+                require(consent or not any(candidate[key] in TELEGRAM_ROUTES and candidate[key] != routes[key]
+                                           for key in CATEGORIES), 'telegram_route_inactive', 409)
                 if inbox is None:
                     seed = {'timezone':body['device_timezone']} if 'device_timezone' in body else {}
                     inbox_timezone = BudgetInbox(self.backend).settings(db,uid,seed)['timezone']
@@ -84,10 +90,10 @@ class NotificationRoutes:
                     (uid,*(candidate[key] for key in CATEGORIES),now,now,lead))
                 if consent:
                     db.execute('INSERT INTO telegram_alert_consents VALUES(?,?) ON CONFLICT(user_id) DO NOTHING',(uid,now))
-                    if candidate['finances'] in ('telegram','both') and (not opted_in or routes['finances'] not in ('telegram','both')):
+                    if candidate['finances'] in TELEGRAM_ROUTES and (not opted_in or routes['finances'] not in TELEGRAM_ROUTES):
                         BudgetInbox(self.backend).baseline_telegram(db,actor,now)
                     for category in CATEGORIES:
-                        if candidate[category] not in ('telegram','both'):
+                        if candidate[category] not in TELEGRAM_ROUTES:
                             db.execute("UPDATE telegram_alert_queue SET state='cancelled' WHERE user_id=? AND category=? AND state='queued'",
                                        (uid,category))
                 else:

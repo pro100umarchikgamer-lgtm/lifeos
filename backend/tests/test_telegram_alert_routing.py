@@ -66,7 +66,7 @@ class RoutingScenarios:
         self.assertEqual(self.request(self.owner,path,'POST')[0],200)
         self.assertEqual(self.routes(tasks='web',calendar='telegram',finances='off')[0],200)
         self.assertEqual(self.job()['state'],'cancelled')
-        self.assertEqual(self.routes(opt_in=False)[0],200)
+        self.assertEqual(self.routes(opt_in=False,tasks='web',calendar='telegram',finances='off')[0],200)
         self.assertEqual(self.routes()[0],200)
         self.assertEqual(self.request(self.owner,path,'POST')[0],429)
         self.now += 60
@@ -111,6 +111,42 @@ class RoutingScenarios:
         self.assertEqual(self.request(self.owner,'telegram/disconnect','POST')[0],200)
         self.link(number=4)
         self.assertFalse(self.request(self.owner,'telegram/alert-routes')[1]['telegram_opt_in'])
+
+    def test_inactive_telegram_routes_preserve_preferences_without_fallback(self):
+        path = 'telegram/alert-routes'
+        settings = {'tasks':'web','calendar':'telegram','finances':'both'}
+        inactive = (409,{'error':'telegram_route_inactive'})
+        self.assertEqual(self.routes(opt_in=False,**settings),inactive)
+        self.assertEqual(self.request(self.owner,path)[1]['routes'],
+                         {'tasks':'web','calendar':'web','finances':'off'})
+
+        self.link()
+        self.assertEqual(self.routes(opt_in=False,**settings),inactive)
+        self.assertEqual(self.routes(**settings)[1]['routes'],settings)
+        self.assertFalse(self.routes(opt_in=False,**settings)[1]['telegram_opt_in'])
+        self.assertEqual(self.request(self.owner,'telegram/disconnect','POST')[0],200)
+        paused = self.request(self.owner,path)[1]
+        self.assertEqual(paused['routes'],settings)
+        self.assertFalse(paused['telegram_linked'])
+        self.assertFalse(paused['telegram_opt_in'])
+
+        # A browser preference can still be edited while Telegram is paused.
+        self.assertEqual(self.routes(opt_in=False,**{**settings,'tasks':'off'})[0],200)
+        self.assertEqual(self.routes(opt_in=False,**{**settings,'calendar':'both'}),inactive)
+        self.event(60)
+        web_calls = []
+        scheduler = WebPush(self.backend,transport=lambda *args: web_calls.append(args) or 201)
+        self.subscribe_browser(scheduler)
+        self.now += 61
+        scheduler.scan()
+        scheduler.tick()
+        self.assertEqual(web_calls,[])
+        self.assertIsNone(self.job())
+        self.assertEqual(len(Inbox(self.backend).list(self.owner)['notifications']),1)
+
+        self.link(number=3)
+        self.assertFalse(self.request(self.owner,path)[1]['telegram_opt_in'])
+        self.assertTrue(self.routes(**settings)[1]['telegram_opt_in'])
 
     def test_calendar_lead_setting_validates_preserves_omission_and_supports_reset(self):
         self.link()
@@ -180,7 +216,8 @@ class RoutingScenarios:
 
     def test_configured_lead_does_not_send_a_reminder_due_before_consent(self):
         self.link()
-        self.assertEqual(self.routes(opt_in=False,telegram_calendar_lead_minutes=5)[0],200)
+        self.assertEqual(self.routes(opt_in=False,tasks='web',calendar='web',finances='off',
+                                     telegram_calendar_lead_minutes=5)[0],200)
         self.event(6*60)
         self.now += 61
         self.assertEqual(self.routes()[0],200)
