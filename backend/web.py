@@ -108,11 +108,21 @@ class Web:
         require(len(token) == 43, 'unauthorized', 401)
         return token
 
-    def account(self, token, agent):
+    def account(self, token, agent, *, mini=False):
         now = int(self.backend.clock())
         with self.backend.transaction() as db:
             row = db.execute('SELECT w.*,u.email,u.verified,d.revoked_at FROM web_sessions w JOIN users u ON u.id=w.user_id JOIN devices d ON d.id=w.device_id WHERE w.hash=?', (token_hash(token),)).fetchone()
             require(row and not row['revoked_at'] and row['expires_at'] > now and row['agent_hash'] == token_hash(agent), 'unauthorized', 401)
+            if mini:
+                # The FK is cleared on unlink, including a disconnect followed by
+                # re-pairing the same account and sender inside the same second.
+                link = db.execute('SELECT l.device_id,l.bot_id FROM telegram_mini_launches m '
+                                  'JOIN telegram_pilot_links l ON l.user_id=m.user_id '
+                                  'WHERE m.session_hash=? AND m.user_id=?',
+                                  (row['hash'], row['user_id'])).fetchone()
+                require(link and row['verified'] and link['device_id'] == row['device_id']
+                        and link['bot_id'] == self.settings.telegram_pilot_bot_id
+                        and self.settings.telegram_available(row['user_id']), 'unauthorized', 401)
             self.backend._account_available(db, row['user_id'])
             db.execute('UPDATE web_sessions SET last_seen_at=? WHERE hash=?', (now, token_hash(token)))
             db.execute('UPDATE devices SET last_seen_at=? WHERE id=?', (now, row['device_id']))
@@ -143,7 +153,7 @@ class Web:
             query = parse_qs(env.get('QUERY_STRING', ''), keep_blank_values=True)
             mini = (path in ('/app', '/app/') and query.get('telegram') == ['1']
                     and self.settings.telegram_pilot_enabled and self.settings.telegram_pilot_bot
-                    and bool(self.settings.telegram_pilot_allowlist))
+                    and (self.settings.telegram_pilot_allowlist or self.settings.telegram_pilot_ready()))
             return self.app_asset(path, headers, telegram=mini)
         if method == 'GET' and path in ('/assets/public-pages.js', '/assets/control-publishing.css'):
             headers[0] = ('Content-Type', 'text/javascript; charset=utf-8' if path.endswith('.js') else 'text/css; charset=utf-8')
@@ -277,12 +287,28 @@ class Web:
                 return self.telegram_complete(env, headers)
             require(not body or body=={'surface':'account'}, 'invalid_fields')
             return self.telegram_start(env, headers, surface=body.get('surface'))
+        if not staff and action == 'telegram-mini/session' and method == 'POST':
+            from .telegram_mini import exchange, SESSION_SECONDS
+            require(not env.get('QUERY_STRING') and set(body) == {'init_data'}, 'invalid_fields')
+            token = exchange(self.backend, self.settings, body['init_data'], env.get('HTTP_USER_AGENT', '')[:500])
+            return {'authenticated': True, 'session_token': token, 'csrf': self.csrf(token),
+                    'expires_in': SESSION_SECONDS}, headers
         if not staff and action == 'notifications/receipt' and method == 'POST':
             # Exact same-origin POST above, authenticated by one expiring,
             # delivery-bound random token. The service worker has no CSRF token.
             return self.push.receipt(body), headers
-        token = self.token(env, staff)
-        actor = self.control.authenticate(token, env.get('HTTP_USER_AGENT', '')[:500]) if staff else self.account(token, env.get('HTTP_USER_AGENT', '')[:500])
+        from .telegram_mini import SESSION_TOKEN
+        authorization = env.get('HTTP_AUTHORIZATION', '')
+        mini = bool(authorization)
+        if mini:
+            token = authorization.removeprefix('Bearer ')
+            require(not staff and authorization.startswith('Bearer ') and SESSION_TOKEN.fullmatch(token),
+                    'unauthorized', 401)
+            require(action != 'control/access', 'not_found', 404)
+        else:
+            token = self.token(env, staff)
+        agent = env.get('HTTP_USER_AGENT', '')[:500]
+        actor = self.control.authenticate(token, agent) if staff else self.account(token, agent, mini=mini)
         if not staff: actor['_auth_hash'] = token_hash(token)
         if staff: require(actor.user_id == admitted['user_id'], 'not_found', 404)
         if method == 'POST': require(hmac.compare_digest(env.get('HTTP_X_CSRF_TOKEN', ''), self.csrf(token)), 'csrf_invalid', 403)
@@ -315,13 +341,17 @@ class Web:
             if staff:
                 from .staff_permissions import authority
                 return dict({'staff_id': actor.id, 'user_id': actor.user_id, 'roles': list(actor.roles), 'csrf': self.csrf(token)}, **authority(actor)), headers
-            value = {'user_id': actor['id'], 'email': actor['email'], 'verified': bool(actor['verified']), 'csrf': self.csrf(token), 'control_available': self.admission.available(actor), 'record_recovery_available': bool(actor['verified']), 'interface_flags': self.control.flags(actor['id'])}
+            value = {'user_id': actor['id'], 'email': actor['email'], 'verified': bool(actor['verified']), 'csrf': self.csrf(token), 'control_available': not mini and self.admission.available(actor), 'record_recovery_available': bool(actor['verified']), 'interface_flags': self.control.flags(actor['id'])}
             if actor['verified'] and self.settings.telegram_available(actor['id']):
                 value['telegram_pilot_available'] = True
             if self.telegram_login.preview_user_id and self.telegram_login.link_available(actor):
                 value['telegram_login_available'] = True
             return value, headers
         if action == 'logout' and method == 'POST':
+            if mini:
+                with self.backend.transaction(account_id=actor['id']) as db:
+                    db.execute('DELETE FROM web_sessions WHERE hash=?', (token_hash(token),))
+                return {'logged_out': True}, headers
             if staff: self.control.logout(token)
             else:
                 with self.backend.transaction(account_id=actor['id']) as db:

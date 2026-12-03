@@ -33,7 +33,7 @@ SENDER = 1_231_231_231
 OTHER_SENDER = 1_232_232_232
 
 
-class PilotScenarios:
+class PilotFixture:
     def prepare(self):
         self.now = 1800000000
         self.backend.clock = lambda: self.now
@@ -129,6 +129,8 @@ class PilotScenarios:
     def authorized_actor(self,actor):
         return {**actor,'_auth_hash':token_hash(self.credentials[actor['id']][0].partition('=')[2])}
 
+
+class PilotScenarios(PilotFixture):
     def test_default_off_empty_allowlist_unauthorized_unverified_and_csrf(self):
         self.assertEqual(self.request(None)[0],401)
         self.assertEqual(self.request(self.owner,'telegram/invite','POST',csrf=False)[0],403)
