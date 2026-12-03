@@ -219,6 +219,16 @@ def main():
                             for option in ('Оформление','Аккаунт и приватность','Устройства и сессии'):
                                 expect(page.locator('.reference-profile-options').get_by_role('button',name=option,exact=True)).to_be_visible()
                             expect(page.get_by_role('heading',name='Поддержка',exact=True)).to_have_count(0)
+                            open_settings(page,'family')
+                            back=page.get_by_role('button',name='К настройкам',exact=True)
+                            expect(back).to_be_in_viewport()
+                            assert back.bounding_box()['height']>=44
+                            expect(back).to_be_focused()
+                            back.press('Enter')
+                            if width<760:
+                                expect(page.get_by_role('heading',name='Профиль',exact=True)).to_be_focused()
+                            else:
+                                expect(page.locator('.settings-navigation [data-section=profile]')).to_be_focused()
                             open_settings(page,'support')
                             expect(page.get_by_role('heading',name='Поддержка',exact=True)).to_be_visible()
                         page.screenshot(path=str(OUT/f'{tab}-{width}-{theme}.png'),full_page=False)

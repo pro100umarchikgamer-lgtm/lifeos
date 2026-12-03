@@ -3307,7 +3307,8 @@ body[data-design=clarity][data-reference-layout=b12] #root :is(.reference-family
 body[data-design=clarity][data-reference-layout=b12] #root .reference-account-description{font-size:13px;line-height:1.5;color:var(--ux-muted);margin:0;max-width:65ch}
 body[data-design=clarity][data-reference-layout=b12] #root .reference-family-page .settings-layout{display:block}
 body[data-design=clarity][data-reference-layout=b12] #root .reference-family-page .settings-content{display:block}
-body[data-design=clarity][data-reference-layout=b12] #root .reference-family-page :is(.settings-navigation,.settings-back){display:none}
+body[data-design=clarity][data-reference-layout=b12] #root .reference-family-page .settings-navigation{display:none}
+body[data-design=clarity][data-reference-layout=b12] #root .reference-family-page .settings-back{display:inline-flex;align-items:center;min-height:44px;gap:8px;margin-bottom:10px}
 body[data-design=clarity][data-reference-layout=b12] #root .settings-content>.reference-family-panel{padding:0;border:0;border-radius:0;background:none;box-shadow:none;margin:0}
 body[data-design=clarity][data-reference-layout=b12] #root .reference-space-grid{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:16px;align-items:stretch}
 body[data-design=clarity][data-reference-layout=b12] #root button.reference-space-card{display:flex;flex-direction:column;align-items:flex-start;justify-content:flex-start;gap:0;min-width:0;min-height:200px;padding:20px;text-align:start;border:1px solid var(--ux-border);border-radius:11px;background:var(--ux-surface);box-shadow:none;color:var(--ux-ink);font-weight:400;line-height:1.5;overflow-wrap:anywhere}

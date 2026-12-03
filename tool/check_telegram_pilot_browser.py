@@ -209,6 +209,7 @@ def main():
             expect(ordinary.get_by_role('button',name='Входили через Google? Настроить пароль ULADIM')).to_have_count(0)
             password_login(ordinary,actor['email'])
             fallback_panel=ordinary.locator('.telegram-settings')
+            expect(fallback_panel).to_contain_text('После подключения можно включить запись доходов и расходов из чата.')
             fallback_panel.get_by_role('button',name='Создать ссылку',exact=True).click()
             with ordinary.expect_popup() as popup:
                 fallback_panel.get_by_role('link',name='Открыть Telegram',exact=True).click()
@@ -218,6 +219,7 @@ def main():
         password_login(page,actor['email'])
         panel=page.locator('.telegram-settings')
         expect(panel.get_by_role('button',name='Создать ссылку',exact=True)).to_be_in_viewport()
+        expect(panel).to_contain_text('Календарь и заметки доступны в мини-приложении Telegram.')
         evidence(page,'02-telegram-settings')
         open_tab(page,'Сегодня')
         expect(page.get_by_role('heading',name='Сегодня',exact=True)).to_be_visible()
@@ -249,6 +251,12 @@ def main():
         native_event('safe_area_changed',{'top':22,'bottom':20,'left':0,'right':0})
         native_event('viewport_changed',{'height':844,'is_state_stable':True})
 
+        open_tab(page,'Профиль')
+        open_settings(page,'family')
+        expect(page.get_by_role('button',name='К настройкам',exact=True)).to_be_in_viewport()
+        native_event('back_button_pressed')
+        expect(page.get_by_role('heading',name='Профиль',exact=True)).to_be_focused()
+        open_tab(page,'Сегодня')
         page.locator('.today-task-title').get_by_role('button',name='Добавить задачу',exact=True).click()
         editor=page.get_by_role('dialog')
         field=editor.get_by_label('Название задачи',exact=True)
@@ -403,8 +411,8 @@ def main():
         finance_settings.get_by_role('checkbox',name='Сохранять однозначные операции сразу').check()
         finance_settings.get_by_role('button',name='Сохранить',exact=True).click()
         expect(page.get_by_text('Настройки записи финансов сохранены.',exact=True)).to_be_visible()
-        expect(panel.get_by_text('Обычный текст идёт в финансы. Для задачи начните сообщение с /task.',
-                                 exact=True)).to_be_visible()
+        expect(finance_settings).to_contain_text('Для задачи начните сообщение с /task.')
+        expect(panel).to_contain_text('В личном чате с ботом можно добавлять задачи и получать выбранные уведомления.')
         capture=update(3,'кофе 302,01 ₽')
         assert pilot.process(capture).kind=='finance_saved'
         assert pilot.process({**capture,'update_id':33}).kind=='finance_saved'
