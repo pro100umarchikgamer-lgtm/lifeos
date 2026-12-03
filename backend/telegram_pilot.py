@@ -69,6 +69,7 @@ class PrivateMessage:
 @dataclass(frozen=True)
 class PrivateCallback:
     query_id: str
+    message_id: int
     sender: int
     token: str
     locale: str
@@ -86,10 +87,11 @@ class PrivateCallback:
         if (not isinstance(chat,dict) or not isinstance(author,dict) or chat.get('type')!='private'
                 or not positive_id(uid) or not positive_id(chat.get('id')) or chat['id']!=uid or sender.get('is_bot') is not False
                 or author.get('id')!=bot_id or author.get('is_bot') is not True
+                or not positive_id(message.get('message_id'))
                 or not isinstance(qid,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',qid)
                 or not isinstance(raw,str) or not FINANCE_ACTION.fullmatch(raw)):
             return None
-        return cls(qid, uid, raw, locale_for(sender.get('language_code')))
+        return cls(qid, message['message_id'], uid, raw, locale_for(sender.get('language_code')))
 
 
 @dataclass(frozen=True)
@@ -103,6 +105,7 @@ class Reply:
     buttons: tuple = ()
     finance_preview: tuple | None = None
     help_connected: bool = False
+    callback_message_id: int = 0
 
 
 class TelegramPilot:
@@ -354,7 +357,7 @@ class TelegramPilot:
     def send_finance_preview(self, reply, send):
         if reply.finance_preview is None:
             return
-        uid, device, digest, callback = reply.finance_preview
+        uid, device, digest = reply.finance_preview
         # Same subject lock as Web disconnect, removal, and finance opt-out.
         # Hold it through Telegram accepting the message, without the PG
         # ordered mutation lock over the network.
@@ -362,7 +365,7 @@ class TelegramPilot:
             link = self._link_for_sender(db, reply.chat_id)
             if not link or (link['user_id'], link['device_id']) != (uid, device):
                 return
-            current = self.finance.present(db, link, digest, reply.locale, callback=callback)
+            current = self.finance.present(db, link, digest, reply.locale)
             if current is not None and current == (reply.description, reply.buttons):
                 send(reply)
 
@@ -400,7 +403,7 @@ class TelegramPilot:
             else:
                 link = self._link_for_sender(db,sender)
                 locale = link['locale'] if link else callback.locale
-                kind = self.finance.choose(db,link,callback.token) if link else 'unlinked'
+                kind = self.finance.choose(db,link,callback.token,receipt_digest) if link else 'unlinked'
             if not previous:
                 db.execute('INSERT INTO telegram_pilot_receipts VALUES(?,?,?)', (receipt_digest,kind,locale))
             code = self._replay_code(db, message, now) if kind=='code' and message else ''
@@ -410,9 +413,9 @@ class TelegramPilot:
             if kind=='finance_draft':
                 link = self._link_for_sender(db,sender)
                 if link:
-                    presentation = self.finance.present(db,link,receipt_digest,locale,callback=bool(callback))
+                    presentation = self.finance.present(db,link,receipt_digest,locale)
                 if presentation:
-                    preview = (link['user_id'],link['device_id'],receipt_digest,bool(callback))
+                    preview = (link['user_id'],link['device_id'],receipt_digest)
                 else:
                     kind = 'finance_expired'
             # Keep the durable reply kind stable across worker upgrades and rollbacks.
@@ -426,4 +429,4 @@ class TelegramPilot:
                     kind = 'finance_help' if self.finance.enabled_in(db,link) else 'help'
             description, buttons = presentation or ('', ())
             return Reply(sender,kind,locale,code,callback.query_id if callback else '',description,buttons,preview,
-                         help_connected=help_connected)
+                         help_connected=help_connected, callback_message_id=callback.message_id if callback else 0)

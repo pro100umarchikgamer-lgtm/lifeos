@@ -175,14 +175,19 @@ class TelegramAPI:
             if wait > MAX_PROVIDER_WAIT:
                 raise TransportError('rate_limit_pause', terminal=True)
             raise TransportError('rate_limited', wait=wait)
-        if method in ('sendMessage', 'setChatMenuButton', 'answerCallbackQuery') and status in (400, 403):
+        if method == 'editMessageText' and status == 400:
+            description = payload.get('description')
+            if isinstance(description, str) and 'message is not modified' in description.lower():
+                raise TransportError('message_unchanged')
+            raise TransportError('edit_unavailable')
+        if method in ('sendMessage', 'editMessageText', 'setChatMenuButton', 'answerCallbackQuery') and status in (400, 403):
             raise TransportError('reply_unavailable')
         if 300 <= status < 500:
             raise TransportError('provider_rejected', terminal=True)
         raise TransportError('provider_unavailable')
 
     def call(self, method, body):
-        if method not in ('getMe', 'getUpdates', 'sendMessage', 'setChatMenuButton', 'answerCallbackQuery'):
+        if method not in ('getMe', 'getUpdates', 'sendMessage', 'editMessageText', 'setChatMenuButton', 'answerCallbackQuery'):
             raise TransportError('invalid_method', terminal=True)
         request = Request(
             f'https://api.telegram.org/bot{self.token}/{method}',
@@ -195,7 +200,7 @@ class TelegramAPI:
             except HTTPError as error:
                 with error:
                     payload = {}
-                    if error.code == 429:
+                    if error.code == 429 or (error.code == 400 and method == 'editMessageText'):
                         try:
                             payload = self._payload(error)
                         except (ValueError, OSError, HTTPException, TransportError, RecursionError):
@@ -286,10 +291,15 @@ class Poller:
     def _send_message(self, reply):
         if reply.callback_id:
             try:
-                self.api.call('answerCallbackQuery', {'callback_query_id':reply.callback_id})
+                answer = {'callback_query_id': reply.callback_id}
+                if reply.kind == 'finance_expired':
+                    answer['text'] = COPY[reply.locale]['finance_expired']
+                self.api.call('answerCallbackQuery', answer)
             except TransportError as error:
                 if error.category!='reply_unavailable':
                     raise
+            if reply.kind == 'finance_expired':
+                return  # A newer choice can already be visible in this message.
         copy_key = 'help_connected' if reply.kind == 'help' and reply.help_connected else reply.kind
         text = reply.description or COPY[reply.locale][copy_key].format(code=reply.code)
         if copy_key == 'help' and self.pilot.settings.telegram_pilot_audience == 'open':
@@ -324,6 +334,16 @@ class Poller:
         if rows:
             body['reply_markup'] = {'inline_keyboard': rows}
         try:
+            if reply.callback_message_id and reply.kind in ('finance_draft', 'finance_saved', 'finance_cancelled',
+                                                           'finance_rejected'):
+                try:
+                    self.api.call('editMessageText', {**body, 'message_id': reply.callback_message_id})
+                    return
+                except TransportError as error:
+                    if error.category == 'message_unchanged':
+                        return
+                    if error.category != 'edit_unavailable':
+                        raise
             self.api.call('sendMessage', body)
         except TransportError as error:
             if error.category != 'reply_unavailable':

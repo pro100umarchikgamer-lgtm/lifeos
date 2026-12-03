@@ -214,12 +214,12 @@ class TelegramFinance:
         digest = self.pilot._mac('finance-choice', draft['id'], draft['revision'], option)
         return 'f_'+urlsafe_b64encode(digest).decode().rstrip('=')
 
-    def present(self, db, link, source_digest, locale, *, callback=False):
+    def present(self, db, link, source_digest, locale):
         context = self._context(db, link)
         if not context:
             return None
         _, _, accounts, draft, state, _, options = context
-        if not callback and not hmac.compare_digest(draft['source_digest'], source_digest):
+        if not hmac.compare_digest(draft['source_digest'], source_digest):
             return None
         labels = FINANCE_CHOICES.get(locale, FINANCE_CHOICES['en'])
         step, data = state['step'], state['data']
@@ -245,7 +245,7 @@ class TelegramFinance:
                         for option in options)
         return description, buttons
 
-    def choose(self, db, link, raw):
+    def choose(self, db, link, raw, receipt_digest):
         context = self._context(db, link)
         if not context:
             return 'finance_expired'
@@ -269,8 +269,10 @@ class TelegramFinance:
         elif state['step']=='account':
             data.update(account_id=choice, currency=accounts[choice]['currency'])
             state['step'] = 'confirm'
-        db.execute('UPDATE telegram_finance_drafts SET revision=revision+1,payload=? WHERE user_id=?',
-                   (self._encrypt(state),actor['id']))
+        # A retry may present only the step it originally advanced. A later
+        # message or callback can already have replaced this private draft.
+        db.execute('UPDATE telegram_finance_drafts SET revision=revision+1,payload=?,source_digest=? WHERE user_id=?',
+                   (self._encrypt(state),receipt_digest,actor['id']))
         return 'finance_draft'
 
     def save(self, db, actor, workspace, accounts, draft_id, data):

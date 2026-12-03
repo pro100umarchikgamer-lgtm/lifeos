@@ -598,6 +598,14 @@ class TelegramTransportTests(unittest.TestCase):
         with self.assertRaisesRegex(TransportError,'rate_limit_pause'):
             TelegramAPI(self.fake_token,Opener(429,{'parameters':{'retry_after':3600}})).call('getUpdates',{})
 
+    def test_replayed_telegram_edit_is_distinct_from_an_uneditable_message(self):
+        for status, description, expected in (
+                (400, 'Bad Request: message is not modified: identical keyboard', 'message_unchanged'),
+                (400, 'Bad Request: message to edit not found', 'edit_unavailable'),
+                (403, 'Forbidden', 'reply_unavailable')):
+            with self.subTest(expected=expected), self.assertRaisesRegex(TransportError, expected):
+                TelegramAPI._check('editMessageText', status, {'description': description})
+
     def test_worker_rejects_different_numeric_bot_even_with_matching_name(self):
         class WrongBot:
             def call(self, method, body):

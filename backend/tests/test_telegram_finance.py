@@ -229,7 +229,7 @@ class FinanceScenarios:
     def callback(self, number, data, sender=SENDER, chat_type='private'):
         return {'update_id':number, 'callback_query':{
             'id':str(number), 'data':data, 'from':{'id':sender,'is_bot':False,'language_code':'en'},
-            'message':{'chat':{'id':sender,'type':chat_type},
+            'message':{'message_id':71,'chat':{'id':sender,'type':chat_type},
                        'from':{'id':pilot_tests.BOT_ID,'is_bot':True}},
         }}
 
@@ -268,6 +268,35 @@ class FinanceScenarios:
             'currency':'RUB','date':'2027-01-15','label':'подарок',
         })
         self.assertEqual(self.pilot.finance.settings(actor)['mode'],'detailed')
+
+    def test_inline_flow_edits_one_card_and_stale_clicks_do_not_overwrite_newer_choices(self):
+        account = self.put_account('Fixture card')
+        self.link()
+        self.pilot.finance.settings(self.authorized_actor(self.owner), {
+            'enabled': True, 'mode': 'detailed', 'default_account': account, 'payment_accounts': {account: 'card'},
+        })
+        api = Mock()
+        poller = Poller(api, self.pilot, lambda: None)
+        first = self.pilot.process(self.update(2, 'подарок 500 ₽'))
+        poller._send(first)
+        method, body = api.call.call_args.args
+        self.assertEqual(method, 'sendMessage')
+        rows = body['reply_markup']['inline_keyboard']
+        self.assertEqual([[b['text'] for b in row] for row in rows], [['Расход', 'Доход'], ['Отменить']])
+        choose = self.callback(3, dict(first.buttons)['Расход'])
+        category = self.pilot.process(choose)
+        poller._send(category)
+        method, body = api.call.call_args.args
+        self.assertEqual((method, body['message_id']), ('editMessageText', 71))
+        self.assertEqual(body['reply_markup']['inline_keyboard'][-1][0]['text'], 'Отменить')
+        self.assertTrue(all(1 <= len(row) <= 2 for row in body['reply_markup']['inline_keyboard']))
+        self.assertEqual(self.pilot.process(choose), category)
+        self.pilot.process(self.update(4, 'кофе 350 ₽'))
+        api.reset_mock()
+        poller._send(self.pilot.process(choose))
+        self.assertEqual([call.args[0] for call in api.call.call_args_list], ['answerCallbackQuery'])
+        self.assertIn('text', api.call.call_args.args[1])
+        self.assertEqual(self.entries(), [])
 
     def test_extra_consent_no_record_and_revocation_cancel_pending_draft(self):
         account = self.put_account('Fixture wallet')
