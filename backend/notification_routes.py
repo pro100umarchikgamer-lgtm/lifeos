@@ -18,6 +18,13 @@ def allows(db, uid, category, channel):
     return route_for(db,uid,category) in (channel,'both')
 
 
+def active_browser_calendar_preferences(db, uid):
+    return db.execute("""SELECT s.lead_minutes,s.timezone FROM web_push_subscriptions s
+        JOIN devices d ON d.id=s.device_id AND d.user_id=s.user_id
+        WHERE s.user_id=? AND s.enabled=1 AND d.revoked_at=0
+        ORDER BY s.updated_at DESC,s.id LIMIT 1""",(uid,)).fetchone()
+
+
 def main_category(record):
     return {'task':'tasks','event':'calendar','budget':'finances'}[record['kind']]
 
@@ -47,6 +54,8 @@ class NotificationRoutes:
             row = db.execute('SELECT * FROM notification_channel_routes WHERE user_id=?',(uid,)).fetchone()
             routes = {key:row[key] for key in CATEGORIES} if row else DEFAULTS.copy()
             lead = row['telegram_calendar_lead_minutes'] if row else None
+            inbox = db.execute('SELECT timezone FROM inbox_settings WHERE user_id=?',(uid,)).fetchone()
+            inbox_timezone = inbox['timezone'] if inbox else None
             linked = db.execute('SELECT 1 FROM telegram_pilot_links WHERE bot_id=? AND user_id=?',
                                 (self.pilot.bot_id,uid)).fetchone() is not None
             opted_in = linked and db.execute('SELECT 1 FROM telegram_alert_consents WHERE user_id=?',
@@ -54,13 +63,16 @@ class NotificationRoutes:
             if body is not None:
                 candidate, consent = body.get('routes'), body.get('telegram_opt_in')
                 lead = body.get('telegram_calendar_lead_minutes', lead)
-                require(set(body)<={'routes','telegram_opt_in','telegram_calendar_lead_minutes'} and type(consent) is bool
+                require(set(body)<={'routes','telegram_opt_in','telegram_calendar_lead_minutes','device_timezone'}
+                        and type(consent) is bool
                         and isinstance(candidate,dict) and set(candidate)==set(CATEGORIES)
                         and all(value in ROUTES for value in candidate.values())
                         and (lead is None or type(lead) is int and lead in TELEGRAM_CALENDAR_LEADS),
                         'notification_routing_invalid')
                 require(not consent or linked, 'telegram_not_linked',403)
-                BudgetInbox(self.backend).settings(db,uid,{})
+                if inbox is None:
+                    seed = {'timezone':body['device_timezone']} if 'device_timezone' in body else {}
+                    inbox_timezone = BudgetInbox(self.backend).settings(db,uid,seed)['timezone']
                 db.execute("""INSERT INTO notification_channel_routes
                     (user_id,tasks,calendar,finances,enabled_at,scanned_until,telegram_calendar_lead_minutes)
                     VALUES(?,?,?,?,?,?,?)
@@ -78,8 +90,10 @@ class NotificationRoutes:
                 else:
                     db.execute('DELETE FROM telegram_alert_consents WHERE user_id=?',(uid,))
                 routes,opted_in = candidate,consent
+            browser = active_browser_calendar_preferences(db,uid)
             return {'routes':routes,'telegram_opt_in':opted_in,'telegram_linked':linked,
-                    'telegram_calendar_lead_minutes':lead}
+                    'telegram_calendar_lead_minutes':lead,'inbox_timezone':inbox_timezone,
+                    'browser_calendar_timezone':browser['timezone'] if browser else None}
 
     def deliver(self, send):
         if not self.pilot.settings.telegram_pilot_ready():

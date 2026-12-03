@@ -55,7 +55,7 @@ def main():
     with patch('tool.check_web_platform.Application', side_effect=configured), fixture(https=True) as (origin, backend, actor, workspace), sync_playwright() as runtime:
         opts = {'executable_path': os.environ['ULADIM_CHROMIUM']} if args.engine == 'chromium' and os.environ.get('ULADIM_CHROMIUM') else {}
         browser = getattr(runtime, args.engine).launch(**opts)
-        context = browser.new_context(viewport={'width': 390, 'height': 844}, locale='ru-RU',
+        context = browser.new_context(viewport={'width': 390, 'height': 844}, locale='ru-RU',timezone_id='Europe/Moscow',
                                       service_workers='block', ignore_https_errors=True, reduced_motion='reduce')
         context.add_init_script(NATIVE)
         page = context.new_page()
@@ -153,20 +153,28 @@ def main():
         channels=panel.locator('.telegram-alert-settings')
         alerts_opt_in=channels.get_by_role('checkbox',name='Разрешить уведомления в этом чате Telegram')
         expect(alerts_opt_in).not_to_be_checked()
+        expect(page.get_by_role('heading',name='Уведомления браузера',exact=True)).to_be_visible()
         alerts_opt_in.check()
         choose_field(channels.get_by_label('Финансы',exact=True),'telegram')
         calendar_route=channels.get_by_label('Календарь',exact=True)
-        lead_label='Когда напоминать о событии в Telegram'
+        lead_label='Напоминания в Telegram о событиях с указанным временем'
         lead=channels.get_by_role('button',name=lead_label,exact=True)
+        no_browser=channels.get_by_text('Активной подписки браузера нет.',exact=False)
         expect(lead).not_to_be_visible()
         choose_field(calendar_route,'both')
         expect(lead).to_be_visible()
+        expect(no_browser).to_contain_text('По умолчанию Telegram напоминает к началу события.')
+        expect(no_browser).to_contain_text('09:00 (Europe/Moscow)')
         choose_field(channels.get_by_label(lead_label,exact=True),'30')
         channels.get_by_role('button',name='Сохранить',exact=True).click()
         expect(page.get_by_text('Каналы уведомлений сохранены.',exact=True)).to_be_visible()
         routing=page.request.get(origin+'/account/api/telegram/alert-routes').json()
         assert routing['routes']['finances']=='telegram' and routing['routes']['calendar']=='both'
         assert routing['telegram_calendar_lead_minutes']==30
+        assert routing['inbox_timezone']=='Europe/Moscow' and routing['browser_calendar_timezone'] is None
+        choose_field(calendar_route,'telegram')
+        expect(no_browser).to_have_count(0)
+        expect(channels.get_by_text('09:00 (Europe/Moscow)',exact=False)).to_be_visible()
         choose_field(calendar_route,'web')
         expect(lead).not_to_be_visible()
         choose_field(calendar_route,'both')

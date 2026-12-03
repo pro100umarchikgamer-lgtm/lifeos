@@ -100,10 +100,15 @@ class RoutingScenarios:
 
     def test_all_day_telegram_uses_nine_in_account_timezone_at_any_lead(self):
         self.link()
-        self.assertEqual(self.routes(telegram_calendar_lead_minutes=60)[0],200)
+        initial = self.request(self.owner,'telegram/alert-routes')[1]
+        self.assertIsNone(initial['inbox_timezone'])
         zone = ZoneInfo('Asia/Tashkent')
-        with self.backend.transaction() as db:
-            BudgetInbox(self.backend).settings(db,self.owner['id'],{'timezone':zone.key})
+        self.assertEqual(self.routes(device_timezone='not/a/timezone')[0],400)
+        self.assertIsNone(self.request(self.owner,'telegram/alert-routes')[1]['inbox_timezone'])
+        status, saved = self.routes(telegram_calendar_lead_minutes=60,device_timezone=zone.key)
+        self.assertEqual(status,200)
+        self.assertEqual(saved['inbox_timezone'],zone.key)
+        self.assertIsNone(saved['browser_calendar_timezone'])
         next_day = datetime.fromtimestamp(self.now,zone).date() + timedelta(days=1)
         start = int(datetime.fromisoformat(next_day.isoformat()).replace(hour=9,tzinfo=zone).timestamp())
         self.record('event',{'title':'An all-day event','schedule':{
@@ -116,6 +121,14 @@ class RoutingScenarios:
         scheduler.scan()
         self.assertEqual(self.job()['occurrence'],start)
         self.assertEqual(self.job()['next_attempt'],start)
+
+    def test_alert_settings_preserve_existing_inbox_timezone(self):
+        self.link()
+        Inbox(self.backend).settings(self.owner,{'timezone':'Asia/Tashkent'})
+        status, saved = self.routes(device_timezone='Europe/Moscow')
+        self.assertEqual(status,200)
+        self.assertEqual(saved['inbox_timezone'],'Asia/Tashkent')
+        self.assertEqual(Inbox(self.backend).settings(self.owner)['timezone'],'Asia/Tashkent')
 
     def test_configured_lead_does_not_send_a_reminder_due_before_consent(self):
         self.link()
@@ -320,6 +333,9 @@ class RoutingScenarios:
         sent=[]
         scheduler=WebPush(self.backend,transport=lambda *args:sent.append(args) or 201)
         self.subscribe_browser(scheduler,timezone='Asia/Tashkent')
+        settings = self.request(self.owner,'telegram/alert-routes')[1]
+        self.assertEqual(settings['inbox_timezone'],'UTC')
+        self.assertEqual(settings['browser_calendar_timezone'],'Asia/Tashkent')
         self.event(16*60,device_zone=ZoneInfo('Asia/Tashkent'))
         self.now+=61
         self.assertTrue(scheduler.tick())
@@ -328,6 +344,24 @@ class RoutingScenarios:
         self.assertTrue(self.pilot.alerts.deliver(lambda *args:telegram.append(args)))
         self.assertEqual(telegram,[(pilot_tests.SENDER,'ru','calendar')])
         self.assertEqual(len(Inbox(self.backend).list(self.owner)['notifications']),1)
+
+    def test_both_without_browser_falls_back_to_start_in_inbox_timezone(self):
+        self.link()
+        zone = ZoneInfo('Europe/Moscow')
+        status, saved = self.routes(calendar='both',device_timezone=zone.key)
+        self.assertEqual(status,200)
+        self.assertIsNone(saved['browser_calendar_timezone'])
+        self.assertEqual(saved['inbox_timezone'],zone.key)
+        start = self.now + 16*60
+        self.event(start-self.now,device_zone=zone)
+        scheduler = WebPush(self.backend)
+        self.now = start - 15*60
+        scheduler.scan()
+        self.assertIsNone(self.job())
+        self.now = start
+        scheduler.scan()
+        self.assertEqual(self.job()['occurrence'],start)
+        self.assertEqual(self.job()['next_attempt'],start)
 
     def assert_independent_calendar_leads(self, telegram_lead):
         self.link()

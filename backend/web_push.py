@@ -29,7 +29,8 @@ from cryptography.hazmat.primitives.ciphers.aead import AESGCM
 from cryptography.hazmat.primitives.kdf.hkdf import HKDF
 
 from .service import Failure, canonical, identifier, require, token_hash
-from .notification_routes import BUDGET_ALERT, CALENDAR_LEADS, allows, main_category, queue_telegram
+from .notification_routes import (BUDGET_ALERT, CALENDAR_LEADS, active_browser_calendar_preferences,
+                                  allows, main_category, queue_telegram)
 from .task_reminders import TaskReminders
 
 PROVIDERS = frozenset({'fcm.googleapis.com', 'updates.push.services.mozilla.com', 'web.push.apple.com'})
@@ -380,10 +381,7 @@ class WebPush:
                     continue
                 virtual = dict(routes,id='routes:'+uid,updated_at=routes['enabled_at'],lead_minutes=0,priority='normal')
                 if routes['calendar']=='both':
-                    preferences = db.execute("""SELECT s.lead_minutes,s.timezone FROM web_push_subscriptions s
-                        JOIN devices d ON d.id=s.device_id AND d.user_id=s.user_id
-                        WHERE s.user_id=? AND s.enabled=1 AND d.revoked_at=0
-                        ORDER BY s.updated_at DESC,s.id LIMIT 1""",(uid,)).fetchone()
+                    preferences = active_browser_calendar_preferences(db,uid)
                     if preferences:
                         virtual.update(lead_minutes=preferences['lead_minutes'],timezone=preferences['timezone'])
                 lead = routes['telegram_calendar_lead_minutes']

@@ -2197,10 +2197,13 @@ const NOTIFICATION_CONNECTION_COPY=globalThis.UladimI18n.copy("grp_d8ed580741da"
  'uz-Cyrl':{retry:'Уланишни такрорлаш',partial:'Рухсат берилган, аммо етказиш уланиши тасдиқланмади. Уланишни такрорланг.',status:'Билдиришнома уланиши тасдиқланмади',support:'Ёрдам учун маълумот',stage:'Босқич',code:'Код'}
 });
 function notificationFailureCode(error){const known=new Set(['offline','server_error','server_unavailable','service_unavailable','push_unavailable','push_subscription_invalid','push_endpoint_invalid','push_preferences_invalid','push_timezone_invalid','rate_limited','csrf_invalid','notification_timeout']);if(known.has(error?.code))return error.code;const names=new Set(['NotAllowedError','AbortError','InvalidStateError','NotSupportedError','SecurityError','TypeError','TimeoutError']);return names.has(error?.name)?error.name:'unknown_error';}
+const BROWSER_NOTIFICATION_TITLE={ru:'Уведомления браузера',en:'Browser notifications',
+ 'uz-Latn':'Brauzer bildirishnomalari','uz-Cyrl':'Браузер билдиришномалари'};
 async function notificationPage(content){
  const copy=NOTIFICATION_COPY[state.lang]||NOTIFICATION_COPY.en,connectionCopy=NOTIFICATION_CONNECTION_COPY[state.lang]||NOTIFICATION_CONNECTION_COPY.en,epoch=privateEpoch;
  const active=()=>epoch===privateEpoch&&content.isConnected&&state.tab==='account'&&state.settingsTab==='notifications';
- const panel=card(copy.title);panel.classList.add('notification-panel');content.append(panel);
+ const name=(state.session?.telegram_pilot_available===true&&BROWSER_NOTIFICATION_TITLE[state.lang])||copy.title;
+ const panel=card(name);panel.classList.add('notification-panel');content.append(panel);
  append(panel,E('p',copy.intro,'notification-intro'));
  const status=E('p',copy.loading,'notification-status');status.setAttribute('role','status');panel.append(status);
  const support=notificationSupport();
@@ -2337,9 +2340,21 @@ const CHANNEL_COPY={
  'uz-Latn':{title:'Bildirishnomalarni qayerga yuborish',intro:'Tarix bildirishnomalar markazida saqlanadi. Telegramga nomsiz va summasiz qisqa eslatmalar yuboriladi.',tasks:'Vazifalar',calendar:'Taqvim',finances:'Moliya',web:'Brauzerga',telegram:'Telegramga',both:'Brauzer va Telegramga',off:'Faqat tarixga',consent:'Shu Telegram chatida bildirishnomalarga ruxsat berish',link:'Chatdagi bildirishnomalar uchun Telegramni ulang.',saved:'Bildirishnoma kanallari saqlandi.'}
 };
 const TELEGRAM_CALENDAR_LEAD_COPY={
- ru:{label:'Когда напоминать о событии в Telegram',default:'По умолчанию',start:'К началу события',before:minutes=>`За ${minutes} мин.`,hint:'По умолчанию Telegram напоминает к началу события, а при доставке в оба канала использует время активной подписки браузера. О событиях на весь день Telegram напоминает в 09:00.'},
- en:{label:'When Telegram should remind you about events',default:'Default',start:'At the start of the event',before:minutes=>`${minutes} min before`,hint:'By default, Telegram reminds you at the event start. With both channels, it follows your active browser subscription. All-day events are sent at 9:00 AM.'},
- 'uz-Latn':{label:'Telegramda tadbirni qachon eslatish',default:'Standart',start:'Tadbir boshlanganda',before:minutes=>`${minutes} daqiqa oldin`,hint:'Odatda Telegram tadbir boshlanganda eslatadi. Ikkala kanal tanlansa, faol brauzer obunasi sozlamasi qo‘llanadi. Kun bo‘yi davom etadigan tadbirlar soat 09:00 da eslatiladi.'}
+ ru:{label:'Напоминания в Telegram о событиях с указанным временем',default:'По умолчанию',start:'К началу события',before:minutes=>`За ${minutes} мин.`,
+  defaultStart:'По умолчанию Telegram напоминает к началу события.',
+  defaultBrowser:'По умолчанию Telegram использует интервал активной подписки браузера.',
+  noBrowser:'Активной подписки браузера нет.',
+  allDay:timezone=>`О событиях на весь день Telegram напоминает в 09:00 (${timezone}).`},
+ en:{label:'Telegram reminders for timed events',default:'Default',start:'At the start of the event',before:minutes=>`${minutes} min before`,
+  defaultStart:'By default, Telegram reminds you at the start of the event.',
+  defaultBrowser:'By default, Telegram uses the lead time of your active browser subscription.',
+  noBrowser:'There is no active browser subscription.',
+  allDay:timezone=>`Telegram reminds you about all-day events at 9:00 AM (${timezone}).`},
+ 'uz-Latn':{label:'Vaqti belgilangan tadbirlar uchun Telegram eslatmasi',default:'Standart',start:'Tadbir boshlanganda',before:minutes=>`${minutes} daqiqa oldin`,
+  defaultStart:'Standart sozlamada Telegram tadbir boshlanganda eslatadi.',
+  defaultBrowser:'Standart sozlamada Telegram faol brauzer obunasidagi eslatma vaqtini qo‘llaydi.',
+  noBrowser:'Faol brauzer obunasi yo‘q.',
+  allDay:timezone=>`Telegram kun bo‘yi davom etadigan tadbirlar haqida soat 09:00 da (${timezone}) eslatadi.`}
 };
 async function telegramAlertSettings(parent){
  const copy=CHANNEL_COPY[state.lang]||CHANNEL_COPY.en;
@@ -2348,32 +2363,42 @@ async function telegramAlertSettings(parent){
  panel.append(E('h3',copy.title),E('p',copy.intro,'small'));
  parent.append(panel);
  try{
-  const value=await call('telegram/alert-routes');
+  const deviceTimezone=Intl.DateTimeFormat().resolvedOptions().timeZone||'UTC';
+  let value=await call('telegram/alert-routes');
   if(!panel.isConnected)return;
   if(!value.telegram_linked)panel.append(E('p',copy.link,'small'));
   form(panel,'',host=>{
    const options=['off','web','telegram','both'].map(key=>[key,copy[key]]);
    const routes={};
-   let calendarLead;
+   let calendarLead,showTiming;
    for(const [key,route] of Object.entries(value.routes)){
     routes[key]=select(host,'alert-route-'+key,copy[key],options,route);
     if(key!=='calendar')continue;
     const calendarTiming=E('div');host.append(calendarTiming);
     const minutes=[['',timing.default],[0,timing.start],...[5,15,30,60].map(minutes=>[minutes,timing.before(minutes)])];
     calendarLead=select(calendarTiming,'telegram-calendar-lead',timing.label,minutes,value.telegram_calendar_lead_minutes??'');
-    const hint=E('p',timing.hint,'small');hint.id=calendarLead.id+'-hint';
+    const hint=E('p',undefined,'small');hint.id=calendarLead.id+'-hint';
     calendarLead.setAttribute('aria-describedby',hint.id);calendarTiming.append(hint);
-    const showTiming=()=>{calendarTiming.hidden=!['telegram','both'].includes(routes.calendar.value);};
+    showTiming=()=>{
+     const route=routes.calendar.value;
+     calendarTiming.hidden=!['telegram','both'].includes(route);
+     const browserTimezone=route==='both'?value.browser_calendar_timezone:null;
+     const timezone=browserTimezone||value.inbox_timezone||deviceTimezone;
+     const text=[browserTimezone?timing.defaultBrowser:timing.defaultStart,timing.allDay(timezone)];
+     if(route==='both'&&!browserTimezone)text.unshift(timing.noBrowser);
+     hint.textContent=text.join(' ');
+    };
     routes.calendar.addEventListener('change',showTiming);showTiming();
    }
    const consent=input(host,'telegram-alert-consent',copy.consent,'checkbox');
    consent.checked=value.telegram_opt_in;consent.disabled=!value.telegram_linked;
-   return {routes,consent,calendarLead};
+   return {routes,consent,calendarLead,showTiming};
   },async controls=>{
    const lead=controls.calendarLead.value;
-   await call('telegram/alert-routes',{telegram_opt_in:controls.consent.checked,
+   value=await call('telegram/alert-routes',{telegram_opt_in:controls.consent.checked,device_timezone:deviceTimezone,
     telegram_calendar_lead_minutes:lead===''?null:Number(lead),
     routes:Object.fromEntries(Object.entries(controls.routes).map(([key,field])=>[key,field.value]))});
+   controls.showTiming();
    toast(copy.saved);
   },t('save'));
  }catch(error){
