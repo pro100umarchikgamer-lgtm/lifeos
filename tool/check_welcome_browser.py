@@ -125,6 +125,7 @@ def main():
                     expect(page.locator('.hero-actions > a')).to_have_count(1)
                     expect(page.locator('.hero-actions > a')).to_have_attribute('href','/app?action=signup')
                     expect(page.locator('.hero-actions > a')).to_have_text('Создать аккаунт')
+                    expect(page.locator('.hero-actions > a')).to_be_in_viewport(ratio=1)
                     platforms=page.locator('.hero-platforms')
                     ios=platforms.get_by_role('link',name='Установка на iPhone и iPad',exact=True)
                     expect(ios).to_have_attribute('href','/download#installation')
@@ -168,13 +169,19 @@ def main():
                     expect(page.locator('footer .global-language select')).to_be_visible()
                     assert not errors,errors
                     checks.append({'case':'guest','width':width,'theme':theme,'overflow':False,'tourTabs':6,'demoTasks':'toggle, summary, reload, reset, no writes','errors':errors})
-                    if width in (320,390) and theme=='light':
+                    if width in (320,390,820) and theme=='light':
                         ios.click()
                         page.wait_for_url(site+'/download#installation')
-                        expect(page.locator('#installation')).to_be_visible()
+                        instructions=page.locator('#installation .install-affordance-guide')
+                        expect(instructions).to_have_attribute('open','')
+                        expect(instructions.locator('[data-install-steps] p').first).to_be_in_viewport(ratio=1)
+                        instructions.locator('summary').click()
+                        expect(instructions).not_to_have_attribute('open','')
+                        page.get_by_role('link',name='Добавить на домашний экран',exact=True).click()
+                        expect(instructions).to_have_attribute('open','')
                         assert len(context.pages)==1
                         assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),width
-                        checks.append({'case':'iphone-ipad-install-link','width':width,'sameTab':True})
+                        checks.append({'case':'iphone-ipad-install-link','width':width,'sameTab':True,'stepsExpanded':True})
                     context.close()
                 # A real fixture login establishes a server session in the browser.
                 context=browser.new_context(viewport={'width':1440,'height':1000},service_workers='block')

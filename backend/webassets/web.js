@@ -1081,6 +1081,7 @@ function installGuide(target){
  if(window.UladimInstall)window.UladimInstall.mount(section,{heading:false,placement:'guide'});
  else section.append(link(globalThis.UladimI18n.text("literal_e1e440f7bb62",{},"Открыть веб-приложение"),'/app'));
  target.append(section);
+ return section;
 }
 
 function earlyEditorialHeading(variant,title,lead){
@@ -1435,14 +1436,22 @@ const publicExperience=(()=>{
   card.replaceWith(androidReleaseCard(android));
  }
  function download(){
+  const instructionsWereOpen=app.querySelector('#installation .install-affordance-guide')?.open;
   intro(pageCopy("kicker",globalThis.UladimI18n.text("literal_32f2e663143a",{},"ULADIM НА ВАШИХ УСТРОЙСТВАХ")),pageCopy("title",globalThis.UladimI18n.text("literal_ce402064b0c3",{},"Ближе к вашему дню")),pageCopy("lead",globalThis.UladimI18n.text("literal_8ef098988ba7",{},"В браузере на телефоне и компьютере. Отдельное приложение — для Android.")));
-  const grid=node('div',undefined,'help-download-grid'),web=block(pageCopy("browser.title",globalThis.UladimI18n.text("literal_5a07ca917db2",{},"Открыть в браузере")),pageCopy("browser.body",globalThis.UladimI18n.text("literal_57936cce6e13",{},"На iPhone, iPad, Android, Windows, macOS и Linux. Можно пользоваться во вкладке или добавить значок на домашний экран.")));web.append(link(globalThis.UladimI18n.text("literal_17cc8a5ee310",{},"Открыть ULADIM"),'/app'),inline(globalThis.UladimI18n.text("literal_e1b2f32fe7ae",{},"Добавить на домашний экран"),'#installation'));grid.append(web);
+  const grid=node('div',undefined,'help-download-grid'),web=block(pageCopy("browser.title",globalThis.UladimI18n.text("literal_5a07ca917db2",{},"Открыть в браузере")),pageCopy("browser.body",globalThis.UladimI18n.text("literal_57936cce6e13",{},"На iPhone, iPad, Android, Windows, macOS и Linux. Можно пользоваться во вкладке или добавить значок на домашний экран.")));
+  const installationLink=inline(globalThis.UladimI18n.text("literal_e1b2f32fe7ae",{},"Добавить на домашний экран"),'#installation');
+  web.append(link(globalThis.UladimI18n.text("literal_17cc8a5ee310",{},"Открыть ULADIM"),'/app'),installationLink);
+  grid.append(web);
   const accepted=downloadVerification?.epoch===viewEpoch?downloadVerification.android:null;
   const card=androidReleaseCard(accepted||PUBLIC_RELEASE_FACTS.android);grid.append(card);app.append(grid);
   editorialRegion(app,'guidance',[
   sourceBlock("update",{title:globalThis.UladimI18n.text("literal_01761fcb1308",{},"Обновление без потери записей"),body:globalThis.UladimI18n.text("literal_64ad3309d540",{},"Установите новую официальную версию поверх уже установленной. Не удаляйте приложение и не очищайте его данные ради обновления. Если Android предлагает удалить прежнюю версию, остановитесь и обратитесь в поддержку."),note:globalThis.UladimI18n.text("literal_6012bd3aa9eb",{},"Перед обновлением важных локальных данных сделайте собственную резервную копию. Установка APK может потребовать временно разрешить установку из выбранного браузера или файлового приложения; после установки разрешение можно отключить.")})
  ],({fields})=>block(fields.title,fields.body,fields.note));
-  installGuide(app);related([
+  const instructions=installGuide(app).querySelector('.install-affordance-guide');
+  const openInstructions=()=>{if(instructions&&!instructions.hidden)instructions.open=true;};
+  if(instructionsWereOpen??(location.hash==='#installation'))openInstructions();
+  installationLink.addEventListener('click',openInstructions);
+  related([
   sourceBlock("installation",{label:globalThis.UladimI18n.text("literal_32072150adca",{},"Помощь с установкой"),href:"/faq#installation"}),
   sourceBlock("support",{label:globalThis.UladimI18n.text("literal_f0012086d52e",{},"Поддержка"),href:"/support"})
  ]);openHash();
