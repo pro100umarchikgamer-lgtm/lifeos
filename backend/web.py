@@ -659,6 +659,11 @@ class Web:
 
             require(not b and not q, 'invalid_fields')
             return TelegramPilot(self.backend,self.settings).alerts.test(actor)
+        if action == 'telegram/chat-access' and method in ('GET', 'POST'):
+            from .telegram_pilot import TelegramPilot
+
+            require(not q, 'invalid_fields')
+            return TelegramPilot(self.backend, self.settings).chat.settings(actor, b if method == 'POST' else None)
         if action == 'telegram/finance' and method in ('GET','POST'):
             from .telegram_pilot import TelegramPilot
 

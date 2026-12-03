@@ -4,9 +4,9 @@
 
 During the open test, anyone with a verified active ULADIM account can connect Telegram for free. Participants will receive at least two months’ notice before the integration moves to the second subscription tier. Open **Profile → Notifications → Telegram** on the website, read the account access notice, create a link, and start the bot in its private chat. Copy the eight-digit code and enter it in the same ULADIM session that issued the link. The invite expires in ten minutes and permits five incorrect attempts. Creating a new link cancels the previous one. After confirmation, open ULADIM from the bot to enter the linked account directly.
 
-After confirmation, send a new message or `/task <text>`. The worker writes a normal private task using the same validation, operation receipt and sync as Web. It requires exactly one active personal workspace owned by the user, regardless of the space displayed in Web. The reply links to ULADIM and omits the task title. Use **Disconnect Telegram** or `/disconnect` to unlink. Revoking the issuing device or all account sessions also unlinks it.
+After confirmation, send `/task <text>` in a new message. The worker writes a normal private task using the same validation, operation receipt and sync as Web. It requires exactly one active personal workspace owned by the user, regardless of the space displayed in Web. The reply links to ULADIM and omits the task title. Use **Disconnect Telegram** or `/disconnect` to unlink. Revoking the issuing device or all account sessions also unlinks it.
 
-The bot passes the chat identifier and the submitted text to the task integration. The task is stored as a ULADIM record. Telegram handles its own copy of the chat. Disconnecting removes the ULADIM binding and pending invite. Account erasure removes those associations. Opaque update digests and result categories remain to prevent replay. They contain no title, account ID or chat ID.
+The integration uses the Telegram chat identifier and the submitted text to create the task. The task is stored as a ULADIM record. Telegram handles its own copy of the chat. Disconnecting removes the ULADIM binding and pending invite. Account erasure removes those associations. Opaque update digests and result categories remain to prevent replay. They contain no title, account ID or chat ID.
 
 ## Operator setup and rollback
 
@@ -163,6 +163,33 @@ private financial operation and Web sync. Negated entries and entries for
 earlier periods do not create a draft or write to the ledger. The worker
 checks that the chat link and finance consent still apply before sending a
 preview. Telegram processes messages and previews in the connected chat.
+
+## Daily chat commands
+
+Use `/task text` to create a task. Unrecognized messages do not create tasks.
+Finance text still follows the existing finance-capture settings. From the
+connected chat, **Open ULADIM** launches the signed Mini App and opens the linked
+account. `/start uladim_open` displays that button again.
+
+In **Profile → Notifications → Telegram → Chat access**, you can allow:
+- **Tasks, notes and calendar.** `/tasks` shows up to six outstanding personal
+  tasks. To finish a task, tap its numbered button. Buttons expire within ten
+  minutes or when the task changes. `/note text` saves a private note. `/notes`
+  shows the latest notes. `/calendar` shows upcoming events over seven days in
+  the Inbox time zone, or UTC if no time zone has been saved.
+- **Balances and latest transactions.** `/balance` shows amounts per personal
+  account. `/transactions` shows recent expenses, income and transfers between your accounts. This permission
+  is separate from permission to record financial entries.
+
+Both settings start off. These commands use only records you own in your
+private personal space. Telegram retains chat messages already delivered.
+Revoking access blocks new reads and completion buttons. Unlinking the chat
+clears both permissions. Remove any previously delivered messages in Telegram.
+
+`/event`, `/family`, `/import`, `/export`, `/profile`, `/devices`, `/theme`
+and `/settings` open the corresponding section of the signed Mini App. Event
+creation, shared tasks, family changes and editing financial entries use the
+regular interface. The Mini App profile links to Control where available.
 
 ## Notification delivery channels
 

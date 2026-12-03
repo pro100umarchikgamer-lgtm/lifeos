@@ -367,11 +367,42 @@ def main():
         expect(panel.get_by_role('button',name='Отключить Telegram',exact=True)).to_be_visible()
         evidence(page,'04-telegram-connected',panel)
         title='Веб-задача из чата · O‘zbekcha'
-        task_update=update(2,title)
+        task_update=update(2,'/task '+title)
         receipt=pilot.process(task_update)
         assert receipt.kind=='created' and task_count(title)==1
         assert TelegramPilot(backend,configuration['value']).process(task_update)==receipt
         assert task_count(title)==1
+
+        access=panel.locator('section.card').filter(has=page.get_by_role('heading',name='Доступ из чата',exact=True))
+        planning=access.get_by_role('checkbox',name='Задачи, заметки и календарь',exact=True)
+        finance_read=access.get_by_role('checkbox',name='Балансы и последние операции',exact=True)
+        expect(planning).not_to_be_checked()
+        expect(finance_read).not_to_be_checked()
+        planning.check()
+        with page.expect_response(lambda response: response.url.endswith('/telegram/chat-access') and
+                                  response.request.method=='POST') as granted:
+            access.get_by_role('button',name='Сохранить',exact=True).click()
+        assert granted.value.json()=={'planning':True,'finance_read':False}
+        completion_title='Задача для завершения в Telegram'
+        assert pilot.process(update(201,'/task '+completion_title)).kind=='created'
+        poller._send(pilot.process(update(202,'/tasks')))
+        method,daily=sent[-1]
+        assert method=='sendMessage' and completion_title in daily['text']
+        rows=daily['reply_markup']['inline_keyboard']
+        assert rows[-1][0]['web_app']['url']==origin+'/app?telegram=1&lang=ru&view=tasks'
+        click={'update_id':203,'callback_query':{'id':'synthetic-daily-click','data':rows[0][0]['callback_data'],
+               'from':{'id':SENDER,'is_bot':False},'message':{'message_id':202,
+               'chat':{'type':'private','id':SENDER},'from':{'id':pilot.bot_id,'is_bot':True}}}}
+        poller._send(pilot.process(click))
+        assert pilot.process(click) is None
+        assert next(record for record in backend.pull(actor,workspace,0)['records']
+                    if record['kind']=='task' and record['data']['title']==completion_title)['data']['completed']==1
+        planning.uncheck()
+        with page.expect_response(lambda response: response.url.endswith('/telegram/chat-access') and
+                                  response.request.method=='POST') as revoked_access:
+            access.get_by_role('button',name='Сохранить',exact=True).click()
+        assert revoked_access.value.json()=={'planning':False,'finance_read':False}
+        assert pilot.process(update(204,'/tasks')).destination=='settings'
 
         test_alert=channels.get_by_role('button',name='Отправить проверочное уведомление в Telegram',exact=True)
         expect(alerts_opt_in).not_to_be_checked()

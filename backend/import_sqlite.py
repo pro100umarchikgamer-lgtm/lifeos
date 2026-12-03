@@ -20,7 +20,7 @@ OPTIONAL_TABLES |= {'account_identity','staff_permission_restrictions','staff_in
 OPTIONAL_TABLES |= {'public_page_revisions', 'public_page_states', 'public_page_media',
                    'public_page_revision_media', 'android_releases', 'android_release_current', 'android_release_cleanup'}
 
-TELEGRAM_TABLES={'telegram_pilot_links','telegram_pilot_invites','telegram_pilot_receipts','telegram_login_identities',
+TELEGRAM_TABLES={'telegram_chat_access','telegram_pilot_links','telegram_pilot_invites','telegram_pilot_receipts','telegram_login_identities',
                  'telegram_finance_settings','telegram_finance_drafts',
                  'notification_channel_routes','telegram_alert_consents','telegram_alert_queue','telegram_mini_launches'}
 FAMILY_BILLING_TABLES = {'family_billing_cutoff', 'family_legacy_workspaces'}

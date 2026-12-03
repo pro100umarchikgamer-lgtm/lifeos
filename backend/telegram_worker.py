@@ -35,6 +35,28 @@ MINI_APP_DESTINATIONS = {
     'ledger': ({'view': 'money', 'section': 'ledger'}, {
         'ru': 'Операции', 'en': 'Transactions', 'uz-Latn': 'Amallar',
     }),
+    'notes': ({'view': 'notes'}, {'ru': 'Открыть заметки', 'en': 'Open notes', 'uz-Latn': 'Qaydlarni ochish'}),
+    'accounts': ({'view': 'money', 'section': 'accounts'}, {
+        'ru': 'Открыть счета', 'en': 'Open accounts', 'uz-Latn': 'Hisoblarni ochish',
+    }),
+    'import': ({'view': 'account', 'section': 'personal-import'}, {
+        'ru': 'Импорт записей', 'en': 'Import records', 'uz-Latn': 'Yozuvlarni import qilish',
+    }),
+    'export': ({'view': 'account', 'section': 'data-export'}, {
+        'ru': 'Скачать копию записей', 'en': 'Download records', 'uz-Latn': 'Yozuvlarni yuklab olish',
+    }),
+    'family': ({'view': 'account', 'section': 'family'}, {
+        'ru': 'Открыть семью', 'en': 'Open family', 'uz-Latn': 'Oilani ochish',
+    }),
+    'profile': ({'view': 'account', 'section': 'profile'}, {
+        'ru': 'Открыть профиль', 'en': 'Open profile', 'uz-Latn': 'Profilni ochish',
+    }),
+    'devices': ({'view': 'account', 'section': 'devices'}, {
+        'ru': 'Открыть устройства', 'en': 'Open devices', 'uz-Latn': 'Qurilmalarni ochish',
+    }),
+    'appearance': ({'view': 'account', 'section': 'appearance'}, {
+        'ru': 'Открыть оформление', 'en': 'Open appearance', 'uz-Latn': 'Ko‘rinishni ochish',
+    }),
     'finances': ({'view': 'money', 'section': 'budgets'}, {
         'ru': 'Открыть бюджеты', 'en': 'Open budgets', 'uz-Latn': 'Budjetlarni ochish',
     }),
@@ -54,7 +76,7 @@ COPY = {
         'beta': 'Во время открытого теста Telegram бесплатен. О переходе на второй тариф предупредим минимум за два месяца.',
         'code': 'Код подключения: {code}\n\nВведите его в том окне ULADIM, где создали ссылку. После подтверждения нажмите «Открыть ULADIM» здесь в чате. Никому не передавайте код.',
         'help': 'Откройте настройки кнопкой ниже. Войдите или создайте аккаунт в мини-приложении ULADIM. В разделе Telegram нажмите «Создать ссылку», откройте по ней бота и введите восемь цифр из чата в том же окне ULADIM.',
-        'help_connected': 'Чат подключён. Для задачи отправьте название или «/task Позвонить врачу». Для отключения отправьте /disconnect.',
+        'help_connected': 'Чат подключён. Для задачи отправьте «/task Позвонить врачу». Список: /tasks, заметки: /notes, события: /calendar. Баланс: /balance, операции: /transactions. Для отключения отправьте /disconnect.',
         'unlinked': 'Подключите чат через «Профиль → Уведомления → Telegram» в ULADIM.',
         'invite_invalid': 'Приглашение недоступно. Проверьте подключение в ULADIM. Если чат ещё не подключён, нажмите «Создать ссылку».',
         'created': 'Задача добавлена в личное пространство.',
@@ -78,7 +100,7 @@ COPY = {
         'beta': 'Telegram is free during the open test. We will give at least two months’ notice before moving it to the second subscription tier.',
         'code': 'Connection code: {code}\n\nEnter it in the ULADIM window where you created the link. Then tap “Open ULADIM” here in the chat. Keep the code private.',
         'help': 'Use the button below to open settings. Sign in or create an account in the ULADIM Mini App. Under Telegram, select Create link, open the bot from that link, and enter the eight digits from the chat in the same ULADIM window.',
-        'help_connected': 'This chat is connected. Send a task title or “/task Call the doctor”. Send /disconnect to unlink the chat.',
+        'help_connected': 'This chat is connected. Create a task with “/task Call the doctor”. Tasks: /tasks, notes: /notes, events: /calendar. Balance: /balance, transactions: /transactions. Send /disconnect to unlink the chat.',
         'unlinked': 'Connect this chat under Profile → Notifications → Telegram in ULADIM.',
         'invite_invalid': 'This invitation is unavailable. Check your connection in ULADIM. If the chat is still unlinked, select Create link.',
         'created': 'Task added to your personal workspace.',
@@ -102,7 +124,7 @@ COPY = {
         'beta': 'Ochiq sinov davomida Telegram bepul. Ikkinchi tarifga o‘tishdan kamida ikki oy oldin xabar beramiz.',
         'code': 'Ulash kodi: {code}\n\nKodni havola yaratilgan ULADIM oynasiga kiriting. Tasdiqlagach, shu chatda «ULADIMni ochish»ni bosing. Kodni hech kimga bermang.',
         'help': 'Quyidagi tugma orqali sozlamalarni oching. ULADIM mini ilovasiga kiring yoki hisob yarating. Telegram bo‘limida «Havola yaratish»ni bosing, botni havola orqali oching va chatdagi sakkiz xonali kodni ULADIMning o‘sha oynasiga kiriting.',
-        'help_connected': 'Chat ulangan. Vazifa nomini yoki «/task Shifokorga qo‘ng‘iroq qilish» xabarini yuboring. Uzish uchun /disconnect yuboring.',
+        'help_connected': 'Chat ulangan. «/task Shifokorga qo‘ng‘iroq qilish» xabarini yuboring. Vazifalar: /tasks, qaydlar: /notes, voqealar: /calendar. Qoldiq: /balance, amallar: /transactions. Uzish uchun /disconnect yuboring.',
         'unlinked': 'Bu chatni ULADIMdagi Profil → Bildirishnomalar → Telegram bo‘limida ulang.',
         'invite_invalid': 'Taklifdan foydalanib bo‘lmaydi. Ulanishni ULADIMda tekshiring. Chat hali ulanmagan bo‘lsa, «Havola yaratish»ni bosing.',
         'created': 'Vazifa shaxsiy makoningizga qo‘shildi.',
@@ -283,6 +305,9 @@ class Poller:
         self.api.call('sendMessage', body)
 
     def _send(self, reply):
+        if reply.chat_panel:
+            self.pilot.chat.send_panel(reply, self._send_message)
+            return
         if reply.kind == 'finance_draft':
             self.pilot.send_finance_preview(reply, self._send_message)
             return
@@ -307,7 +332,10 @@ class Poller:
         launcher = self._mini_app_button('home',reply.locale)
         body = {'chat_id': reply.chat_id, 'text': text, 'link_preview_options': {'is_disabled': True}}
         rows = []
-        if reply.buttons:
+        if reply.destination:
+            rows = [[{'text': label, 'callback_data': value}] for label, value in reply.buttons]
+            rows.append([self._mini_app_button(reply.destination, reply.locale)])
+        elif reply.buttons:
             # The last action always cancels the draft. Keep it separate from
             # choices and put longer account names on their own row.
             choices = [{'text': label, 'callback_data': value} for label, value in reply.buttons]

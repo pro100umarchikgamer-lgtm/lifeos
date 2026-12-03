@@ -294,7 +294,7 @@ class PilotScenarios(PilotFixture):
         self.assertEqual(task['data']['title'],title)
         self.assertEqual(task['data']['completed'],0)
         self.assertEqual(task['audience'],[])
-        self.assertEqual(self.pilot.process(self.update(3,'Yana bir vazifa')).kind,'created')
+        self.assertEqual(self.pilot.process(self.update(3,'/task Yana bir vazifa')).kind,'created')
         self.assertEqual(len(self.tasks()),2)
 
     def test_invalid_chats_bad_title_and_ambiguous_workspace_do_not_write(self):
@@ -304,15 +304,15 @@ class PilotScenarios(PilotFixture):
         self.assertIsNone(self.pilot.process(self.update(4,'bot',**{'from':{'id':SENDER,'is_bot':True}})))
         self.assertIsNone(self.pilot.process({'update_id':5,'edited_message':{}}))
         self.assertEqual(self.pilot.process(self.update(6,'/task')).kind,'invalid_task')
-        self.assertEqual(self.pilot.process(self.update(7,'a\x00b')).kind,'invalid_task')
-        self.assertEqual(self.pilot.process(self.update(8,'x'*2001)).kind,'invalid_task')
+        self.assertEqual(self.pilot.process(self.update(7,'/task a\x00b')).kind,'invalid_task')
+        self.assertEqual(self.pilot.process(self.update(8,'/task ' + 'x'*2001)).kind,'invalid_task')
         self.workspace(self.owner)
-        self.assertEqual(self.pilot.process(self.update(9,'Ambiguous')).kind,'workspace_required')
+        self.assertEqual(self.pilot.process(self.update(9,'/task Ambiguous')).kind,'workspace_required')
         self.assertEqual(self.tasks(),[])
 
     def test_disable_revocation_erase_and_disconnect_preserve_only_prior_capture(self):
         self.link()
-        created=self.update(2,'Предыдущая задача')
+        created=self.update(2,'/task Предыдущая задача')
         self.assertEqual(self.pilot.process(created).kind,'created')
         stopped=TelegramPilot(self.backend,replace(self.settings,telegram_pilot_enabled=False))
         self.assertIsNone(stopped.process(self.update(3,'No write after disable')))
@@ -357,28 +357,28 @@ class PilotScenarios(PilotFixture):
 
     def test_private_message_replay_and_update_id_reuse(self):
         self.link()
-        original = self.update(2, 'First task', message_id=20)
+        original = self.update(2, '/task First task', message_id=20)
         reply = self.pilot.process(original)
         self.assertEqual(reply.kind, 'created')
         restarted = TelegramPilot(self.backend, self.settings)
         self.assertEqual(restarted.process({**original, 'update_id': 123}), reply)
         self.assertEqual(len(self.tasks()), 1)
         self.now += 8 * 86400
-        self.assertEqual(restarted.process(self.update(2, 'Second task', message_id=21)).kind, 'created')
+        self.assertEqual(restarted.process(self.update(2, '/task Second task', message_id=21)).kind, 'created')
         self.assertEqual(restarted.process(original), reply)
         self.assertEqual({task['data']['title'] for task in self.tasks()}, {'First task', 'Second task'})
 
     def test_link_second_requires_retry_for_tasks_and_disconnect(self):
         linked_at = self.now
         self.link()
-        self.assertEqual(self.pilot.process(self.update(2, 'Old message', date=linked_at-1)).kind, 'stale')
-        first = self.update(3, 'Fast first task', date=linked_at)
+        self.assertEqual(self.pilot.process(self.update(2, '/task Old message', date=linked_at-1)).kind, 'stale')
+        first = self.update(3, '/task Fast first task', date=linked_at)
         self.assertEqual(self.pilot.process(first).kind, 'retry_after_link')
         self.assertEqual(self.pilot.process(self.update(4, '/disconnect', date=linked_at)).kind, 'retry_after_link')
         self.assertEqual(self.pilot.process(first).kind, 'retry_after_link')
         self.assertEqual(self.request(self.owner)[1], {'state':'linked'})
         self.assertEqual(self.tasks(), [])
-        self.assertEqual(self.pilot.process(self.update(5, 'Fast first task')).kind, 'created')
+        self.assertEqual(self.pilot.process(self.update(5, '/task Fast first task')).kind, 'created')
         self.assertEqual(self.pilot.process(self.update(6, '/disconnect')).kind, 'disconnected')
         self.assertEqual(len(self.tasks()), 1)
 
@@ -389,7 +389,7 @@ class PilotScenarios(PilotFixture):
             result=original(*args,**kwargs)
             return {**result,'status':'conflict'}
         with patch.object(self.backend,'_record_operation',side_effect=reject):
-            self.assertEqual(self.pilot.process(self.update(2,'No partial result')).kind,'capture_rejected')
+            self.assertEqual(self.pilot.process(self.update(2,'/task No partial result')).kind,'capture_rejected')
         self.assertEqual(self.tasks(),[])
 
     def test_unlink_and_capture_share_the_existing_serialized_lock(self):
@@ -407,7 +407,7 @@ class PilotScenarios(PilotFixture):
             return self.pilot.disconnect(self.authorized_actor(self.owner))
         with patch.object(self.backend,'_record_operation',side_effect=capture), ThreadPoolExecutor(2) as pool:
             try:
-                first=pool.submit(self.pilot.process,self.update(2,'Before unlink'))
+                first=pool.submit(self.pilot.process,self.update(2,'/task Before unlink'))
                 self.assertTrue(start.wait(5))
                 second=pool.submit(unlink)
                 self.assertTrue(unlink_started.wait(5))
@@ -421,7 +421,7 @@ class PilotScenarios(PilotFixture):
 
     def test_restart_after_failed_ack_reuses_receipt_without_reposting_task(self):
         self.link()
-        update=self.update(2,'Sensitive synthetic title')
+        update=self.update(2,'/task Sensitive synthetic title')
         class FakeApi:
             def __init__(self,fail=False):
                 self.calls=[]
@@ -523,7 +523,7 @@ class TelegramSQLiteTests(PilotScenarios,unittest.TestCase):
 
     def test_worker_refuses_unprovisioned_mode_when_record_erasure_has_history(self):
         self.link()
-        self.assertEqual(self.pilot.process(self.update(2, 'Synthetic task')).kind, 'created')
+        self.assertEqual(self.pilot.process(self.update(2, '/task Synthetic task')).kind, 'created')
         rid = self.tasks()[0]['id']
         with self.backend.transaction() as db:
             db.execute('INSERT INTO record_erasure_ledger VALUES(?,?)', (rid,self.now))

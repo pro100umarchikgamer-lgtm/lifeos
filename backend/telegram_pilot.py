@@ -4,7 +4,7 @@ import hmac
 import re
 import secrets
 import uuid
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from .request_locale import current_locale
 from .service import Failure, require, token_hash
@@ -14,7 +14,7 @@ MAX_ATTEMPTS = 5
 OPEN_APP_START = 'uladim_open'
 INVITE_TOKEN = re.compile(r'[A-Za-z0-9_-]{43}')
 CONFIRMATION = re.compile(r'[0-9]{8}')
-FINANCE_ACTION = re.compile(r'f_[A-Za-z0-9_-]{43}')
+CHAT_ACTION = re.compile(r'[ft]_[A-Za-z0-9_-]{43}')
 TASK_NAMESPACE = uuid.UUID('67a6ea57-80fc-41a2-8b26-8165bfac3e4c')
 
 
@@ -90,7 +90,7 @@ class PrivateCallback:
                 or author.get('id')!=bot_id or author.get('is_bot') is not True
                 or not positive_id(message.get('message_id'))
                 or not isinstance(qid,str) or not re.fullmatch(r'[A-Za-z0-9_-]{1,128}',qid)
-                or not isinstance(raw,str) or not FINANCE_ACTION.fullmatch(raw)):
+                or not isinstance(raw,str) or not CHAT_ACTION.fullmatch(raw)):
             return None
         return cls(qid, message['message_id'], uid, raw, locale_for(sender.get('language_code')))
 
@@ -107,6 +107,8 @@ class Reply:
     finance_preview: tuple | None = None
     help_connected: bool = False
     callback_message_id: int = 0
+    destination: str | None = None
+    chat_panel: tuple | None = None
 
 
 class TelegramPilot:
@@ -117,9 +119,11 @@ class TelegramPilot:
         self.bot_id = settings.telegram_pilot_bot_id
         from .telegram_finance import TelegramFinance
         from .notification_routes import NotificationRoutes
+        from .telegram_chat import TelegramChat
 
         self.finance = TelegramFinance(self)
         self.alerts = NotificationRoutes(self)
+        self.chat = TelegramChat(self)
 
     def _mac(self, purpose, *parts):
         material = ':'.join(('telegram-pilot-v1', purpose, str(self.bot_id), *map(str, parts)))
@@ -312,19 +316,22 @@ class TelegramPilot:
             'audience': [], 'data': {'title': title, 'completed': 0, 'assignment': 'any',
                                      'assignees': [], 'review': 0},
         }
+        return 'created' if self.commit_record(db, actor, workspace, operation) else 'capture_rejected'
+
+    def commit_record(self, db, actor, workspace, operation):
         db.execute('SAVEPOINT telegram_capture')
         try:
             receipt = self.backend._record_operation(actor, workspace, operation, connection=db)
             require(receipt['status'] == 'accepted' and receipt['id'] == operation['id']
-                    and receipt['record_id'] == operation['record_id'] and receipt['revision'] == 1,
-                    'telegram_task_not_accepted')
+                    and receipt['record_id'] == operation['record_id']
+                    and receipt['revision'] == operation['revision'] + 1, 'telegram_record_not_accepted')
         except Failure:
             db.execute('ROLLBACK TO SAVEPOINT telegram_capture')
-            result = 'capture_rejected'
+            accepted = False
         else:
-            result = 'created'
+            accepted = True
         db.execute('RELEASE SAVEPOINT telegram_capture')
-        return result
+        return accepted
 
     def _reply_for(self, db, message, now, receipt_digest):
         parts = message.text.split(maxsplit=1)
@@ -344,16 +351,20 @@ class TelegramPilot:
             return 'disconnected', locale
         if not link:
             return ('help' if command in ('/start', '/help') else 'unlinked'), locale
-        if command.startswith('/') and command not in ('/task', '/finance'):
-            return ('finance_help' if self.finance.enabled_in(db,link) else 'help'), locale
-        if command != '/task' and self.finance.enabled_in(db,link):
+        if command in ('/start', '/help'):
+            return ('finance_help' if self.finance.enabled_in(db, link) else 'help'), locale
+        if command == '/task':
+            return self._capture(db, message, link, argument), locale
+        if (command == '/finance' or not command.startswith('/')) and self.finance.enabled_in(db, link):
             if reason := self._before_link(message, link):
                 return reason, locale
             text = argument if command == '/finance' else message.text
-            return self.finance.capture(db,link,receipt_digest,self._origin_key(message),text,message.sent_at), locale
+            return self.finance.capture(db, link, receipt_digest, self._origin_key(message), text, message.sent_at), locale
         if command == '/finance':
             return 'finance_disabled', locale
-        return self._capture(db, message, link, argument if command == '/task' else message.text), locale
+        if not self.active_chat_actor(db, link):
+            return 'unlinked', locale
+        return self.chat.command(db, link, message, command, argument), locale
 
     def send_finance_preview(self, reply, send):
         if reply.finance_preview is None:
@@ -399,12 +410,22 @@ class TelegramPilot:
                                   (receipt_digest,)).fetchone()
             if previous:
                 kind, locale = previous['reply'], previous['locale']
+                if kind == 'help' and (callback or message.text.split(maxsplit=1)[:1] not in (['/start'], ['/help'])):
+                    return None
             elif message:
                 kind, locale = self._reply_for(db,message,now,receipt_digest)
             else:
                 link = self._link_for_sender(db,sender)
                 locale = link['locale'] if link else callback.locale
-                kind = self.finance.choose(db,link,callback.token,receipt_digest) if link else 'unlinked'
+                if link and callback.token.startswith('t_'):
+                    kind = self.chat.complete(db, link, callback, locale)
+                else:
+                    kind = self.finance.choose(db,link,callback.token,receipt_digest) if link else 'unlinked'
+            if isinstance(kind, Reply):
+                # Avoid retaining private text, callback tokens or consent IDs
+                # in receipts. The fallback is understood by previous workers.
+                db.execute('INSERT INTO telegram_pilot_receipts VALUES(?,?,?)', (receipt_digest, 'help', locale))
+                return replace(kind, callback_id=callback.query_id if callback else '')
             if not previous:
                 db.execute('INSERT INTO telegram_pilot_receipts VALUES(?,?,?)', (receipt_digest,kind,locale))
             code = self._replay_code(db, message, now) if kind=='code' and message else ''

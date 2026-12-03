@@ -893,6 +893,7 @@ const TELEGRAM_UNLINK_COPY={
  ka:'ULADIM-ის ყველა სესია დასრულდება და Telegram-ის ჩატი გაითიშება. ანგარიშის Telegram-იდან ხელახლა გასახსნელად შედით საიტზე პაროლით და დააკავშირეთ ჩატი ახალი კოდით: პროფილი → შეტყობინებები → Telegram.',
  kk:'ULADIM-дегі барлық сеанс аяқталып, Telegram чаты ажыратылады. Telegram арқылы кабинетіңізді қайта ашу үшін сайтқа құпиясөзбен кіріп, Профиль → Хабарландырулар → Telegram бөлімінде чатты жаңа кодпен байланыстырыңыз.',
  ky:'ULADIMдеги бардык сеанстар аяктап, Telegram чаты ажыратылат. Кабинетиңизди Telegram аркылуу кайра ачуу үчүн сайтка сырсөз менен кирип, Профиль → Билдирмелер → Telegram бөлүмүндө чатты жаңы код менен байланыштырыңыз.',
+ pt:'Todas as sessões do ULADIM serão encerradas e o chat do Telegram será desvinculado. Para voltar a abrir sua conta pelo Telegram, entre no site com sua senha e vincule o chat com um novo código em Perfil → Notificações → Telegram.',
  tg:'Ҳамаи сеансҳои ULADIM қатъ шуда, пайванди чати Telegram канда мешавад. Барои боз кардани ҳисоби худ аз Telegram, ба сомона бо гузарвожа ворид шавед ва чатро дар Профил → Огоҳиҳо → Telegram бо рамзи нав пайваст кунед.',
  uk:'Усі сеанси ULADIM завершаться, а чат Telegram буде від’єднано. Щоб знову відкрити кабінет із Telegram, увійдіть на сайті з паролем і прив’яжіть чат новим кодом у розділі «Профіль → Сповіщення → Telegram».'
 };
@@ -2769,6 +2770,30 @@ async function telegramAlertSettings(parent){
  }
 }
 
+const TELEGRAM_CHAT_COPY={
+ ru:['Доступ из чата','Сообщения с записями останутся в Telegram. Доступ можно отключить здесь в любой момент.','Задачи, заметки и календарь','Балансы и последние операции'],
+ en:['Chat access','Messages containing your records stay in Telegram. You can turn off access here at any time.','Tasks, notes and calendar','Balances and latest transactions'],
+ 'uz-Latn':['Chatdan foydalanish','Yozuvlar keltirilgan xabarlar Telegramda qoladi. Ruxsatni istalgan vaqtda shu yerda bekor qiling.','Vazifalar, qaydlar va taqvim','Qoldiqlar va so‘nggi amallar'],
+ 'uz-Cyrl':['Чатдан фойдаланиш','Ёзувлар келтирилган хабарлар Telegramда қолади. Рухсатни исталган вақтда шу ерда бекор қилинг.','Вазифалар, қайдлар ва тақвим','Қолдиқлар ва сўнгги амаллар']
+};
+async function telegramChatAccess(host){
+ const [title,privacy,planningLabel,financeLabel]=TELEGRAM_CHAT_COPY[state.lang]||TELEGRAM_CHAT_COPY.en;
+ try{
+  const access=await call('telegram/chat-access');
+  if(!host.isConnected)return;
+  const panel=card(title,privacy);host.append(panel);
+  form(panel,'',fields=>{
+   const planning=input(fields,'telegram-chat-planning',planningLabel,'checkbox');
+   const finance=input(fields,'telegram-chat-finance-read',financeLabel,'checkbox');
+   planning.checked=access.planning;finance.checked=access.finance_read;
+   return {planning,finance};
+  },async fields=>{
+   const saved=await call('telegram/chat-access',{planning:fields.planning.checked,finance_read:fields.finance.checked});
+   fields.planning.checked=saved.planning;fields.finance.checked=saved.finance_read;
+  },t('save'));
+ }catch(error){if(host.isConnected)host.append(E('p',errorText(error),'small'));}
+}
+
 async function telegramPanel(content){
  const copy=TELEGRAM_SETTINGS_COPY[state.lang]||TELEGRAM_SETTINGS_COPY.en,epoch=privateEpoch;
  const panel=card('Telegram');panel.classList.add('notification-panel','telegram-settings');
@@ -2788,6 +2813,7 @@ async function telegramPanel(content){
     draw(value,true);
    },'secondary');
    actions.append(disconnect);controls.append(actions);
+   const access=E('div');controls.append(access);telegramChatAccess(access);
    telegramFinanceSettings(controls);
    if(focus)disconnect.focus();
    return;
