@@ -245,10 +245,13 @@ body[data-design=clarity] .registration-dialog > .registration-secondary {
   border-top: 1px solid var(--line);
 }
 .registration-dialog .registration-legal {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: 0 16px;
   margin: 14px 0 0;
-  text-align: center;
 }
-.registration-dialog .registration-legal a {
+.registration-dialog .registration-legal :is(a,button.text-button) {
   display: inline-flex;
   align-items: center;
   min-height: 44px;
@@ -256,6 +259,30 @@ body[data-design=clarity] .registration-dialog > .registration-secondary {
   text-decoration: underline;
   text-underline-offset: .18em;
 }
+.mini-legal-document {
+  line-height: 1.6;
+  overflow-wrap: anywhere;
+}
+.mini-legal-document .help-document-meta {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 4px 12px;
+  color: var(--muted);
+  font-size: .8125rem;
+}
+.mini-legal-document :is(.help-draft,.help-toc) {
+  padding: 14px 16px;
+  margin: 16px 0;
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+.mini-legal-document :is(.help-highlights,.help-document) {display: grid;gap: 16px}
+.mini-legal-document .help-toc ol {margin: 0;padding-inline-start: 22px}
+.mini-legal-document .help-toc a {display: inline-flex;align-items: center;min-height: 44px}
+.mini-legal-document :is(h2,p) {margin: 0 0 8px}
+.mini-legal-document h2 {font-size: 1.125rem}
+.mini-legal-document figure {margin-inline: 0}
+.mini-legal-document img {max-width: 100%;height: auto}
 body[data-design=clarity] .registration-dialog :is(button,input,a):focus-visible {
   outline: 2px solid var(--registration-accent);
   outline-offset: 3px;

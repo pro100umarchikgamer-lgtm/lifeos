@@ -7,6 +7,7 @@ from urllib.request import Request, urlopen
 ASSETS = {
     '/app/assets/auth-texture.webp': 'backend/webassets/app/auth-texture.webp',
     '/app/assets/app.js': 'backend/webassets/app/app.js',
+    '/app/assets/app.css': 'backend/webassets/app/app.css',
     '/app/assets/install.js': 'backend/webassets/app/install.js',
     '/app/assets/appearance-boot.js': 'backend/webassets/app/appearance-boot.js',
     '/app/assets/field-menu.js': 'backend/webassets/app/field-menu.js',
@@ -17,6 +18,7 @@ ASSETS = {
     '/app/assets/statement-worker.js': 'backend/webassets/app/statement-worker.js',
     '/app/sw.js': 'backend/webassets/app/sw.js',
     '/assets/design.css': 'backend/webassets/design.css',
+    '/assets/public-pages.js': 'backend/webassets/public-pages.js',
     '/assets/web.js': 'backend/webassets/web.js',
 }
 

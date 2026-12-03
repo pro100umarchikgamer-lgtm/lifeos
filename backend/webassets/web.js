@@ -1194,34 +1194,25 @@ function focusLoginStory(create,lang){
  return aside;
 }
 
-// Public facts have one reviewable source. Blank operator facts keep documents
-// in draft; an API public_legal object can supply the same keys at deployment.
-// Do not infer legal identity, residency, retention or age rules from branding.
 const PUBLIC_RELEASE_FACTS=Object.freeze({
- version:'2026-11-13',get updated(){return globalThis.UladimI18n.text("literal_801c7f15da0a",{},"13 ноября 2026 года");},published:false,
- operatorName:'Usmonov Umar',get operatorCountry(){return globalThis.UladimI18n.text("literal_4099cf97a59c",{},"Узбекистан");},operatorPostalAddress:null,supportEmail:'support@getuladim.space',supportEmailReady:true,
- processingRegion:null,processingVerified:false,privacyLifecycleReady:false,retentionVerified:false,agePolicyEnforced:false,
- get minimumAgePolicy(){return globalThis.UladimI18n.text("literal_9664dfa6753f",{},"Самостоятельный аккаунт предназначен для пользователей от 18 лет. До появления подтверждаемого письменного согласия законного представителя не создавайте аккаунты несовершеннолетних и не добавляйте их персональные данные. Семейная роль сама по себе не подтверждает согласие родителя или опекуна.");},
- get legalBasis(){return globalThis.UladimI18n.text("literal_896df49cd3cf",{},"Необходимые данные аккаунта и ваши записи обрабатываются для предоставления запрошенных вами функций и исполнения условий использования. Отдельное согласие запрашивается там, где его требует закон. Необходимая обработка также допускается для исполнения законных обязанностей и защиты прав пользователей в пределах законодательства Узбекистана. Отзыв согласия не отменяет обработку, для которой сохраняется самостоятельное законное основание.");},
- get securityRetention(){return globalThis.UladimI18n.text("literal_fc2ba2a103ed",{},"Сведения о действиях, необходимых для защиты сервиса, могут сохраняться в виде служебного номера аккаунта, вида действия и времени — без почты, средств входа и содержимого ваших записей. Для этих сведений срок автоматического удаления пока не установлен. Текстовые пояснения сотрудников хранятся отдельно в защищённом виде: до 90 дней или до удаления связанного аккаунта, если оно наступит раньше. Обращения в поддержку не включаются в такой журнал.");},
- backupRetention:null,correspondenceRetention:null,plannedBackupDays:7,supportProviderRetentionDays:30,
- deletionGraceHours:24,get deletionPolicy(){return globalThis.UladimI18n.text("literal_21bb00dc841b",{},"После завершения удаления стираются данные входа, почта, связь с Google, устройства и сеансы, обращения внутри приложения, а также все созданные вами личные и общие записи, включая их содержимое, доступное для восстановления. Личные записи других участников сохраняются: их суммы, даты, валюты и описания не переписываются. Общие итоги могут измениться, потому что ваши записи больше не участвуют в расчётах. Для отображения операций других участников может остаться только отметка об удалённом счёте и его валюта, без вашего имени и исходного содержимого. Служебный номер удалённого аккаунта и дата удаления сохраняются для предотвращения возврата данных при восстановлении.");},
  android:{source:'84b0bdf2c6d54132691d22323553496f6b3b1d43',certificateSha256:'5fa37e4abf1ec90d5787bd0d7dc4cf0b3f49022172f9d25e91f4d8a76702a96e',version:'0.3.1',build:312001,minAndroid:'Android 7.0',bytes:77458893,
   url:'https://github.com/pro100umarchikgamer-lgtm/lifeos/releases/download/uladim-native-84b0bdf2c6d5/ULADIM.apk',
   sha256:'66d123cef79f85b7b2665bdcad0e6309db4a694e9a5076ed871450154c762872',
   release:'https://github.com/pro100umarchikgamer-lgtm/lifeos/releases/tag/uladim-native-84b0bdf2c6d5'}
 });
 const publicExperience=(()=>{
- const factOverrides={};const facts=new Proxy({},{get:(_target,key)=>Object.hasOwn(factOverrides,key)?factOverrides[key]:PUBLIC_RELEASE_FACTS[key]});
+ const factOverrides=Object.create(null);
+ let facts={};
  const node=(tag,text,cls)=>el(tag,text,cls);
  const a=(text,href,cls)=>{const n=node('a',text,cls);n.href=href;return n;};
  const block=(title,...paragraphs)=>{const n=node('section',undefined,'help-prose');n.append(node('h2',title));for(const text of paragraphs)if(text)n.append(node('p',text));return n;};
  const inline=(text,href)=>a(text,href,'help-inline-link');
- const required=['operatorName','operatorCountry','operatorPostalAddress','supportEmail','processingRegion','minimumAgePolicy','legalBasis','securityRetention','backupRetention','correspondenceRetention','deletionPolicy'];
- const ready=()=>facts.published===true&&required.every(key=>typeof facts[key]==='string'&&facts[key].trim())&&Boolean(contact())&&facts.processingVerified===true&&facts.privacyLifecycleReady===true&&facts.retentionVerified===true&&facts.agePolicyEnforced===true;
- const contactAddress=()=>typeof facts.supportEmail==='string'&&/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(facts.supportEmail)?facts.supportEmail:null;
+ const contactAddress=()=>publicEditor()?.legalContactAddress(facts);
  const contact=()=>facts.supportEmailReady===true?contactAddress():null;
- function configure(value){if(value&&typeof value==='object'){for(const key of Object.keys(PUBLIC_RELEASE_FACTS))if(key!=='android'&&Object.hasOwn(value,key))factOverrides[key]=value[key];}}
+ function configure(value){
+  if(value&&typeof value==='object')Object.assign(factOverrides,value);
+  facts=publicEditor()?.legalFacts(factOverrides)||{};
+ }
  function intro(kicker,title,description){
   document.title=title+' · ULADIM';app.classList.add('help-center');
   app.replaceChildren(node('div',kicker,'help-kicker'),node('h1',title),node('p',description,'help-lead'));
@@ -1234,172 +1225,12 @@ const publicExperience=(()=>{
   const email=contact();if(email)parent.append(link(label,'mailto:'+email,true));
   else parent.append(node('p',contactAddress()?globalThis.UladimI18n.text("literal_e292770b0302",{},"Почтовая поддержка ")+contactAddress()+globalThis.UladimI18n.text("literal_7f6b440cea4e",{}," готовится к запуску. Пока отправьте обращение из своего аккаунта."):globalThis.UladimI18n.text("literal_45ba5937295b",{},"Публичный адрес поддержки будет указан после подтверждения сведений об операторе. Пока обращение можно отправить из своего аккаунта."),'help-muted'));
  }
- function draft(){
-  if(ready())return;
-  const n=node('aside',undefined,'help-draft');n.setAttribute('aria-label',globalThis.UladimI18n.text("literal_2ff1580fdb74",{},"Статус документа"));
-  n.append(node('strong',globalThis.UladimI18n.text("literal_d317ff657f61",{},"Редакция готовится к публикации")),node('p',globalThis.UladimI18n.text("literal_ceebb4f27c48",{},"Ниже приведён проект правил. Условия размещения данных, хранения резервных копий и доступность почтовой поддержки ещё подтверждаются. Окончательная редакция пока не опубликована.")));app.append(n);
- }
- function reader(sections){
-  const layout=node('div',undefined,'help-reader'),toc=node('nav',undefined,'help-toc'),article=node('article',undefined,'help-document');
-  toc.setAttribute('aria-label',globalThis.UladimI18n.text("literal_6c43a76d4cd6",{},"Содержание документа"));toc.append(node('p',globalThis.UladimI18n.text("literal_8ac5f596c28e",{},"На этой странице"),'help-kicker'));const list=node('ol');
-  for(const [id,title,paragraphs] of sections){
-   list.append(add(node('li'),a(title,'#'+id)));
-   const section=block(title);section.id=id;
-   for(const paragraph of paragraphs){
-    if(Array.isArray(paragraph)){
-     const [region,baseline]=paragraph;
-     editorialRegion(section,region,baseline,({fields})=>node('p',fields.body));
-    }else if(paragraph)section.append(node('p',paragraph));
-   }
-   article.append(section);
-  }
-  toc.append(list);layout.append(toc,article);app.append(layout);
- }
- const safety=()=>globalThis.UladimI18n.text("literal_38291337a9b4",{},"Не отправляйте пароли, одноразовые коды, полные банковские реквизиты, выписки или документы. Достаточно описать действие и сообщение на экране.");
+ const safety=()=>publicEditor()?.legalSafety()||globalThis.UladimI18n.text("literal_38291337a9b4",{},"Не отправляйте пароли, одноразовые коды, полные банковские реквизиты, выписки или документы. Достаточно описать действие и сообщение на экране.");
+ function reader(sections){publicEditor()?.renderReader(app,sections,{content:editorialContent()});}
  function legal(path){
-  const privacy=path==='/privacy';
-  intro(pageCopy('kicker',globalThis.UladimI18n.text("literal_185fd23dda83",{},"ДАННЫЕ И ПРАВИЛА")),pageCopy('title',privacy?globalThis.UladimI18n.text("literal_6d5c24967752",{},"Конфиденциальность"):globalThis.UladimI18n.text("literal_4b5ef4dc258e",{},"Условия использования")),pageCopy('lead',privacy?globalThis.UladimI18n.text("literal_9b5d8db27cb6",{},"Какие данные нужны ULADIM, зачем они используются и как ими управлять."):globalThis.UladimI18n.text("literal_f45c999d5948",{},"Понятные правила работы с аккаунтом, личными и общими записями.")));
-  const meta=node('div',undefined,'help-document-meta');meta.append(node('span',globalThis.UladimI18n.text("literal_9d371f780de1",{},"Обновлено ")+facts.updated),node('span',globalThis.UladimI18n.text("literal_83c21cec4c45",{},"Версия ")+facts.version));
-  const print=node('button',globalThis.UladimI18n.text("literal_462e125503f6",{},"Распечатать"),'secondary');print.type='button';print.addEventListener('click',()=>window.print());meta.append(print);app.append(meta);draft();
-  const highlights=node('section',undefined,'help-highlights');highlights.setAttribute('aria-label',globalThis.UladimI18n.text("literal_b757623f24f4",{},"Главное"));
-  editorialRegion(highlights,'highlights',privacy?[
-  sourceBlock("analytics",{title:globalThis.UladimI18n.text("literal_7218fca38969",{},"Без рекламной аналитики"),body:globalThis.UladimI18n.text("literal_a46587c7f203",{},"ULADIM не использует рекламные трекеры и не продаёт ваши данные.")}),
-  sourceBlock("data",{title:globalThis.UladimI18n.text("literal_b25c6a2d47d7",{},"Данные по делу"),body:globalThis.UladimI18n.text("literal_deaf390f59d4",{},"Аккаунт и ваши записи нужны для выбранных вами функций.")}),
-  sourceBlock("control",{title:globalThis.UladimI18n.text("literal_e18451f23049",{},"Контроль у вас"),body:globalThis.UladimI18n.text("literal_c86d2a26dbc8",{},"Управляйте доступом, устройствами и удалением аккаунта.")})
- ]:[
-  sourceBlock("free",{title:globalThis.UladimI18n.text("literal_e932af24560d",{},"Сейчас бесплатно"),body:globalThis.UladimI18n.text("literal_ce3f169b44a9",{},"Подписка и банковская карта для текущих функций не нужны.")}),
-  sourceBlock("records",{title:globalThis.UladimI18n.text("literal_8dde14ed1892",{},"Ваши записи — ваши"),body:globalThis.UladimI18n.text("literal_1e5342ad93d4",{},"Добавляйте данные, которыми вправе пользоваться и делиться.")}),
-  sourceBlock("finance",{title:globalThis.UladimI18n.text("literal_3b1d04aa2f19",{},"Финансы для учёта"),body:globalThis.UladimI18n.text("literal_f4a23a3b8348",{},"Приложение не проводит платежи и банковские переводы.")})
- ],({fields})=>add(node('div'),node('strong',fields.title),node('p',fields.body)));
-  app.append(highlights);
-  const operator=facts.operatorName?globalThis.UladimI18n.text("template_01b861a1acc8",{"arg0":(facts.operatorName),"arg1":(facts.operatorCountry?globalThis.UladimI18n.text("literal_c8f63987b51f",{},"Страна: ")+facts.operatorCountry+'.':''),"arg2":(facts.operatorPostalAddress?globalThis.UladimI18n.text("literal_91c1740adcfb",{},"Почтовый адрес: ")+facts.operatorPostalAddress+'.':'')},"Оператор сервиса: {arg0}. {arg1} {arg2}"):globalThis.UladimI18n.text("literal_b5906d66ca19",{},"Наименование и страна оператора будут добавлены в окончательную редакцию.");
-  const email=contact();
-  const sections=privacy?[
-   ['operator',pageCopy("section.operator.title",globalThis.UladimI18n.text("literal_0e7d0a284bf5",{},"Кто отвечает за данные")),[
-    operator,
-    email?globalThis.UladimI18n.text("literal_a07e1492a691",{},"Вопросы о данных можно направить по адресу ")+email+'.':contactAddress()?globalThis.UladimI18n.text("literal_3195c9b215f6",{},"Адрес для вопросов о данных: ")+contactAddress()+'. Приём почты готовится к запуску. Пока действующий пользователь может создать обращение в своём аккаунте.':globalThis.UladimI18n.text("literal_90987b85de1c",{},"Публичный адрес для вопросов о данных ещё не подтверждён. Действующий пользователь может создать обращение в разделе поддержки своего аккаунта.")]],
-   ['data',pageCopy("section.data.title",globalThis.UladimI18n.text("literal_b110ddb1ee17",{},"Какие данные используются")),[
-    ["section.data.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_8aeaa61a861a",{},"Для облачного аккаунта нужны адрес электронной почты, подтверждение адреса и сведения о выбранном способе входа. При входе по паролю сохраняется его защищённая проверочная запись, а не открытый пароль. Для безопасности используются сведения о сеансах и подключённых устройствах.")}),
-  sourceBlock("paragraph-2",{body:globalThis.UladimI18n.text("literal_61b02c0881b3",{},"Когда вы создаёте или синхронизируете записи, сервис обрабатывает их содержимое: задачи, заметки, события, счета, финансовые операции, переводы, бюджеты и другие выбранные вами данные. Не добавляйте сведения о других людях без достаточного основания.")}),
-  sourceBlock("paragraph-3",{body:globalThis.UladimI18n.text("literal_f1e769c59884",{},"В общих пространствах обрабатываются состав участников, их роли, назначения и общие записи. Финансовая запись может содержать введённое вами имя контрагента, назначение или комментарий. Такие сведения также требуют бережного обращения.")}),
-  sourceBlock("paragraph-4",{body:globalThis.UladimI18n.text("literal_1f67a8e502d2",{},"Сервис не предназначен для хранения биометрических и генетических материалов, медицинских документов и иных избыточных чувствительных сведений. Не добавляйте такие материалы в заметки, общие записи и обращения в поддержку.")})
- ]],
-    globalThis.UladimI18n.text("literal_8270cbb104c1",{},"Если вы пишете в поддержку, обрабатываются тема обращения и сообщения, которые вы сами отправили. ")+safety()]],
-   ['purpose',pageCopy("section.purpose.title",globalThis.UladimI18n.text("literal_c4e977d24cd8",{},"Зачем это нужно")),[
-    ["section.purpose.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_088e26657065",{},"Данные аккаунта нужны для входа, восстановления доступа и связи по вопросам безопасности. Содержимое записей используется для выбранных вами функций: хранения, планирования, отображения и синхронизации между устройствами и участниками пространства.")}),
-  sourceBlock("paragraph-2",{body:globalThis.UladimI18n.text("literal_fca48b580699",{},"Служебные письма связаны с вашим действием или безопасностью аккаунта. Рекламная рассылка и реклама в приложении не используются. ULADIM не подключает рекламную аналитику, межсайтовое отслеживание и продажу персональных данных.")})
- ]],
-    facts.legalBasis||globalThis.UladimI18n.text("literal_f982ec37b1d0",{},"Правовые основания обработки и особенности осуществления ваших прав будут указаны после подтверждения страны и статуса оператора.")]],
-   ['sharing',pageCopy("section.sharing.title",globalThis.UladimI18n.text("literal_e0b04a87ab0b",{},"Кто может видеть записи")),[
-    ["section.sharing.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_30c33ac81404",{},"Личные и общие пространства разделены. Другие участники получают доступ к общим данным в пределах своей роли и настроек записи. Проверьте пространство и доступ перед сохранением личной информации.")}),
-  sourceBlock("paragraph-2",{body:globalThis.UladimI18n.text("literal_fc0882d81d50",{},"Сотрудники поддержки получают сообщения, которые вы отправили в обращении. Обычная панель поддержки не предоставляет им просмотр личных задач, заметок и финансов. Для эксплуатации сервиса доступ к инфраструктуре имеют уполномоченные лица в пределах своих обязанностей.")}),
-  sourceBlock("paragraph-3",{body:globalThis.UladimI18n.text("literal_387f6d32dfeb",{},"Данные могут передаваться по законному требованию в случаях и объёме, предусмотренных применимым правом. Мы не обещаем абсолютную недоступность данных при обстоятельствах, когда закон требует их раскрытия.")})
- ]]]],
-   ['providers',pageCopy("section.providers.title",globalThis.UladimI18n.text("literal_ce609ca44fd1",{},"Сервисы, которые помогают работе")),[
-    ["section.providers.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_7261c0e0577a",{},"Для размещения сервиса используется инфраструктура Hostinger. Служебные письма отправляются через Resend. Эти поставщики обрабатывают данные, необходимые для своей услуги. Почтовая переписка с поддержкой хранится отдельно от обращений внутри приложения.")})
- ]],
-    facts.correspondenceRetention||globalThis.UladimI18n.text("literal_0c44ddf4b4a8",{},"Стандартный срок хранения писем у поставщика почтовой поддержки — ")+facts.supportProviderRetentionDays+globalThis.UladimI18n.text("literal_7a4ce88671d7",{}," дней. Удаление аккаунта само по себе не удаляет отправленные отдельно письма и копии у почтовых поставщиков. Порядок очистки этой переписки будет указан после подтверждения работы почтовой поддержки."),
-    ["section.providers.prose2",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_f6ca8542e1e7",{},"Вход через Google используется только по вашему выбору. Запрашиваются подтверждение личности и адрес электронной почты. Доступ к вашим контактам, Google Drive, заметкам и календарям этот вход не предоставляет. Подключение Google само по себе не импортирует записи.")})
- ]],
-    facts.processingRegion?globalThis.UladimI18n.text("literal_76e04ebc81df",{},"Место обработки и международная передача: ")+facts.processingRegion:globalThis.UladimI18n.text("literal_6b09fa0c6ad2",{},"Регион размещения данных, условия международной передачи и сведения о поставщиках будут уточнены в окончательной редакции.")]],
-   ['device',pageCopy("section.device.title",globalThis.UladimI18n.text("literal_86ba4af72f09",{},"Что остаётся на устройстве")),[
-    ["section.device.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_8c868b764a2f",{},"Браузер использует необходимый файл cookie для сохранения входа. На устройстве также сохраняются выбранные язык, тема и другие настройки интерфейса. Файлы интерфейса могут сохраняться для его загрузки. Рекламные cookie не используются.")}),
-  sourceBlock("paragraph-2",{body:globalThis.UladimI18n.text("literal_843de3ff70b3",{},"Локальные записи Android хранятся на устройстве. Сам вход в аккаунт не означает автоматическую загрузку всех локальных данных. Облачная обработка начинается для записей, которые вы создаёте в веб-приложении или явно синхронизируете.")}),
-  sourceBlock("paragraph-3",{body:globalThis.UladimI18n.text("literal_2431c67bafb4",{},"Файлы импорта обрабатываются на устройстве. После проверки и подтверждения в облако отправляются выбранные записи. Этот инструмент не загружает исходный файл выписки целиком.")})
- ]]]],
-   ['retention',pageCopy("section.retention.title",globalThis.UladimI18n.text("literal_9875bf9df1a0",{},"Сроки хранения и удаление")),[
-    ["section.retention.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_5c0b61da977c",{},"Данные действующего аккаунта используются, пока нужны для предоставления выбранных вами функций. Удалить отдельные записи и запросить удаление аккаунта можно в приложении.")})
- ]],
-    globalThis.UladimI18n.text("literal_4d3e526f8ded",{"arg0":(facts.deletionGraceHours)},"Запрос удаления аккаунта можно отменить в течение {arg0} часов, до указанного времени. После этого вход блокируется и начинается удаление; завершение может занять время. Удаление облачного аккаунта не стирает сохранённые на ваших устройствах копии."),
-    facts.deletionPolicy||globalThis.UladimI18n.text("literal_dec5642ebc21",{},"Точный объём удаления личных данных, порядок обращения с общими записями и действия при исключительных обстоятельствах будут зафиксированы после проверки обновлённого процесса удаления."),
-    facts.backupRetention?globalThis.UladimI18n.text("literal_f1d8e8b81538",{},"Резервные копии: ")+facts.backupRetention:globalThis.UladimI18n.text("literal_ac2886695e9f",{},"Срок хранения резервных копий и порядок исключения удалённых данных при восстановлении ещё уточняются. До подтверждения этих условий мы не обещаем мгновенное исчезновение данных из всех копий."),
-    facts.securityRetention?globalThis.UladimI18n.text("literal_5865973630aa",{},"Данные безопасности: ")+facts.securityRetention:globalThis.UladimI18n.text("literal_e5fa14b1d1e3",{},"Состав и сроки хранения необходимых сведений безопасности будут указаны отдельно. Они не используются для рекламного профилирования.")]],
-   ['rights',pageCopy("section.rights.title",globalThis.UladimI18n.text("literal_eac9b6769e9c",{},"Как управлять своими данными")),[
-    ["section.rights.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_82ae4d3e8279",{},"В профиле можно изменить доступные сведения аккаунта, проверить устройства, отозвать доступ, настроить защиту и запросить удаление. Экспортируйте нужные записи и проверьте созданный файл перед удалением.")}),
-  sourceBlock("paragraph-2",{body:globalThis.UladimI18n.text("literal_e5b2b5155e90",{},"Если нужно получить сведения об обработке, исправить данные, сообщить об ошибке или обратиться по поводу прав другого человека, используйте поддержку. Для защиты аккаунта может потребоваться подтвердить, что запрос относится к вам. Не передавайте пароль или одноразовый код сотруднику поддержки.")}),
-  sourceBlock("paragraph-3",{body:globalThis.UladimI18n.text("literal_64059f70ea74",{},"Право на обращение в компетентный орган и другие предусмотренные законом права сохраняются. Срок ответа и применимые процедуры зависят от подтверждённой юрисдикции оператора.")})
- ]]]],
-   ['children',pageCopy("section.children.title",globalThis.UladimI18n.text("literal_11a600f8ecf0",{},"Семейные пространства и возраст")),[
-    facts.minimumAgePolicy||globalThis.UladimI18n.text("literal_9fc7af3a547a",{},"Возрастные условия и порядок участия несовершеннолетних должны быть утверждены оператором до окончательной публикации. Наличие детской роли в семейном пространстве само по себе не заменяет согласие или участие законного представителя, если оно требуется законом."),
-    ["section.children.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_59f141a492d1",{},"Участник, добавляющий данные другого человека, должен иметь право на такое действие. Не размещайте в общих записях избыточные сведения о детях и других членах семьи.")})
- ]]]],
-   ['changes',pageCopy("section.changes.title",globalThis.UladimI18n.text("literal_cd65a8c51047",{},"Изменения политики")),[
-    ["section.changes.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_850151f3ca93",{},"Дата и версия указаны в начале страницы. При изменении состава обработки или существенных условий новая редакция должна описывать эти изменения понятным языком. Согласие запрашивается отдельно там, где оно требуется законом.")})
- ]]]]
-  ]:[
-   ['operator',pageCopy("section.operator.title",globalThis.UladimI18n.text("literal_d26f9e70635e",{},"О сервисе и операторе")),[
-    operator,
-    ["section.operator.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_7d1e02d74658",{},"ULADIM помогает вести задачи, заметки, календарь, личный финансовый учёт и общие семейные дела. Текущие функции предоставляются бесплатно.")})
- ]],
-    ready()?globalThis.UladimI18n.text("literal_3fc9ccab6147",{},"Настоящая редакция описывает условия использования сервиса. Дата и версия указаны в начале страницы."):globalThis.UladimI18n.text("literal_13980ad0e528",{},"Окончательная публичная редакция условий будет действовать после заполнения и подтверждения сведений оператора.")]],
-   ['account',pageCopy("section.account.title",globalThis.UladimI18n.text("literal_2b7dc80f13f1",{},"Аккаунт и безопасность")),[
-    ["section.account.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_a6b832042a7a",{},"Указывайте доступную вам электронную почту и подтверждайте её. Берегите пароль, коды подтверждения и резервные коды. Не передавайте аккаунт другому человеку. Если устройство потеряно, отзовите его доступ из профиля.")}),
-  sourceBlock("paragraph-2",{body:globalThis.UladimI18n.text("literal_4053c16afa84",{},"Используйте только аккаунты и пространства, к которым у вас есть право доступа. Не пытайтесь обходить защиту, читать чужие записи, мешать работе сервиса или распространять через него незаконный и вредоносный контент.")})
- ]]]],
-   ['records',pageCopy("section.records.title",globalThis.UladimI18n.text("literal_e22dc5d4d5b2",{},"Ваши записи и общие пространства")),[
-    ["section.records.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_3dcd9109071d",{},"Вы сохраняете права на собственное содержимое. Размещая запись, вы разрешаете обработку, необходимую для выбранных вами функций и настроек доступа. Это не передаёт сервису право продавать ваши записи.")}),
-  sourceBlock("paragraph-2",{body:globalThis.UladimI18n.text("literal_9f670d6554d2",{},"Перед добавлением данных другого человека убедитесь, что вправе это сделать. Выбирайте пространство и участников осознанно. Изменение общих записей может повлиять на других участников; проверяйте последствия перед подтверждением.")})
- ]]]],
-   ['availability',pageCopy("section.availability.title",globalThis.UladimI18n.text("literal_65920b5d54ed",{},"Сохранение, синхронизация и доступность")),[
-    ["section.availability.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_85a31ac3d53d",{},"Для сохранения и просмотра облачных записей нужно соединение. Локальные функции Android могут работать отдельно от облака. Если соединение пропало во время сохранения, проверьте состояние записи перед повторным вводом.")}),
-  sourceBlock("paragraph-2",{body:globalThis.UladimI18n.text("literal_bf01091cca8f",{},"Технические работы и сбои могут временно ограничивать доступ. Для важных записей сохраняйте собственную копию. Возможность восстановления зависит от доступных данных и срока хранения; поддержка не обещает восстановить любую удалённую запись.")})
- ]]]],
-   ['finance',pageCopy("section.finance.title",globalThis.UladimI18n.text("literal_70ed37ca6907",{},"Финансовый учёт")),[
-    ["section.finance.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_27224901eec4",{},"ULADIM предназначен для записи и анализа введённых вами данных. Создание перевода в приложении не переводит деньги, не подключает банковский счёт и не выполняет платёж. Приложение не оказывает банковские, кредитные, брокерские или инвестиционные услуги.")}),
-  sourceBlock("paragraph-2",{body:globalThis.UladimI18n.text("literal_defe84c751b5",{},"Проверяйте исходные суммы, валюты и импорт перед сохранением. Финансовые результаты зависят от полноты и правильности введённых записей. Суммы в разных валютах не следует складывать без выбранного вами способа пересчёта.")})
- ]]]],
-   ['plans',pageCopy("section.plans.title",globalThis.UladimI18n.text("literal_f03459015fb8",{},"Бесплатный доступ и будущие подписки")),[
-    ["section.plans.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_0950c4130218",{},"Все текущие функции доступны бесплатно. Банковская карта и оформление подписки не требуются. Отображаемый уровень доступа сам по себе не означает покупку или согласие на списания.")}),
-  sourceBlock("paragraph-2",{body:globalThis.UladimI18n.text("literal_b982908ebe6b",{},"Plus готовится как будущий вариант доступа. Его окончательные функции, цена, срок и условия продления пока не опубликованы. Возможности с искусственным интеллектом относятся к более поздним планам и сейчас недоступны.")}),
-  sourceBlock("paragraph-3",{body:globalThis.UladimI18n.text("literal_bb2a70232952",{},"До появления платной услуги её условия должны отдельно сообщать полную цену, период, правила продления, отмены, восстановления покупки и возврата. Новые платные условия не создают согласие на оплату автоматически.")})
- ]]]],
-   ['refunds',pageCopy("section.refunds.title",globalThis.UladimI18n.text("literal_66ac80bd2d68",{},"Отмена и возвраты")),[
-    ["section.refunds.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_70c948fae8c0",{},"Сейчас реальные покупки и списания в ULADIM отключены, поэтому платная подписка здесь не оформляется. Если вы заметили незнакомое списание с похожим названием, проверьте получателя и обратитесь в банк или площадку, где оно было совершено.")}),
-  sourceBlock("paragraph-2",{body:globalThis.UladimI18n.text("literal_e4da3c6f3442",{},"Если платные услуги будут запущены, способ управления и возврата будет зависеть от места покупки и применимого закона. Для каждого способа оплаты понадобятся опубликованные правила и доступная поддержка. Эти условия не ограничивают обязательные права потребителя.")})
- ]]]],
-   ['ending',pageCopy("section.ending.title",globalThis.UladimI18n.text("literal_25672d9828a1",{},"Прекращение доступа и удаление")),[
-    ["section.ending.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_ea67f4f4f096",{},"Вы можете перестать пользоваться сервисом и запросить удаление аккаунта. Облачное удаление и очистка данных на вашем устройстве выполняются отдельно. Перед удалением сохраните нужные записи и проверьте общие пространства.")}),
-  sourceBlock("paragraph-2",{body:globalThis.UladimI18n.text("literal_28dc3c660e18",{},"Доступ может быть ограничен для защиты пользователей и сервиса при нарушении правил или выявлении угрозы. Причина и доступный способ обращения должны сообщаться в пределах, допустимых законом и требованиями безопасности. Порядок удаления описан на отдельной странице.")})
- ]]]],
-   ['age',pageCopy("section.age.title",globalThis.UladimI18n.text("literal_bafbb28e450a",{},"Семья и возраст")),[
-    facts.minimumAgePolicy||globalThis.UladimI18n.text("literal_12a278dea57e",{},"Условия участия несовершеннолетних и законного представительства будут указаны после утверждения оператором. Не следует считать, что семейная роль автоматически подтверждает право использовать сервис в любом возрасте.")]],
-   ['law',pageCopy("section.law.title",globalThis.UladimI18n.text("literal_e26a688464ce",{},"Ответственность и обращения")),[
-    ["section.law.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_b526fc5062e5",{},"Обязательные права, предоставленные вам применимым законом, сохраняются. Эти условия не исключают ответственность, которую нельзя исключить по закону.")})
- ]],
-    ready()?globalThis.UladimI18n.text("literal_74671df00ce9",{},"Споры рассматриваются в порядке, предусмотренном применимым законом, с сохранением обязательных прав потребителя. Сведения об операторе и контакт для обращения указаны выше. Для начала можно описать вопрос в поддержке."):globalThis.UladimI18n.text("literal_b1818ce4f484",{},"Применяется законодательство Республики Узбекистан с сохранением обязательных прав, которые предоставляет вам применимый закон. Сначала можно направить обращение оператору. Подсудность и порядок рассмотрения спора определяются законом; эти условия не отменяют право обратиться в компетентный орган или суд.")]],
-   ['changes',pageCopy("section.changes.title",globalThis.UladimI18n.text("literal_4fef4a5eb736",{},"Обновления условий")),[
-    ["section.changes.prose",[
-  sourceBlock("paragraph-1",{body:globalThis.UladimI18n.text("literal_eb933a03c94e",{},"Дата и версия находятся в начале страницы. Существенные изменения публикуются в новой редакции. Появление новых платных возможностей требует отдельного понятного предложения и вашего согласия там, где оно необходимо.")})
- ]]]]
-  ];
-  reader(sections);if(privacy)related([
-  sourceBlock("terms",{label:globalThis.UladimI18n.text("literal_4b5ef4dc258e",{},"Условия использования"),href:"/terms"}),
-  sourceBlock("deletion",{label:globalThis.UladimI18n.text("literal_10d87746ac09",{},"Удаление аккаунта"),href:"/delete-account"}),
-  sourceBlock("support",{label:globalThis.UladimI18n.text("literal_f0012086d52e",{},"Поддержка"),href:"/support"})
- ]);else related([
-  sourceBlock("privacy",{label:globalThis.UladimI18n.text("literal_6d5c24967752",{},"Конфиденциальность"),href:"/privacy"}),
-  sourceBlock("deletion",{label:globalThis.UladimI18n.text("literal_10d87746ac09",{},"Удаление аккаунта"),href:"/delete-account"}),
-  sourceBlock("support",{label:globalThis.UladimI18n.text("literal_f0012086d52e",{},"Поддержка"),href:"/support"})
- ]);openHash();
+  if(!publicEditor()){heading(tr('retry'));return;}
+  publicEditor().renderLegal(app,path,{content:editorialContent(),overrides:factOverrides});
+  openHash();
  }
  const groups=()=>[
   ['start',pageCopy("topic.start.title",globalThis.UladimI18n.text("literal_b5b75c376dc8",{},"Начало работы")),pageCopy("topic.start.lead",globalThis.UladimI18n.text("literal_220146ba1295",{},"От первой записи до удобного дня")),[

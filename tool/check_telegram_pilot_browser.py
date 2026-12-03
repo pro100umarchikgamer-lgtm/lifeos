@@ -128,7 +128,46 @@ def main():
         assert '/account/api/telegram-login/start' not in posts
         page.locator('.focus-login-links').get_by_role('button',name='Создать аккаунт',exact=True).click()
         registration=page.locator('.registration-dialog')
+        registration.locator('input[name=email]').fill(ONBOARDING_EMAIL)
+        registration.locator('input[name=new-password]').fill(PASSWORD)
         registration.locator('input[name=invitation]').fill('SYNTHETIC-INVITE-CODE')
+        registration_url=page.url
+        external_events=len(events('web_app_open_link'))
+        register_requests=len(posts)
+        privacy=registration.get_by_role('button',name='Конфиденциальность',exact=True)
+        privacy_dialog=page.get_by_role('dialog',name='Конфиденциальность',exact=True)
+        privacy.click()
+        expect(privacy_dialog.get_by_role('heading',name='Кто отвечает за данные',exact=True)).to_be_visible()
+        expect(privacy_dialog.get_by_text('Редакция готовится к публикации',exact=True)).to_be_visible()
+        expect(privacy_dialog.get_by_role('heading',name='Как управлять своими данными',exact=True)).to_be_visible()
+        page.set_viewport_size({'width':320,'height':750})
+        assert privacy_dialog.evaluate('element=>element.scrollWidth<=element.clientWidth+1')
+        evidence(page,'06-registration-privacy')
+        privacy_dialog.get_by_role('link',name='Зачем это нужно',exact=True).click()
+        expect(privacy_dialog.locator('#purpose')).to_be_focused()
+        assert page.url==registration_url
+        native_event('back_button_pressed')
+        expect(privacy_dialog).to_have_count(0)
+        expect(privacy).to_be_focused()
+        page.set_viewport_size({'width':390,'height':844})
+
+        page.route(lambda url: '/public-pages/document?' in url and 'terms' in url,
+                   lambda route: route.fulfill(status=503),times=1)
+        terms=registration.get_by_role('button',name='Условия использования',exact=True)
+        terms.click()
+        terms_dialog=page.get_by_role('dialog',name='Условия использования',exact=True)
+        terms_dialog.get_by_role('button',name='Повторить',exact=True).click()
+        expect(terms_dialog.get_by_role('heading',name='О сервисе и операторе',exact=True)).to_be_visible()
+        expect(terms_dialog.get_by_role('heading',name='Аккаунт и безопасность',exact=True)).to_be_visible()
+        evidence(page,'07-registration-terms')
+        terms_dialog.get_by_role('button',name='Закрыть',exact=True).click()
+        expect(terms_dialog).to_have_count(0)
+        expect(terms).to_be_focused()
+        expect(registration.locator('input[name=email]')).to_have_value(ONBOARDING_EMAIL)
+        expect(registration.locator('input[name=new-password]')).to_have_value(PASSWORD)
+        expect(registration.locator('input[name=invitation]')).to_have_value('SYNTHETIC-INVITE-CODE')
+        assert page.url==registration_url and len(context.pages)==1
+        assert len(posts)==register_requests and len(events('web_app_open_link'))==external_events
         registration.locator('.registration-secondary').click()
         signup_url=events('web_app_open_link')[-1]['url']
         assert signup_url==origin+'/app?action=signup&lang=ru'

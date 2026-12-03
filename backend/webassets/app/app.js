@@ -2858,6 +2858,34 @@ function authDialogBrand(container) {
  container.querySelector('.dialog-head').prepend(E('span','ULADIM','registration-brand'));
 }
 
+function openRegistrationDocument(path,title,opener,overrides){
+ const controller=new AbortController(),locale=state.lang;
+ const articles=E('article',undefined,'mini-legal-document');
+ const loading=globalThis.UladimI18n.text('literal_db491ef5033f',{},'Загрузка…');
+ const status=E('p',loading,'small');status.setAttribute('role','status');
+ const modal=dialog(title,host=>{host.classList.add('mini-legal-dialog');append(host,status,articles);});
+ modal.addEventListener('close',()=>{
+  controller.abort();
+  if(opener.isConnected)opener.focus({preventScroll:true});
+ },{once:true});
+ async function load(){
+  status.hidden=false;status.textContent=loading;articles.replaceChildren();
+  try{
+   await import('/assets/public-pages.js');
+   const content=await window.UladimPublicPages.load(path,locale,controller.signal);
+   if(!modal.open)return;
+   if(!content)throw new Error('Public document is unavailable');
+   window.UladimPublicPages.renderLegal(articles,path,{content,overrides,embedded:true});
+   status.hidden=true;
+  }catch{
+   if(!modal.open)return;
+   status.textContent=t('web_server_error');
+   articles.replaceChildren(button(t('retry'),load,'secondary'));
+  }
+ }
+ void load();
+}
+
 async function signup() {
  const config=await call('config');
  const copy=SIGNUP_COPY[state.lang]||SIGNUP_COPY.en;
@@ -2899,9 +2927,13 @@ async function signup() {
    const google=button(telegramShell?miniCopy().google:t('account_google_sign_in'),()=>beginGoogle(container.querySelector('[name=invitation]')?.value,{fromSignup:true}),'registration-secondary');
    append(container,divider,google);
   }
-  const privacy=E('a',copy.privacy);
-  privacy.href='/privacy';
-  container.append(append(E('p',undefined,'registration-legal'),privacy));
+  const legal=E('div',undefined,'registration-legal');
+  const documents=[['/privacy',copy.privacy],['/terms',globalThis.UladimI18n.text('literal_4b5ef4dc258e',{},'Условия использования')]];
+  for(const [path,label] of documents){
+   const control=telegramShell?button(label,()=>openRegistrationDocument(path,label,control,config.public_legal),'text-button'):anchor(label,path);
+   legal.append(control);
+  }
+  container.append(legal);
  });
 }
 
