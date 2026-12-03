@@ -130,7 +130,7 @@ def main():
                     ios=platforms.get_by_role('link',name='Установка на iPhone и iPad',exact=True)
                     expect(ios).to_have_attribute('href','/download#installation')
                     expect(platforms.get_by_role('link',name='Клиент для Android',exact=True)).to_have_attribute('href','/download#android')
-                    expect(platforms.get_by_role('link',name='Telegram · закрытый тест',exact=True)).to_have_attribute('href','https://t.me/uladimfixturebot')
+                    expect(platforms.get_by_role('link',name='Открыть бота в Telegram',exact=True)).to_have_attribute('href','https://t.me/uladimfixturebot')
                     assert page.locator('main .plan-comparison, main .product-faq, main .install-guide,dialog').count()==0
                     assert page.evaluate('document.documentElement.scrollWidth<=innerWidth'),(width,theme)
                     assert page.locator('.welcome-resources a').count()==5

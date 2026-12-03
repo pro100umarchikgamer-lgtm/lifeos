@@ -709,7 +709,7 @@ const PUBLIC_TOUR_COPY = {
   family:'Семейное пространство', members:'Участники', names:['Анна','Тимур'], sharedTasks:'Общие задачи', tickets:'Купить билеты на выходные',
   how:'Как это работает', dayStory:'День начинается с одного экрана', dayBody:'Проверьте встречу в календаре, запишите задачу и посмотрите расходы за месяц в «Сегодня».',
   sharedStory:'Общие планы без пересылок', sharedBody:'Соберите список покупок в семейном пространстве, распределите дела и сверяйтесь с общим бюджетом.',
-  ios:'Установка на iPhone и iPad', android:'Клиент для Android', telegram:'Telegram · закрытый тест', budgetHint:'Расходы по категориям и остаток бюджета.',
+  ios:'Установка на iPhone и iPad', android:'Клиент для Android', budgetHint:'Расходы по категориям и остаток бюджета.',
   planHint:'Сроки задач, повторяющиеся события и заметки к планам.',
   familyHint:'Семейные задачи, участники и общие расходы в отдельном пространстве.'
  },
@@ -722,7 +722,7 @@ const PUBLIC_TOUR_COPY = {
   family:'Family workspace', members:'Members', names:['Anna','Timur'], sharedTasks:'Shared tasks', tickets:'Buy weekend tickets',
   how:'How it works', dayStory:'Start your day on one screen', dayBody:'Check a calendar event, capture a task and review your monthly expenses in Today.',
   sharedStory:'Make plans together', sharedBody:'Build a shopping list in a family workspace, assign tasks and check the shared budget.',
-  ios:'Install on iPhone and iPad', android:'Android client', telegram:'Telegram · closed beta', budgetHint:'Spending by category and the budget you have left.',
+  ios:'Install on iPhone and iPad', android:'Android client', budgetHint:'Spending by category and the budget you have left.',
   planHint:'Task deadlines, recurring events and notes for your plans.',
   familyHint:'Family tasks, members and shared expenses in a separate workspace.'
  },
@@ -735,7 +735,7 @@ const PUBLIC_TOUR_COPY = {
   family:'Oilaviy makon', members:'A’zolar', names:['Anna','Temur'], sharedTasks:'Umumiy vazifalar', tickets:'Dam olish kuniga chipta olish',
   how:'Qanday ishlaydi', dayStory:'Kunni bitta ekranda boshlang', dayBody:'«Bugun» bo‘limida kalendardagi tadbirni tekshiring, vazifa yozing va oylik xarajatlarni ko‘ring.',
   sharedStory:'Rejalarni birga tuzing', sharedBody:'Oilaviy makonda xaridlar ro‘yxatini tuzing, ishlarni taqsimlang va umumiy budjetni kuzating.',
-  ios:'iPhone va iPad’ga o‘rnatish', android:'Android ilovasi', telegram:'Telegram · yopiq sinov', budgetHint:'Toifalar bo‘yicha xarajatlar va budjet qoldig‘i.',
+  ios:'iPhone va iPad’ga o‘rnatish', android:'Android ilovasi', budgetHint:'Toifalar bo‘yicha xarajatlar va budjet qoldig‘i.',
   planHint:'Vazifa muddati, takroriy tadbirlar va rejalar uchun qaydlar.',
   familyHint:'Alohida makonda oilaviy vazifalar, a’zolar va umumiy xarajatlar.'
  },
@@ -748,10 +748,18 @@ const PUBLIC_TOUR_COPY = {
   family:'Оилавий макон', members:'Аъзолар', names:['Анна','Темур'], sharedTasks:'Умумий вазифалар', tickets:'Дам олиш кунига чипта олиш',
   how:'Қандай ишлайди', dayStory:'Кунни битта экранда бошланг', dayBody:'«Бугун» бўлимида календардаги тадбирни текширинг, вазифа ёзинг ва ойлик харажатларни кўринг.',
   sharedStory:'Режаларни бирга тузинг', sharedBody:'Оилавий маконда харидлар рўйхатини тузинг, ишларни тақсимланг ва умумий бюджетни кузатинг.',
-  ios:'iPhone ва iPad’га ўрнатиш', android:'Android иловаси', telegram:'Telegram · ёпиқ синов', budgetHint:'Тоифалар бўйича харажатлар ва бюджет қолдиғи.',
+  ios:'iPhone ва iPad’га ўрнатиш', android:'Android иловаси', budgetHint:'Тоифалар бўйича харажатлар ва бюджет қолдиғи.',
   planHint:'Вазифа муддати, такрорий тадбирлар ва режалар учун қайдлар.',
   familyHint:'Алоҳида маконда оилавий вазифалар, аъзолар ва умумий харажатлар.'
  }
+};
+const telegramBotLabel = {
+ ru:'Открыть бота в Telegram', en:'Open the Telegram bot',
+ 'uz-Latn':'Telegram botini ochish', 'uz-Cyrl':'Telegram ботини очиш',
+ de:'Telegram-Bot öffnen', fr:'Ouvrir le bot Telegram', es:'Abrir el bot de Telegram',
+ it:'Apri il bot di Telegram', pt:'Abrir o bot do Telegram', kk:'Telegram ботын ашу',
+ uk:'Відкрити бота в Telegram', ka:'Telegram ბოტის გახსნა', az:'Telegram botunu aç',
+ hy:'Բացել Telegram բոտը', tg:'Кушодани боти Telegram', ky:'Telegram ботун ачуу'
 };
 const publicTourCopy=()=>PUBLIC_TOUR_COPY[authLanguage]||PUBLIC_TOUR_COPY.en;
 let demoView='today', demoTheme=null;
@@ -974,7 +982,7 @@ async function landing(config) {
   add(el('li'),homeIcon('tasks'),android));
  const bot=document.body.dataset.telegramBot;
  if(bot&&/^[a-z][a-z0-9_]{1,28}bot$/i.test(bot)){
-  const telegram=el('a',tour.telegram);
+  const telegram=el('a',telegramBotLabel[authLanguage] || telegramBotLabel.en);
   telegram.href='https://t.me/'+bot;
   platforms.append(add(el('li'),homeIcon('chat'),telegram));
  }
