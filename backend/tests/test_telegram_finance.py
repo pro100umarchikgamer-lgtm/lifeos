@@ -65,6 +65,70 @@ class FinanceScenarios:
         self.assertEqual(entries[0]['data']['account_id'],account)
         self.assertEqual(entries[0]['visibility'],'private')
 
+    def test_quick_payment_hint_requires_matching_account_and_confirmation(self):
+        card = self.put_account('Fixture card')
+        wallet = self.put_account('Fixture wallet')
+        cash_box = self.put_account('Fixture cash box')
+        dollar = self.put_account('Fixture USD wallet', currency='USD')
+        self.link()
+        self.pilot.finance.settings(self.authorized_actor(self.owner), {
+            'enabled':True, 'mode':'quick', 'automatic':True, 'default_account':card,
+            'payment_accounts':{card:'card', wallet:'cash', cash_box:'cash', dollar:'cash'},
+        })
+        reply = self.pilot.process(self.update(2,'−350 рублей наличными'))
+        self.assertEqual(reply.kind,'finance_draft')
+        self.assertEqual(set(dict(reply.buttons)),{'Fixture wallet','Fixture cash box','Отменить'})
+        self.assertEqual(self.entries(),[])
+        confirmation = self.pilot.process(self.callback(3,dict(reply.buttons)['Fixture cash box']))
+        self.assertIn('Расход · 350,00 RUB',confirmation.description)
+        self.assertIn('Fixture cash box',confirmation.description)
+        self.assertEqual(self.entries(),[])
+        token = dict(confirmation.buttons)['Сохранить']
+        save = self.callback(4,token)
+        self.assertEqual(self.pilot.process(save).kind,'finance_saved')
+        self.assertEqual(self.pilot.process(save).kind,'finance_saved')
+        self.assertEqual(self.pilot.process(self.callback(5,token)).kind,'finance_expired')
+        self.assertEqual([(r['data']['account_id'],r['data']['amount_minor']) for r in self.entries()],[(cash_box,35000)])
+
+        ambiguous_direction = self.pilot.process(self.update(6,'кофе 350 рублей наличными'))
+        cash_choice = self.pilot.process(self.callback(7,dict(ambiguous_direction.buttons)['Расход']))
+        self.assertEqual(set(dict(cash_choice.buttons)),{'Fixture wallet','Fixture cash box','Отменить'})
+        self.assertEqual(len(self.entries()),1)
+
+        income = self.pilot.process(self.update(8,'зарплата +1.234,56 RUB наличными'))
+        review_income = self.pilot.process(self.callback(9,dict(income.buttons)['Fixture wallet']))
+        self.assertIn('Доход · 1 234,56 RUB',review_income.description)
+        self.assertEqual(self.pilot.process(self.callback(10,dict(review_income.buttons)['Сохранить'])).kind,'finance_saved')
+        saved = next(r['data'] for r in self.entries() if r['data']['kind']=='income')
+        self.assertEqual((saved['account_id'],saved['amount_minor']),(wallet,123456))
+        self.assertEqual(self.pilot.process(self.update(11,'−50 RUB by card')).kind,'finance_saved')
+        self.assertIn((card,5000),[(r['data']['account_id'],r['data']['amount_minor']) for r in self.entries()])
+
+    def test_quick_unresolved_payment_never_uses_default_account(self):
+        card = self.put_account('Fixture card')
+        wallet = self.put_account('Fixture wallet')
+        self.link()
+        self.pilot.finance.settings(self.authorized_actor(self.owner), {
+            'enabled':True, 'mode':'quick', 'automatic':True, 'default_account':card,
+            'payment_accounts':{card:'card',wallet:'cash'},
+        })
+        for number, text in enumerate(('−350 RUB не наличными','−350 RUB картой или наличными',
+                                       '−350 RUB not by card','−350 RUB naqd emas','−350 RUB нақд эмас'),2):
+            with self.subTest(text=text):
+                reply = self.pilot.process(self.update(number,text))
+                self.assertEqual(reply.kind,'finance_draft')
+                self.assertEqual(set(dict(reply.buttons)),{'Наличные','Карта','Отменить'})
+        self.assertEqual(self.entries(),[])
+
+        unavailable = self.pilot.process(self.update(20,'−350 EUR наличными'))
+        self.assertEqual(unavailable.kind,'finance_draft')
+        self.assertIn('Подходящего счёта нет',unavailable.description)
+        self.assertEqual(set(dict(unavailable.buttons)),{'Отменить'})
+        for number, text in enumerate(('−350 наличными','−1,234 ₽ наличными','−350 ₽ и 400 ₽ наличными'),21):
+            with self.subTest(text=text):
+                self.assertEqual(self.pilot.process(self.update(number,text)).kind,'finance_format')
+        self.assertEqual(self.entries(),[])
+
     def test_help_and_task_recovery_follow_current_finance_setting(self):
         account=self.put_account('Fixture wallet')
         self.link()

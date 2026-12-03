@@ -10,7 +10,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .service import Failure, TRANSACTION_CATEGORIES, canonical, minor, require
 from .telegram_finance_parse import (_AMOUNT, _CURRENCY, _PREFIX_SIGN, _THREE_DIGITS, _ZERO_DIGITS,
-                                     _connected_currencies, parse_finance_text)
+                                     _connected_currencies, parse_finance_text, parse_payment_hint)
 
 MODES = ('quick', 'detailed')
 PAYMENT_TYPES = ('cash', 'card')
@@ -113,6 +113,12 @@ class TelegramFinance:
                 return 'income' if sign=='+' else 'expense'
         return None
 
+    @staticmethod
+    def _quick_step(data, payment):
+        if data['account_id']:
+            return 'confirm'
+        return 'account' if payment else 'payment'
+
     def capture(self, db, link, source_digest, origin_key, text, when):
         preferences = self._preferences(db, link['user_id'])
         actor = self.pilot.active_chat_actor(db, link)
@@ -125,6 +131,12 @@ class TelegramFinance:
         account = accounts.get(preferences['default_account'])
         available_currencies = {accounts[aid]['currency'] for aid in preferences['payment_accounts'] if aid in accounts}
         fallback = account['currency'] if account else next(iter(available_currencies)) if len(available_currencies)==1 else None
+        quick = preferences['mode']=='quick'
+        hint = parse_payment_hint(text) if quick else None
+        payment = hint if hint in PAYMENT_TYPES else None
+        if hint and (account is None or preferences['payment_accounts'].get(account['id']) != hint):
+            # A different or unresolved payment method supplies no reliable default currency.
+            account, fallback = None, None
         capture = parse_finance_text(text,default_currency=fallback)
         flags = set(capture.flags)
         if capture.status=='not_finance' or flags - {'direction_inferred','currency_from_default',
@@ -140,15 +152,13 @@ class TelegramFinance:
             return 'finance_format'
         draft_id = str(uuid.uuid5(NAMESPACE, 'draft:'+origin_key))
         if (capture.status == 'finance' and data['kind'] and capture.currency and data['account_id']
-                and preferences['mode']=='quick' and preferences['automatic'] and flags <= {'direction_inferred'}):
+                and quick and preferences['automatic'] and flags <= {'direction_inferred'}):
             return self.save(db, actor, workspace, accounts, draft_id, data)
         if not data['kind']:
             step = 'direction'
-        elif preferences['mode'] == 'detailed':
-            step = 'category'
         else:
-            step = 'confirm' if data['account_id'] else 'payment'
-        payload = self._encrypt({'step':step,'data':data,'payment':None})
+            step = self._quick_step(data,payment) if quick else 'category'
+        payload = self._encrypt({'step':step,'data':data,'payment':payment})
         now = int(self.backend.clock())
         db.execute('INSERT INTO telegram_finance_drafts VALUES(?,?,?,?,?,?) ON CONFLICT(user_id) DO UPDATE SET '
                    'id=excluded.id,source_digest=excluded.source_digest,expires_at=excluded.expires_at,'
@@ -250,7 +260,7 @@ class TelegramFinance:
         data = state['data']
         if state['step']=='direction':
             data['kind'] = choice
-            state['step'] = 'category' if preferences['mode']=='detailed' else 'confirm' if data['account_id'] else 'payment'
+            state['step'] = 'category' if preferences['mode']=='detailed' else self._quick_step(data,state['payment'])
         elif state['step']=='category':
             data['category'] = choice
             state['step'] = 'payment'

@@ -58,6 +58,30 @@ def _words(alternatives: str) -> re.Pattern[str]:
     return re.compile(r'(?<!\w)(?:' + alternatives + r')(?!\w)', re.IGNORECASE)
 
 
+_CASH_PAYMENT = (r'наличными|наличн(?:ые|ых)|наличк(?:а|ой|у)|(?:(?:in|with)\s+)?cash|'
+                 r'naqd(?:ga|\s+pul(?:ga)?)?|нақд(?:га|\s+пул(?:га)?)?')
+_CARD_PAYMENT = (r'картой|картою|карточкой|(?:на|по|с)\s+(?:банковск(?:ую|ой)\s+)?карт(?:у|е|ы)|'
+                 r'(?:by|with|on|to|from|via)\s+(?:(?:a|the|my|your)\s+)?(?:(?:debit|credit)\s+)?card|'
+                 r'karta(?:da|dan|ga|\s+(?:orqali|bilan))|kartam(?:ga|dan|da)|'
+                 r'карта(?:да|дан|га|\s+(?:орқали|билан))|картам(?:га|дан|да)')
+_PAYMENT_HINT = _words(
+    rf'(?P<negative>(?:не|not|no|without)\s+(?:{_CASH_PAYMENT}|{_CARD_PAYMENT})|'
+    rf'(?:{_CASH_PAYMENT}|{_CARD_PAYMENT})\s+(?:emas|эмас)|'
+    rf'без\s+(?:наличных|(?:банковской\s+)?карты)|(?:not|no|without)\s+(?:a\s+)?card)|'
+    rf'(?P<cash>{_CASH_PAYMENT})|(?P<card>{_CARD_PAYMENT})'
+)
+
+
+def parse_payment_hint(text: str) -> Literal['cash', 'card', 'ambiguous'] | None:
+    """Recognize payment wording without deriving an account, amount, or currency."""
+    hints = {match.lastgroup for match in _PAYMENT_HINT.finditer(text)}
+    if not hints:
+        return None
+    if len(hints) > 1 or 'negative' in hints:
+        return 'ambiguous'
+    return 'cash' if 'cash' in hints else 'card'
+
+
 _INCOME = _words(
     r'доходы?|зарплат[ауы]|заработал[аи]?|получил[аи]?|income|salary|paycheck|earned|'
     r'daromad|kirim|maosh|oylik|pul oldim|даромад|кирим|маош|ойлик|пул олдим'

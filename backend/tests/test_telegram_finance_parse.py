@@ -1,10 +1,26 @@
 import unittest
 
 from backend.service import MAX_MINOR
-from backend.telegram_finance_parse import parse_finance_text
+from backend.telegram_finance_parse import parse_finance_text, parse_payment_hint
 
 
 class TelegramFinanceParseTests(unittest.TestCase):
+    def test_payment_hint_detects_complete_forms_in_supported_languages(self):
+        cases = {
+            'cash':('−350 рублей НАЛИЧНЫМИ','paid 350 EUR in cash','+25 000 UZS naqd pul','10 000 сўм нақдга'),
+            'card':('+350 рублей на карту','−350 ₽ карточкой','paid 350 EUR with my debit card',
+                    '+25 000 UZS kartamga','−10 000 сўм карта орқали'),
+            'ambiguous':('−350 ₽ наличными или картой','−350 ₽ не наличными','−350 ₽ без карты',
+                         '−350 EUR not by card','−350 EUR without a card','−350 EUR not in cash',
+                         '−350 UZS naqd pul emas','−350 UZS карта орқали эмас'),
+            None:('кофе 350 рублей','buy a birthday card','карта лояльности','cashback','cardboard',
+                  'банкнота наличнымислово','kartadagi')
+        }
+        for expected, messages in cases.items():
+            for message in messages:
+                with self.subTest(message=message):
+                    self.assertEqual(parse_payment_hint(message),expected)
+
     def test_russian_captures(self):
         examples = (
             ('кофе 300 рублей', 'expense', 'RUB', 30000, 'кофе'),
