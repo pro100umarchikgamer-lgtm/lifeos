@@ -174,14 +174,13 @@ function calendar(m){
  monthPanel.classList.add('calendar-month');
  agenda.classList.add('calendar-agenda');
  if(calendarMode==='day')layout.classList.add('calendar-day-layout');
- append(layout,monthPanel,agenda);
  m.append(layout);
  const showDate=(next,focus)=>{
   state.calendarDay=next;
   render();
   root.querySelector(focus)?.focus({preventScroll:true});
  };
- const toolbar=E('div',undefined,'calendar-toolbar');
+ const toolbar=card();toolbar.classList.add('calendar-toolbar');
  const move=(delta,selector)=>showDate(dateString(calendarMode==='month'?new Date(year,month+delta,1):offsetDate(date,delta*(calendarMode==='week'?7:1))),selector);
  const previous=iconButton('back',calendarMode==='month'?t('web_previous_month'):calendarMode==='week'?previousWeek:previousDay,()=>move(-1,'.calendar-previous'));
  previous.classList.add('calendar-previous');
@@ -192,11 +191,13 @@ function calendar(m){
   date.toLocaleDateString(state.lang,{day:'numeric',month:'long'});
  const periodNavigation=E('div',undefined,'calendar-period');
  append(periodNavigation,previous,E('h2',period),next);
- const returnToday=button(t('today'),()=>showDate(localDate(),'.calendar-date[aria-pressed=true]'),'secondary calendar-today');
- periodNavigation.append(returnToday);
- append(toolbar,periodNavigation,modes);
+ const returnToday=button(t('today'),()=>showDate(localDate(),'.calendar-today'),'calendar-today');
+ const shortcuts=append(E('div',undefined,'calendar-shortcuts'),modes,returnToday);
+ append(toolbar,periodNavigation,shortcuts);
  const grid=E('div',undefined,'calendar-grid');
- append(monthPanel,toolbar,grid);
+ monthPanel.append(grid);
+ append(layout,toolbar,agenda);
+ if(calendarMode!=='day')layout.append(monthPanel);
  if(calendarMode!=='day')for(let i=0;i<7;i++){
   const weekday=new Date(2026,10,2+i);
   const day=E('span',weekday.toLocaleDateString(state.lang,{weekday:'short'}),'weekday');
@@ -215,7 +216,19 @@ function calendar(m){
  const today=localDate();
  if(calendarMode!=='day')for(let d=from;d<to;d=offsetDate(d,1)){
   const key=dateString(d),items=byDay.get(key)||[];
-  const b=button('',()=>showDate(key,'.calendar-date[aria-pressed=true]'),'calendar-date');
+  const b=button('',()=>{
+   const reveal=matchMedia('(max-width:759px)').matches&&!b.matches(':focus-visible');
+   showDate(key,'.calendar-date[aria-pressed=true]');
+   if(reveal){
+    const updated=root.querySelector('.calendar-agenda');
+    const start=updated.querySelector('.calendar-agenda-head').getBoundingClientRect();
+    const visibleTop=root.querySelector('header').getBoundingClientRect().bottom;
+    if(start.top<visibleTop){
+     updated.querySelector('.calendar-agenda-date').focus({preventScroll:true});
+     updated.scrollIntoView({block:'start'});
+    }
+   }
+  },'calendar-date');
   b.append(E('span',String(d.getDate()),'calendar-date-number'));
   b.setAttribute('aria-label',d.toLocaleDateString(state.lang,{day:'numeric',month:'long'})+(items.length?' · '+items.map(o=>o.record.data.title).join(', '):''));
   b.setAttribute('aria-pressed',String(key===state.calendarDay));
@@ -239,6 +252,7 @@ function calendar(m){
  }
  const agendaHead=E('div',undefined,'calendar-agenda-head');
  const dateHeading=E('h2',undefined,'calendar-agenda-date');
+ dateHeading.tabIndex=-1;
  dateHeading.setAttribute('aria-label',date.toLocaleDateString(state.lang,{weekday:'long',day:'numeric',month:'long'}));
  append(dateHeading,E('strong',date.toLocaleDateString(state.lang,{day:'numeric'}),'calendar-day-number'),E('span',new Intl.DateTimeFormat(state.lang,{day:'numeric',month:'long'}).formatToParts(date).find(part=>part.type==='month')?.value||date.toLocaleDateString(state.lang,{month:'long'})));
  append(agendaHead,E('div',date.toLocaleDateString(state.lang,{weekday:'long'}),'calendar-day-weekday'),dateHeading);
