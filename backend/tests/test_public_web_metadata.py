@@ -97,6 +97,31 @@ class PublicWebMetadataTests(unittest.TestCase):
         self.assertNotIn('rel="canonical"', raw)
         self.assertNotIn('name="description"', raw)
 
+    def test_only_active_telegram_mini_app_document_allows_telegram_web_frames(self):
+        for path in ('/app?telegram=1', '/app/?telegram=1&lang=ru'):
+            with self.subTest(path=path):
+                status, headers, raw = self.request(path)
+                self.assertEqual(status, 200)
+                self.assertIn('data-telegram-mini="true"', raw)
+                self.assertEqual(headers['Cache-Control'], 'no-store')
+                self.assertEqual(headers['Content-Security-Policy'].split('; ')[-1],
+                                 'frame-ancestors https://web.telegram.org')
+
+        for path in ('/app', '/app?telegram=0', '/app?telegram=1&telegram=1',
+                     '/app/assets/index.html?telegram=1', '/app/assets/telegram-shell.js?telegram=1',
+                     '/app/sw.js?telegram=1', '/?telegram=1', '/account?telegram=1',
+                     '/account/api/config?telegram=1'):
+            with self.subTest(path=path):
+                status, headers, _ = self.request(path)
+                self.assertEqual(status, 200)
+                self.assertEqual(headers['Content-Security-Policy'].split('; ')[-1], "frame-ancestors 'none'")
+
+        self.app.web.settings = replace(self.app.web.settings, telegram_pilot_enabled=False)
+        status, headers, raw = self.request('/app?telegram=1')
+        self.assertEqual(status, 200)
+        self.assertNotIn('data-telegram-mini=', raw)
+        self.assertEqual(headers['Content-Security-Policy'].split('; ')[-1], "frame-ancestors 'none'")
+
     def test_public_home_advertises_only_the_ready_pilot_bot(self):
         self.assertNotIn('data-telegram-bot=', self.request('/')[2])
         self.app.web.settings = replace(self.app.web.settings, telegram_pilot_bot_id=900000003)

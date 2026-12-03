@@ -679,6 +679,8 @@ def main():
         expect(page.locator('.account-deletion-panel')).to_be_visible()
         expect(browser_link).to_have_count(0)
         assert '/account/api/deletion' not in posts
+        response=page.request.get(origin+'/app?telegram=1')
+        assert response.headers['content-security-policy'].split('; ')[-1]=='frame-ancestors https://web.telegram.org'
         for path in ('/app','/app?telegram=1&telegram=1'):
             response=page.request.get(origin+path)
             assert 'data-telegram-mini=' not in response.text()
