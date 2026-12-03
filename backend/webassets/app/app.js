@@ -667,7 +667,7 @@ async function start(){
  else if(staffSetupIntent()&&!state.settingsTab){state.tab='account';state.settingsTab='profile';}
  render();if(taskNotification)editRecord('task',taskNotification);inboxCenter().refresh();refreshNotificationTimezone();
 }
-function login(){
+function login(emailHint=''){
  delete document.body.dataset.referenceLayout;
  root.replaceChildren();
  const m=E('main',undefined,'login focus-login');
@@ -676,7 +676,7 @@ function login(){
  append(m,brand,E('h1',t('family_login')));
  root.append(m);
  form(m,'',f=>{
-  const email=input(f,'email',t('family_email'),'email');
+  const email=input(f,'email',t('family_email'),'email',emailHint);
   email.autocomplete='username';
   return {email,password:input(f,'password',t('web_password'),'password')};
  },async v=>{
@@ -691,6 +691,10 @@ function login(){
   const divider=E('div',(SIGNUP_COPY[state.lang]||SIGNUP_COPY.en).or,'focus-login-divider');
   divider.setAttribute('aria-hidden','true');
   append(m,divider,button(telegramShell?miniCopy().google:t('account_google_sign_in'),()=>beginGoogle(),'focus-login-google'));
+  if(telegramShell){
+   const setup=button(miniGooglePasswordCopy().entry,()=>recover({google:true}));
+   m.append(append(E('div',undefined,'focus-login-links focus-login-google-password'),setup));
+  }
  }
  if(state.telegramLoginEnabled)m.append(button(telegramShell?telegramLoginCopy().external:telegramLoginCopy().signIn,()=>beginTelegram(),'secondary'));
  if(telegramShell)m.append(telegramBrowser('app'));
@@ -2889,26 +2893,37 @@ const RECOVERY_COPY = globalThis.UladimI18n.copy("grp_30467a13cad2",{
  'uz-Cyrl': ['Паролни тиклаш','ULADIM учун ишлатадиган email манзилингизни киритинг.','Ҳисоб мавжуд бўлса, шу манзилга код юборилади.','Кодни юбориш','Паролни сақлаш','Киришга қайтиш']
 });
 
-function recover(){
- const [title,intro,sent,send,save,back]=RECOVERY_COPY[state.lang]||RECOVERY_COPY.en;
+const MINI_GOOGLE_PASSWORD_COPY={
+ ru:{entry:'Входили через Google? Настроить пароль ULADIM',title:'Настроить пароль ULADIM',intro:'Укажите адрес почты, с которым вы уже входили в ULADIM через Google.',effects:'Сохранение пароля завершит сеансы на всех устройствах. Если чат Telegram был подключён, подключите его снова и разрешите нужные функции. Для входа с двухфакторной защитой потребуется код.',done:'Пароль сохранён. Войдите в ULADIM с новым паролем.'},
+ en:{entry:'Used Google to sign in? Set an ULADIM password',title:'Set an ULADIM password',intro:'Enter the email address you already use to sign in to ULADIM with Google.',effects:'Saving your password signs you out on every device. If your Telegram chat was connected, connect it again and enable the features you need. If two-factor authentication is on, you will need a code to sign in.',done:'Password saved. Sign in to ULADIM with your new password.'},
+ 'uz-Latn':{entry:'Google orqali kirganmisiz? ULADIM parolini sozlang',title:'ULADIM parolini sozlash',intro:'ULADIMga Google orqali kirishda ishlatgan email manzilingizni kiriting.',effects:'Parol saqlangach, barcha qurilmalardagi seanslar tugaydi. Telegram chati oldin ulangan bo‘lsa, uni qayta ulang va kerakli funksiyalarni yoqing. Ikki bosqichli himoya yoqilgan bo‘lsa, kirish uchun kod kerak bo‘ladi.',done:'Parol saqlandi. ULADIMga yangi parol bilan kiring.'},
+ 'uz-Cyrl':{entry:'Google орқали кирганмисиз? ULADIM паролини созланг',title:'ULADIM паролини созлаш',intro:'ULADIMга Google орқали киришда ишлатган email манзилингизни киритинг.',effects:'Парол сақлангач, барча қурилмалардаги сеанслар тугайди. Telegram чати олдин уланган бўлса, уни қайта уланг ва керакли функцияларни ёқинг. Икки босқичли ҳимоя ёқилган бўлса, кириш учун код керак бўлади.',done:'Парол сақланди. ULADIMга янги парол билан киринг.'}
+};
+function miniGooglePasswordCopy(){return MINI_GOOGLE_PASSWORD_COPY[state.lang]||MINI_GOOGLE_PASSWORD_COPY.en;}
+
+function recover({google=false}={}){
+ const [defaultTitle,intro,sent,send,save,back]=RECOVERY_COPY[state.lang]||RECOVERY_COPY.en;
+ const mini=google&&telegramShell?miniGooglePasswordCopy():null,title=mini?.title||defaultTitle;
  const d=dialog(title,container=>{
   container.classList.add('registration-dialog','recovery-dialog');
   authDialogBrand(container);
-  container.append(E('p',intro,'registration-intro'));
+  container.append(E('p',mini?.intro||intro,'registration-intro'));
   const backToLogin=()=>container.append(button(back,()=>container.close(),'recovery-back'));
   form(container,'',f=>({email:input(f,'email',t('family_email'),'email')}),async v=>{
    const email=v.email.value;
    await call('recovery',{email});
    replaceDialog(container,E('h2',title),E('p',sent,'registration-intro'));
    authDialogBrand(container);
+   if(mini)container.append(E('p',mini.effects,'registration-intro'));
    form(container,'',f=>({
     code:input(f,'code',t('family_code')),
     password:input(f,'new-password',t('family_new_password'),'password')
    }),async fields=>{
-    await call('reset',{email,code:fields.code.value,password:fields.password.value});
+    await call('reset',{email,code:mini?fields.code.value.trim():fields.code.value,password:fields.password.value});
     d.close();
-    login();
-    toast(t('account_done'));
+    if(mini)clearIdentity();
+    login(mini?email:'');
+    toast(mini?.done||t('account_done'));
    },save);
    backToLogin();
   },send);

@@ -4,6 +4,7 @@ from dataclasses import replace
 from html import escape
 import os
 from pathlib import Path
+import secrets
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest.mock import patch
@@ -162,6 +163,7 @@ def main():
             ordinary_context.route('https://t.me/**',lambda route:route.fulfill(body='Synthetic Telegram link'))
             ordinary=ordinary_context.new_page()
             ordinary.goto(origin+'/app?view=account&section=notifications')
+            expect(ordinary.get_by_role('button',name='Входили через Google? Настроить пароль ULADIM')).to_have_count(0)
             password_login(ordinary,actor['email'])
             fallback_panel=ordinary.locator('.telegram-settings')
             fallback_panel.get_by_role('button',name='Создать ссылку',exact=True).click()
@@ -667,8 +669,76 @@ def main():
             expect(page.get_by_role('heading',name='Сегодня',exact=True)).to_be_visible()
             assert page.request.get(public_origin+'/account/api/session').json()['user_id']==public_actor['id']
 
+        with fixture(https=True) as (recovery_origin, recovery_backend, recovery_actor, recovery_space), browser.new_context(
+                viewport={'width':390,'height':844},locale='ru-RU',timezone_id='Europe/Moscow',
+                ignore_https_errors=True,service_workers='block',reduced_motion='reduce') as recovery:
+            recovery.add_init_script(NATIVE)
+            uid=recovery_actor['id']
+            mfa=CustomerMFA(recovery_backend)
+            enrollment=mfa.begin(recovery_actor,PASSWORD)
+            seed=enrollment['totp_secret']
+            now=int(recovery_backend.clock())
+            mfa.enable(recovery_actor,PASSWORD,enrollment['enrollment'],totp(seed,now//30))
+            original_records=recovery_backend.pull(recovery_actor,recovery_space,0)['records']
+            google_subject='SyntheticExistingGoogleSubject'
+            with recovery_backend.transaction() as db:
+                previous=recovery_backend.new_session(db,uid,True)
+                # Model an existing verified Google account with no usable password.
+                db.execute('UPDATE users SET password_hash=?,salt=? WHERE id=?',
+                           (secrets.token_hex(32),secrets.token_hex(16),uid))
+                db.execute('INSERT INTO account_credentials VALUES(?,0) ON CONFLICT(user_id) DO UPDATE SET has_password=0',(uid,))
+                db.execute('INSERT INTO google_identities VALUES(?,?,?)',(google_subject,uid,now))
+                db.execute('INSERT INTO telegram_pilot_links VALUES(?,?,?,?,?,?)',
+                           (uid,previous['device_id'],configuration['value'].telegram_pilot_bot_id,SENDER,now,'ru'))
+                db.execute('INSERT INTO telegram_alert_consents VALUES(?,?)',(uid,now))
+                db.execute('INSERT INTO telegram_finance_settings VALUES(?,?,?,?,?,?)',(uid,'quick',0,None,'{}','UTC'))
+
+            setup=urlsplit(setup_url)
+            page=recovery.new_page()
+            page.goto(recovery_origin+setup.path+'?'+setup.query)
+            page.get_by_role('button',name='Входили через Google? Настроить пароль ULADIM',exact=True).click()
+            dialog=page.get_by_role('dialog',name='Настроить пароль ULADIM',exact=True)
+            expect(dialog).to_contain_text('с которым вы уже входили в ULADIM через Google')
+            dialog.locator('input[name=email]').fill(recovery_actor['email'])
+            mail={}
+            with patch.object(recovery_backend,'_deliver',side_effect=lambda db,email,code,purpose:mail.update({purpose:code})):
+                dialog.get_by_role('button',name='Отправить код',exact=True).click()
+                expect(dialog.locator('input[name=code]')).to_be_visible()
+            expect(dialog).to_contain_text('завершит сеансы на всех устройствах')
+            expect(dialog).to_contain_text('подключите его снова и разрешите нужные функции')
+            expect(dialog).to_contain_text('Для входа с двухфакторной защитой потребуется код')
+            evidence(page,'05-google-account-password-setup')
+            dialog.locator('input[name=code]').fill(mail['recovery'])
+            new_password='Synthetic recovery password phrase 98'
+            dialog.locator('input[name=new-password]').fill(new_password)
+            with page.expect_response(lambda response:response.url.endswith('/account/api/reset')) as reset:
+                dialog.get_by_role('button',name='Сохранить пароль',exact=True).click()
+            assert reset.value.ok
+            expect(dialog).to_have_count(0)
+            expect(page.locator('input[name=email]')).to_have_value(recovery_actor['email'])
+            assert page.request.get(recovery_origin+'/account/api/session').status==401
+            page.locator('input[name=password]').fill(new_password)
+            page.get_by_role('button',name='Войти',exact=True).click()
+            expect(page.get_by_role('heading',name='Двухфакторная защита',exact=True)).to_be_visible()
+            assert page.request.get(recovery_origin+'/account/api/session').status==401
+            page.locator('input[name=code]').fill(totp(seed,int(recovery_backend.clock())//30+1))
+            page.get_by_role('button',name='Войти',exact=True).click()
+            expect(page.locator('.telegram-settings').get_by_role('button',name='Создать ссылку',exact=True)).to_be_visible()
+            query=parse_qs(urlsplit(page.url).query)
+            assert query['telegram']==['1'] and query['view']==['account'] and query['section']==['notifications']
+            assert page.request.get(recovery_origin+'/account/api/session').json()['user_id']==uid
+            assert page.request.get(recovery_origin+'/account/api/telegram').json()['state']=='disconnected'
+            assert recovery_backend.pull(recovery_actor,recovery_space,0)['records']==original_records
+            with recovery_backend.connect() as db:
+                assert db.execute('SELECT subject FROM google_identities WHERE user_id=?',(uid,)).fetchone()['subject']==google_subject
+                assert db.execute('SELECT has_password FROM account_credentials WHERE user_id=?',(uid,)).fetchone()['has_password']
+                assert db.execute('SELECT revoked_at FROM devices WHERE id=?',(previous['device_id'],)).fetchone()['revoked_at']
+                assert db.execute('SELECT 1 FROM telegram_alert_consents WHERE user_id=?',(uid,)).fetchone() is None
+                assert db.execute('SELECT 1 FROM telegram_finance_settings WHERE user_id=?',(uid,)).fetchone() is None
+            assert len(recovery.pages)==1 and not page.evaluate("nativeEvents.some(event=>event.name==='web_app_open_link')")
+
         print('TELEGRAM_MINI_BROWSER_PASS',args.engine,browser.version,
-              'Mini App signup and chat setup, ordinary Web fallback, saved locale, viewport, Back/Close, real task and finance sync, alert settings and destinations, files, Google signup return, public Telegram sign-in with MFA')
+              'Mini App signup, Google account recovery with MFA, chat setup, ordinary Web fallback, saved locale, viewport, Back/Close, real task and finance sync, alert settings and destinations, files, Google signup return, public Telegram sign-in with MFA')
         browser.close()
 
 

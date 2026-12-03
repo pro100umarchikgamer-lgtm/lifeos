@@ -64,6 +64,7 @@ body main.focus-login .auth-form-panel form>button[type=submit]{background:var(-
 body main.focus-login .auth-form-panel .focus-login-google{background:transparent;color:var(--login-ink);border:1px solid var(--login-line);margin:0}
 body main.focus-login .auth-form-panel .focus-login-divider{margin:15px 0;color:var(--login-muted);font-size:11px}
 body main.focus-login .auth-form-panel .focus-login-links{display:flex;flex-wrap:wrap;justify-content:space-between;gap:0 12px;padding:0;margin:12px 0 14px}
+body main.focus-login .auth-form-panel .focus-login-google-password{margin:0}
 body main.focus-login .auth-form-panel .focus-login-links button{
  min-height:44px;padding:5px 0;margin:0;font-size:12px;line-height:1.5;
  color:var(--login-muted);text-decoration:underline;text-underline-offset:3px;
