@@ -438,15 +438,79 @@ def main():
         assert events('web_app_open_link')[-1]['url']==origin+'/app?view=account&section=personal-import&lang=ru'
         page.get_by_role('button',name='Импортировать заметки',exact=True).click()
         importer=page.get_by_role('dialog')
+        expect(importer.get_by_text('Личное пространство',exact=True)).to_be_visible()
         with page.expect_file_chooser():
             importer.locator('input[type=file]').click()
-        importer.locator('input[type=file]').set_input_files(upload('mini-note.txt','Синтетическая заметка Mini App'))
+        native_event('back_button_pressed')
+        expect(importer).to_have_count(0)
+        page.get_by_role('button',name='Импортировать заметки',exact=True).click()
+        picker=importer.locator('input[type=file]')
+        keep_import=importer.get_by_role('button',name='Продолжить редактирование',exact=True)
+        import_posts=posts.count('/account/api/sync')
+        current_file=upload('mini-note.txt','Синтетическая заметка Mini App')
+        skipped_file=upload('mini-skip.txt','Пропустить эту заметку')
+        during_preview=[]
+
+        def observe_import_preview(route):
+            if route.request.method=='GET' and not during_preview:
+                native_event('back_button_pressed')
+                expect(importer).to_be_visible()
+                expect(keep_import).to_be_hidden()
+                during_preview.append(True)
+            route.continue_()
+
+        page.route('**/account/api/sync*',observe_import_preview)
+        picker.set_input_files([current_file,skipped_file])
+        skip=importer.get_by_role('checkbox',name='Пропустить эту заметку')
+        expect(skip).to_be_checked()
+        assert during_preview==[True]
+        page.unroute('**/account/api/sync*',observe_import_preview)
+        skip.uncheck()
+        native_event('back_button_pressed')
+        expect(keep_import).to_be_visible()
+        keep_import.click()
+        expect(keep_import).to_be_hidden()
+        expect(skip).not_to_be_checked()
+        native_event('back_button_pressed')
+        importer.get_by_role('button',name='Не сохранять',exact=True).click()
+        expect(importer).to_have_count(0)
+        assert posts.count('/account/api/sync')==import_posts
+
+        page.get_by_role('button',name='Импортировать заметки',exact=True).click()
+        picker.set_input_files(current_file)
+        import_operations=[]
+
+        def lose_import_reply(route):
+            if route.request.method=='POST':
+                import_operations.append(route.request.post_data_json['operations'])
+                if len(import_operations)==1:
+                    native_event('back_button_pressed')
+                    expect(importer).to_be_visible()
+                    expect(keep_import).to_be_hidden()
+                    committed=route.fetch()
+                    assert committed.ok and committed.json()['results'][0]['status']=='accepted'
+                    return route.fulfill(status=503,json={'error':'service_unavailable'})
+            route.continue_()
+
+        page.route('**/account/api/sync*',lose_import_reply)
         importer.get_by_role('button',name='Импортировать',exact=True).click()
+        retry_import=importer.get_by_role('button',name='Повторить импорт',exact=True)
+        expect(retry_import).to_be_enabled()
+        native_event('back_button_pressed')
+        expect(keep_import).to_be_visible()
+        expect(importer.locator('.editor-discard-choice').get_by_role('button',name='Закрыть',exact=True)).to_be_visible()
+        keep_import.click()
+        retry_import.click()
         expect(importer.get_by_text('Сохранено: 1')).to_be_visible()
+        assert len(import_operations)==2 and import_operations[0]==import_operations[1]
+        page.unroute('**/account/api/sync*',lose_import_reply)
         native_event('back_button_pressed')
         expect(importer).to_have_count(0)
         open_tab(page,'Заметки')
-        expect(page.get_by_text('Синтетическая заметка Mini App',exact=True)).to_be_visible()
+        note='Синтетическая заметка Mini App'
+        expect(page.get_by_text(note,exact=True)).to_be_visible()
+        assert len([row for row in backend.pull(actor,workspace,0)['records']
+                    if row['kind']=='note' and row['data']['body']==note])==1
 
         open_tab(page,'Финансы')
         page.locator('button:visible').filter(has_text='Импортировать выписку').first.click()

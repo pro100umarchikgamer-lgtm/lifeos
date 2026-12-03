@@ -3196,13 +3196,15 @@ async function personalImportCenter(host){
 
 function openPersonalImport(parser,titleText){
  const workspace=state.space,user=state.session.user_id,epoch=privateEpoch;
+ const destination=currentSpace();
  const copy=key=>parser.importCopy(key,state.lang);
- if(!workspace||currentSpace()?.role==='child'){toast(copy(workspace?'child':'noSpace'));return;}
+ if(!workspace||destination?.role==='child'){toast(copy(workspace?'child':'noSpace'));return;}
  let busy=false,saving=false,pending=null,saved=0,failed=0,rows=[];
  const sameContext=()=>privateEpoch===epoch&&state.space===workspace&&state.session?.user_id===user;
  const d=dialog(titleText,host=>{
   host.classList.add('personal-import-dialog');
   host.append(E('p',copy('local'),'small'));
+  if(destination?.name)host.append(append(E('p',t('your_space')+' · ','small'),E('strong',destination.name)));
   const file=E('input');
   file.type='file';
   file.multiple=true;
@@ -3214,16 +3216,20 @@ function openPersonalImport(parser,titleText){
   const save=E('button',copy('save'));
   save.type='button';
   save.hidden=true;
-  append(host,status,review,list,append(E('div',undefined,'actions'),save));
+  const actions=append(E('div',undefined,'actions'),save);
+  append(host,status,review,list,actions);
   const selected=()=>rows.filter(row=>row.status==='ready'&&row.selected);
   const active=()=>sameContext()&&host.isConnected&&host.open;
   const close=host.querySelector('.dialog-close');
   const update=()=>{
    file.disabled=busy||Boolean(pending);
    save.disabled=busy||!(pending||selected().length);
-   if(close)close.disabled=saving;
+   if(close)close.disabled=telegramShell?busy:saving;
   };
-  host.addEventListener('cancel',event=>{if(saving)event.preventDefault();});
+  if(telegramShell){
+   editorGuard(host,host,actions,()=>pending!==null||rows.some(row=>row.status==='ready'),
+    ()=>{},()=>pending!==null,{trackFields:false,isBusy:()=>busy});
+  }else host.addEventListener('cancel',event=>{if(saving)event.preventDefault();});
 
   function showRows(){
    list.replaceChildren();
