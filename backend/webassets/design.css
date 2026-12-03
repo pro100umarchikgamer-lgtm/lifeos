@@ -3290,13 +3290,19 @@ body[data-design=clarity][data-reference-layout=b12] #root .notes-page .notes-li
  body[data-design=clarity][data-reference-layout=b12] #root .calendar-page .calendar-add-event{font-size:12px;min-height:44px;margin:0 0 6px}
  body[data-design=clarity][data-reference-layout=b12] #root .calendar-page .calendar-picker{padding-block-start:10px}
  body[data-design=clarity][data-reference-layout=b12] #root .calendar-page .calendar-picker input{min-height:44px;font-size:13px}
- body[data-design=clarity][data-reference-layout=b12] #root .notes-page .notes-toolbar{flex-wrap:wrap;gap:15px;padding-bottom:17px;margin-bottom:18px}
+ body[data-design=clarity][data-reference-layout=b12] #root .notes-page .intro{align-items:center;justify-content:space-between;gap:8px;margin-bottom:12px}
+ body[data-design=clarity][data-reference-layout=b12] #root .notes-page .intro :is(.eyebrow,.workspace-description){display:none}
+ body[data-design=clarity][data-reference-layout=b12] #root .notes-page .intro h1{margin:0}
+ body[data-design=clarity][data-reference-layout=b12] #root .notes-page .notes-toolbar{flex-wrap:wrap;gap:8px;padding-bottom:8px;margin-bottom:10px}
  body[data-design=clarity][data-reference-layout=b12] #root .notes-page .notes-search{width:100%;margin:0;order:3}
  body[data-design=clarity][data-reference-layout=b12] #root .notes-page .notes-search>input{min-height:44px;font-size:13px;padding-block:10px}
  body[data-design=clarity][data-reference-layout=b12] #root .notes-page .notes-search>svg{top:14px}
  body[data-design=clarity][data-reference-layout=b12] #root .notes-page .notes-resume{margin-left:auto}
  body[data-design=clarity][data-reference-layout=b12] #root .notes-page .notes-library{grid-template-columns:minmax(0,1fr);gap:16px}
- body[data-design=clarity][data-reference-layout=b12] #root .notes-page .notes-library .note-card{min-height:240px;padding:20px 20px 0}
+ body[data-design=clarity][data-reference-layout=b12] #root .notes-page .notes-library .note-card{min-height:0;padding:12px 16px 0}
+ body[data-design=clarity][data-reference-layout=b12] #root .notes-page .notes-library .note-card-header{margin-bottom:6px}
+ body[data-design=clarity][data-reference-layout=b12] #root .notes-page .notes-library>.workspace-empty{min-height:140px;padding-block:20px}
+ body[data-design=clarity][data-reference-layout=b12] #root .notes-page .note-card-content{padding-bottom:8px}
  body[data-design=clarity][data-reference-layout=b12] #root .notes-page .note-card-content h2{font-size:16px}
  body[data-design=clarity][data-reference-layout=b12] #root .notes-page .note-card-content .note-preview{font-size:13px;line-height:1.75}
  body[data-design=clarity][data-reference-layout=b12] #root .notes-page .note-card-footer>button.text-button{min-height:46px;font-size:12px}

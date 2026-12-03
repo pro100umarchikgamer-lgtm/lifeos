@@ -1546,6 +1546,7 @@ function listNotes(m,previousMain){
  const draw=()=>{
   library.replaceChildren();
   const needle=search.value.trim().toLocaleLowerCase(state.lang),available=records('note');
+  searchField.hidden=available.length===0;
   const rows=available.filter(r=>r.data.body.toLocaleLowerCase(state.lang).includes(needle)).sort((a,b)=>b.seq-a.seq);
   count.textContent=String(rows.length);
   for(const r of rows){
