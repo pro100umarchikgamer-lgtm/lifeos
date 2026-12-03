@@ -484,7 +484,7 @@ function importStatement() {
   function summary(){
    totals.replaceChildren();
    const counts={selected:0,ready:0,duplicates:0,errors:0,skipped:0,review:0,saved:0};
-   const byCurrency=new Map();
+   const byCurrency=new Map(),reviewReasons=new Map();
    for(const row of preview){
     if(ready(row))counts.ready++;
     if(row.duplicate||row.repeated)counts.duplicates++;
@@ -495,13 +495,21 @@ function importStatement() {
      const v=row.value,group=byCurrency.get(v.currency)||{income:0n,expense:0n};
      group[v.kind]+=BigInt(v.amount);byCurrency.set(v.currency,group);
     }else if(row.imported)counts.skipped++;
-    else if(row.error||row.repeated||!row.targetID||row.duplicate||parsed.needsReview)counts.review++;
+    else if(row.error||row.repeated||!row.targetID||row.duplicate||parsed.needsReview){
+     counts.review++;
+     const reason=rowStatus(row);
+     reviewReasons.set(reason,(reviewReasons.get(reason)||0)+1);
+    }
     else counts.skipped++;
    }
    if(!preview.length)return;
    const overview=E('p',Object.entries(counts).filter(([key,value])=>value>0||key==='selected').map(([key,value])=>
     value+' '+copy(key==='review'?'needs_review':key)).join(' · '));
    totals.append(overview);
+   if(reviewReasons.size){
+    const reasons=[...reviewReasons].sort((a,b)=>b[1]-a[1]).map(([reason,count])=>count+' · '+reason);
+    totals.append(E('p',reasons.join(' '),'small statement-review-reasons'));
+   }
    for(const [currency,group] of byCurrency){
     const line=E('p',undefined,'statement-currency');
     line.append(E('strong',currency),E('span','+ '+money(group.income,currency),'income'),E('span','− '+money(group.expense,currency),'expense'));totals.append(line);
