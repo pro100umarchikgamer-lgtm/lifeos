@@ -34,7 +34,43 @@ const STATEMENT_SOURCE_COPY=globalThis.UladimI18n.copy("grp_1f96edcce431",{
  'uz-Latn':['Ko‘chirmadagi hisoblar','Alohida hisoblardan foydalanish','Mavjud hisobga birlashtirish','Yangi hisob','Hisoblardan foydalanish','Hisoblarni yaratish va foydalanish','Yangi hisoblar 0 dan boshlanadi. Amallarni keyingi bosqichda saqlang.','Turli valyutalarni bir hisobga birlashtirib bo‘lmaydi. Alohida hisoblarni tanlang.','Avval ko‘chirma hisoblarini tasdiqlang.','Hisoblar tasdiqlanmadi. Qayta urining; nusxalar yaratilmaydi.','Hisob tasdiqlanmadi. Ruxsatni tekshiring va qayta urining.','Mavjud hisob topildi','Yaratish','Ko‘chirma hisobi'],
  'uz-Cyrl':['Кўчирмадаги ҳисоблар','Алоҳида ҳисоблардан фойдаланиш','Мавжуд ҳисобга бирлаштириш','Янги ҳисоб','Ҳисоблардан фойдаланиш','Ҳисобларни яратиш ва фойдаланиш','Янги ҳисоблар 0 дан бошланади. Амалларни кейинги босқичда сақланг.','Турли валюталарни бир ҳисобга бирлаштириб бўлмайди. Алоҳида ҳисобларни танланг.','Аввал кўчирма ҳисобларини тасдиқланг.','Ҳисоблар тасдиқланмади. Қайта урининг; нусхалар яратилмайди.','Ҳисоб тасдиқланмади. Рухсатни текширинг ва қайта урининг.','Мавжуд ҳисоб топилди','Яратиш','Кўчирма ҳисоби']
 });
-function importStatement() {
+const STATEMENT_WORKSPACE_COPY={
+ ru:{title:'Куда импортировать выписку?',hint:'Браузер мог открыть другое пространство. Проверьте, где сохранить операции.',destination:'Пространство для импорта',accept:'Импортировать сюда',change:'Выбрать другое пространство'},
+ en:{title:'Where should this statement go?',hint:'Your browser may have opened a different workspace. Check where the transactions will be saved.',destination:'Import workspace',accept:'Import here',change:'Choose another workspace'},
+ 'uz-Latn':{title:'Ko‘chirmani qayerga import qilamiz?',hint:'Brauzer boshqa makonni ochgan bo‘lishi mumkin. Operatsiyalar qayerga saqlanishini tekshiring.',destination:'Import makoni',accept:'Shu yerga import qilish',change:'Boshqa makonni tanlash'},
+ 'uz-Cyrl':{title:'Кўчирмани қаерга импорт қиламиз?',hint:'Браузер бошқа маконни очган бўлиши мумкин. Операциялар қаерга сақланишини текширинг.',destination:'Импорт макони',accept:'Шу ерга импорт қилиш',change:'Бошқа маконни танлаш'}
+};
+function statementWorkspaceLabel(destination){
+ const copy=STATEMENT_WORKSPACE_COPY[state.lang]||STATEMENT_WORKSPACE_COPY.en;
+ return append(E('p',copy.destination+' · ','statement-workspace'),E('strong',destination.name));
+}
+function importStatement(){
+ if(!statementFallbackRequested())return openStatementImport();
+ const destination=currentSpace(),epoch=privateEpoch;
+ const open=confirmation=>{
+  if(!destination||privateEpoch!==epoch||state.space!==destination.id||state.syncSpace!==destination.id)throw {code:'view_changed'};
+  confirmation?.close();
+  return openStatementImport(destination);
+ };
+ if(state.spaces.length<2)return open();
+ const copy=STATEMENT_WORKSPACE_COPY[state.lang]||STATEMENT_WORKSPACE_COPY.en;
+ return dialog(copy.title,container=>{
+  container.classList.add('statement-workspace-confirmation');
+  const actions=E('div',undefined,'actions');
+  append(actions,button(copy.accept,()=>{if(container.open)return open(container);},'primary'),button(copy.change,()=>{
+   // The app dismisses menus on dialog close. Open the picker after that event.
+   container.addEventListener('close',()=>{
+    const picker=root.querySelector('select.workspace'),trigger=picker?.choiceField?.querySelector('button');
+    (trigger||picker)?.focus();trigger?.click();
+   },{once:true});
+   container.close();
+  },'secondary'));
+  if(destination)container.append(statementWorkspaceLabel(destination));
+  append(container,E('p',copy.hint,'small'),actions);
+ });
+}
+
+function openStatementImport(confirmedSpace) {
  const workspace=state.space,user=state.session.user_id,epoch=privateEpoch;
  let accounts=records('account'), source=null, parsed=null, preview=[], pending=null, page=0;
  let running=false, closed=false, modified=false, generation=0, attempted=[], stage=0, correcting=null;
@@ -53,6 +89,7 @@ function importStatement() {
  const ensureContext=()=>{if(closed||privateEpoch!==epoch||state.space!==workspace||state.session?.user_id!==user)throw {code:'view_changed'};};
  const d=dialog(copy('title'),container=>{
   if(window.UladimTelegramShell)container.append(telegramBrowser('statements',true));
+  if(confirmedSpace)container.append(statementWorkspaceLabel(confirmedSpace));
   container.classList.add('statement-dialog');
   const steps=E('ol',undefined,'statement-steps');
   for(const label of [chooseStep,reviewStep,resultStep])steps.append(E('li',label));
@@ -106,7 +143,7 @@ function importStatement() {
   },'text-button');
   const bulk=E('div',undefined,'actions statement-bulk');bulk.append(selectReady,clearSelection);
   actions.append(commit);append(container,steps,need,controls,sourceGroup,status,receipt,correction,totals,bulk,results,actions);
-  if(window.UladimTelegramShell){
+  if(window.UladimTelegramShell||confirmedSpace){
    editorGuard(container,container,actions,
     ()=>Boolean(pending||accountPending||stage===1&&preview.some(row=>!row.imported&&!row.saved)),
     ()=>{},()=>Boolean(pending||accountPending),{trackFields:false,isBusy:()=>running});

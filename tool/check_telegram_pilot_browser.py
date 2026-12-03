@@ -6,6 +6,7 @@ import os
 from types import SimpleNamespace
 from urllib.parse import parse_qs, urlencode, urlsplit
 from unittest.mock import patch
+from uuid import uuid4
 
 from playwright.sync_api import expect, sync_playwright
 
@@ -234,7 +235,8 @@ def main():
         bank=page.get_by_role('dialog')
         expect(bank.locator('input[type=file]')).to_be_visible()
         bank.get_by_role('link',name='Открыть в браузере',exact=True).click()
-        assert events('web_app_open_link')[-1]['url']==origin+'/app?view=money&section=ledger&lang=ru'
+        statement_destination=urlsplit(events('web_app_open_link')[-1]['url'])
+        assert statement_destination.geturl()==origin+'/app?view=money&section=ledger&statementFallback=1&lang=ru'
         with page.expect_file_chooser():
             bank.locator('input[type=file]').click()
         bank.locator('input[type=file]').set_input_files(upload(
@@ -330,6 +332,80 @@ def main():
         assert len(events('web_app_close'))==close_events+1
         assert not errors,errors
         context.close()
+
+        with fixture(https=True) as (fallback_origin, fallback_backend, fallback_actor, _), browser.new_context(
+                viewport={'width':390,'height':844}, ignore_https_errors=True, service_workers='block') as external:
+            other_workspace=str(uuid4())
+            fallback_backend.family(fallback_actor,{'id':str(uuid4()),'action':'workspace.create',
+                'workspace_id':other_workspace,'kind':'personal','name':'Второе пространство'})
+            account={'id':str(uuid4()),'record_id':str(uuid4()),'action':'record.put','revision':0,
+                'kind':'account','visibility':'private','audience':[],'data':{
+                    'name':'Счёт второго пространства','currency':'RUB','opening_minor':0}}
+            assert fallback_backend.batch(fallback_actor,other_workspace,[account])['results'][0]['status']=='accepted'
+            first,other=fallback_backend.spaces(fallback_actor)
+            page=external.new_page()
+            page.goto(fallback_origin+statement_destination.path+'?'+statement_destination.query)
+
+            def cancel_statement_login(route):
+                provider=urlsplit(route.request.url).hostname
+                endpoint='google' if provider=='accounts.google.com' else 'telegram-login'
+                state=parse_qs(urlsplit(route.request.url).query)['state'][0]
+                callback=fallback_origin+f'/account/api/{endpoint}/callback?error=access_denied&state='+state
+                route.fulfill(content_type='text/html',
+                              body=f'<meta http-equiv="refresh" content="0;url={escape(callback, quote=True)}">')
+
+            for provider,label in (('accounts.google.com','Продолжить с Google'),('oauth.telegram.org','Войти через Telegram')):
+                page.route('https://'+provider+'/**',cancel_statement_login)
+                with page.expect_response(lambda response: response.url.endswith('/complete')):
+                    page.get_by_role('button',name=label,exact=True).click()
+                expect(page.get_by_role('button',name='Войти',exact=True)).to_be_visible()
+                assert parse_qs(urlsplit(page.url).query)=={
+                    'view':['money'],'section':['ledger'],'statementFallback':['1']}
+
+            page.locator('input[name=email]').fill(fallback_actor['email'])
+            page.locator('input[name=password]').fill(PASSWORD)
+            page.get_by_role('button',name='Войти',exact=True).click()
+            expect(page.locator('.finance-page')).to_be_visible()
+            workspace_picker=page.locator('select.workspace')
+            expect(workspace_picker).to_have_value(first['id'])
+            import_button=page.locator('button:visible').filter(has_text='Импортировать выписку').first
+            import_button.click()
+            choice=page.get_by_role('dialog',name='Куда импортировать выписку?')
+            expect(choice.locator('.statement-workspace strong')).to_have_text(first['name'])
+            expect(page.locator('input[type=file]')).to_have_count(0)
+            choice.get_by_role('button',name='Выбрать другое пространство').click()
+            expect(choice).to_have_count(0)
+            workspace_menu=page.locator('.reference-workspace')
+            workspace_menu.get_by_role('option',name=other['name'],exact=True).click()
+            expect(workspace_picker).to_have_value(other['id'])
+            expect(page.locator('.workspace-sync')).to_have_attribute('data-status','read')
+
+            import_button.click()
+            expect(choice.locator('.statement-workspace strong')).to_have_text(other['name'])
+            expect(page.locator('input[type=file]')).to_have_count(0)
+            choice.get_by_role('button',name='Импортировать сюда').click()
+            bank=page.locator('dialog.statement-dialog')
+            expect(bank.locator('.statement-workspace strong')).to_have_text(other['name'])
+            transaction='Выписка во второе пространство'
+            bank.locator('input[type=file]').set_input_files(upload('second.csv',
+                'Дата;Сумма;Валюта;Описание\n10.11.2026;-179,25;RUB;'+transaction+'\n'))
+            expect(bank.locator('tbody tr').first).to_be_visible()
+            writes=[]
+            def observe_fallback_write(route):
+                if route.request.method=='POST':
+                    writes.append(route.request.post_data_json['workspace_id'])
+                    page.keyboard.press('Escape')
+                    expect(bank).to_be_visible()
+                    expect(bank.get_by_role('button',name='Закрыть',exact=True)).to_be_disabled()
+                route.continue_()
+            page.route('**/account/api/sync*',observe_fallback_write)
+            bank.locator('.statement-actions button').click()
+            expect(bank.locator('.statement-receipt')).to_be_visible()
+            assert writes==[other['id']]
+            page.unroute('**/account/api/sync*',observe_fallback_write)
+            for space,count in ((first,0),(other,1)):
+                records=fallback_backend.pull(fallback_actor,space['id'],0)['records']
+                assert sum(row['kind']=='transaction' and row['data']['label']==transaction for row in records)==count
 
         for language,label in [('en','Open in browser'),('uz-Latn','Brauzerda ochish')]:
             # Independent visitors should not inherit the earlier scenario's

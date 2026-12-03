@@ -32,6 +32,25 @@ function applyTheme(){document.body.dataset.design=new URLSearchParams(location.
 
 const WORKSPACE_ROUTES={today:[],tasks:[],calendar:[],notes:[],inbox:[],money:['accounts','ledger','budgets','analysis','report'],account:['profile','appearance','security','devices','notifications','family','personal-import','plan','referrals','support','recovery','deletion','signout']};
 const ROUTE_UUID=/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+const STATEMENT_FALLBACK_ROUTE='/app?view=money&section=ledger&statementFallback=1';
+const STATEMENT_FALLBACK_LOGIN='uladim-statement-fallback-login';
+function statementFallbackRequested(){
+ const values=new URLSearchParams(location.search).getAll('statementFallback');
+ return !telegramShell&&values.length===1&&values[0]==='1';
+}
+function rememberStatementFallback(provider){
+ // Only the fixed UI destination survives sign-in. Its workspace still needs confirmation.
+ try{
+  if(statementFallbackRequested())sessionStorage.setItem(STATEMENT_FALLBACK_LOGIN,provider);
+  else sessionStorage.removeItem(STATEMENT_FALLBACK_LOGIN);
+ }catch{}
+}
+function takeStatementFallback(provider){
+ try{
+  if(sessionStorage.getItem(STATEMENT_FALLBACK_LOGIN)!==provider)return false;
+  sessionStorage.removeItem(STATEMENT_FALLBACK_LOGIN);return true;
+ }catch{return false;}
+}
 function readWorkspaceRoute(){
  const query=new URLSearchParams(location.search),one=key=>query.getAll(key).length===1?query.get(key):null;
  const value=one('view'),tab=Object.hasOwn(WORKSPACE_ROUTES,value)?value:'today',section=one('section');
@@ -708,6 +727,7 @@ async function beginGoogle(invitation,{fromSignup=false}={}){
  const result=await call('google/start',invitation?{invitation}:{});
  // Only a UI enum survives the external sign-in; credentials stay in memory.
  try{const setup=staffSetupIntent();if(setup)sessionStorage.setItem(STAFF_SETUP_KEY,setup);else sessionStorage.removeItem(STAFF_SETUP_KEY);if(fromSignup)sessionStorage.setItem(GOOGLE_SIGNUP_KEY,'signup');else sessionStorage.removeItem(GOOGLE_SIGNUP_KEY);}catch{}
+ rememberStatementFallback('google');
  location.assign(result.authorization_url);
 }
 const TELEGRAM_LOGIN_COPY={
@@ -721,11 +741,12 @@ async function beginTelegram(credentials){
  const result=await call(credentials?'telegram-login/link':'telegram-login/start',credentials||{});
  const target=new URL(result.authorization_url);
  if(target.origin!=='https://oauth.telegram.org'||target.pathname!=='/auth')throw {code:'server_error'};
+ if(!credentials)rememberStatementFallback('telegram');
  location.assign(target.href);
 }
 async function telegramReturn(){
  const url=new URL(location.href);url.searchParams.delete('telegramLogin');
- history.replaceState(null,'',url.pathname+url.search+url.hash);
+ history.replaceState(null,'',takeStatementFallback('telegram')?STATEMENT_FALLBACK_ROUTE:url.pathname+url.search+url.hash);
  const result=await call('telegram-login/complete',{});
  if(result.error){
   try{await start();}catch(error){if(error.code!=='unauthorized')throw error;login();}
@@ -774,8 +795,9 @@ async function googleReturn(){
   sessionStorage.removeItem(STAFF_SETUP_KEY);sessionStorage.removeItem(GOOGLE_SIGNUP_KEY);
  }catch{}
  const deletionIntent=window.UladimDeletion?.takeIntent();
- const ordinary='/app'+(setup?'?setup='+setup:'');
- history.replaceState(null,'',fromSignup?'/app?action=signup':ordinary);
+ const statement=takeStatementFallback('google')&&!setup&&!deletionIntent;
+ const ordinary=statement?STATEMENT_FALLBACK_ROUTE:'/app'+(setup?'?setup='+setup:'');
+ history.replaceState(null,'',fromSignup?(statement?ordinary+'&action=signup':'/app?action=signup'):ordinary);
  const result=await call('google/complete',{});
  if(result.error){
   try{

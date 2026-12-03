@@ -15,7 +15,7 @@
  }
  const routes={
   app:'',signup:'?action=signup',profile:'?view=account&section=profile',import:'?view=account&section=personal-import',
-  statements:'?view=money&section=ledger',security:'?settings=security',deletion:'?settings=deletion'
+  statements:'?view=money&section=ledger&statementFallback=1',security:'?settings=security',deletion:'?settings=deletion'
  };
  function url(target,language){
   const destination=new URL('/app'+(Object.hasOwn(routes,target)?routes[target]:''),root.location.origin);
