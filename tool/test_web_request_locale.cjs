@@ -13,7 +13,7 @@ function helper(filename, name) {
   return source.slice(node.start, node.end);
 }
 
-async function check(filename, name, globals, route, action='recovery') {
+async function check(filename, name, globals, route, action='recovery', credentials='same-origin') {
   const sent = [];
   const context = vm.createContext({...globals, fetch: async (url, options) => {
     sent.push({url, options});
@@ -25,7 +25,7 @@ async function check(filename, name, globals, route, action='recovery') {
   assert.equal(sent.length, 1);
   assert.equal(sent[0].url, route);
   assert.equal(sent[0].options.method, 'POST');
-  assert.equal(sent[0].options.credentials, 'same-origin');
+  assert.equal(sent[0].options.credentials, credentials);
   assert.equal(sent[0].options.headers['Accept-Language'], globals.authLanguage || globals.state.lang);
   assert.equal(sent[0].options.headers['Content-Type'], 'application/json');
   assert.deepEqual(JSON.parse(sent[0].options.body), {email:'synthetic@example.test'});
@@ -35,11 +35,20 @@ async function check(filename, name, globals, route, action='recovery') {
 (async () => {
   const publicGlobals = {viewEpoch:0, authLanguage:'fr', prefix:'/account/api/', csrf:'synthetic-csrf'};
   await check('backend/webassets/web.js', 'api', publicGlobals, '/account/api/recovery');
-  await check('backend/webassets/app/app.js', 'call', {
-    privateEpoch:0, state:{lang:'pt', csrf:'synthetic-csrf', session:null},
-  }, '/account/api/recovery');
+  const appGlobals = {
+    privateEpoch:0, miniSessionToken:'', telegramShell:null,
+    state:{lang:'pt', csrf:'synthetic-csrf', session:null},
+  };
+  const website = await check('backend/webassets/app/app.js', 'call', appGlobals, '/account/api/recovery');
+  assert.equal(website.options.headers.Authorization, undefined);
+  const miniGlobals = {...appGlobals, miniSessionToken:'tm_fixture', telegramShell:{signedLaunch:true}};
+  const mini = await check('backend/webassets/app/app.js', 'call', miniGlobals,
+    '/account/api/recovery', 'recovery', 'omit');
+  assert.equal(mini.options.headers.Authorization, 'Bearer tm_fixture');
+  assert.equal(mini.options.headers['X-CSRF-Token'], appGlobals.state.csrf);
+  assert.equal(mini.options.redirect, 'error');
   const early = await check('backend/webassets/web.js', 'earlyApi', publicGlobals, '/early-access/api/recover', 'recover');
   assert.equal(early.options.headers['X-CSRF-Token'], undefined,
     'early routes retain their existing Origin-only request policy');
-  console.log('WEB_REQUEST_LOCALE_PASS: public/app/early synthetic requests');
+  console.log('WEB_REQUEST_LOCALE_PASS: public/app/paired Telegram/early synthetic requests');
 })().catch(error => { console.error(error); process.exitCode = 1; });
