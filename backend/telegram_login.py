@@ -1,4 +1,4 @@
-"""Standalone browser Telegram OIDC. Bot and Mini App data confer no identity."""
+"""Standalone browser Telegram OIDC, separate from the code-paired Mini App session."""
 import base64
 import hashlib
 import hmac

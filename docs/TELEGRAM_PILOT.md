@@ -2,7 +2,7 @@
 
 ## What a participant can do
 
-From the bot's private chat, select **Telegram settings in ULADIM** to open **Profile → Notifications → Telegram** in the Mini App. The same panel is available on the website. Sign in with a verified, active ULADIM account. In an open test every such participant can connect their own chat. Telegram access is free during the open test. Participants will receive at least two months’ notice before it moves to the second subscription tier. The panel explains what Telegram processes. Create a link and start the bot in the private chat. Return to the ULADIM window where you created the link and enter the eight-digit code. Only the original session can confirm it. The invite expires in ten minutes and allows five incorrect attempts. Creating a new link cancels the previous one.
+During the open test, anyone with a verified active ULADIM account can connect Telegram for free. Participants will receive at least two months’ notice before the integration moves to the second subscription tier. Open **Profile → Notifications → Telegram** on the website, read the account access notice, create a link, and start the bot in its private chat. Copy the eight-digit code and enter it in the same ULADIM session that issued the link. The invite expires in ten minutes and permits five incorrect attempts. Creating a new link cancels the previous one. After confirmation, open ULADIM from the bot to enter the linked account directly.
 
 After confirmation, send a new message or `/task <text>`. The worker writes a normal private task using the same validation, operation receipt and sync as Web. It requires exactly one active personal workspace owned by the user, regardless of the space displayed in Web. The reply links to ULADIM and omits the task title. Use **Disconnect Telegram** or `/disconnect` to unlink. Revoking the issuing device or all account sessions also unlinks it.
 
@@ -10,7 +10,7 @@ The bot passes the chat identifier and the submitted text to the task integratio
 
 ## Operator setup and rollback
 
-1. Apply the normal additive backend migration `028_telegram_pilot.sql`. It has SQLite parity for development. Keep PostgreSQL and existing restore safeguards in use.
+1. Run the normal backend migrations through `033_telegram_mini_sessions.sql` before deploying the new API. The linking, finance, notification and Mini App tables all have SQLite parity for development. Keep PostgreSQL and existing restore safeguards in use.
 2. Leave `TELEGRAM_PILOT_ENABLED=false` until release approval. Set `TELEGRAM_PILOT_BOT` to the public username without `@`, `TELEGRAM_PILOT_BOT_ID` to the immutable public numeric ID from `getMe`, and `TELEGRAM_PILOT_AUDIENCE=open` for the public test. For a restricted rollout, use the default `allowlist` audience and list exact account UUIDs in `TELEGRAM_PILOT_ALLOWLIST`. An empty allowlist in that mode disables the integration. Pass the same values to Web and the worker. Website registration has its own `REGISTRATION_MODE` setting.
 3. Supply the worker-only `TELEGRAM_PILOT_TOKEN_FILE` path as a private, service-owned regular file, mode 0400 or 0600. The API container and clients need no bot token. Keep the file and its contents out of command-line arguments, source, logs and screenshots.
 4. Run one supervised instance of `python -m backend.telegram_worker` with the same normal backend settings and restore journals as Web. It opens no port. It uses a separate PostgreSQL singleton lock and verifies both the immutable bot ID and the current bot username before polling. Configure the supervisor to avoid a restart loop after a permanent credential or poll conflict. An old webhook or second poller requires operator investigation.
@@ -30,7 +30,7 @@ These are operator rollback instructions for a stopped worker. A binary rollback
 
 The optional [Compose override](../deploy/hostinger/compose.telegram-pilot.yaml) is merged
 after the live stack's reviewed runtime overrides. Its worker profile is inactive
-by default. Start the worker explicitly only after migration 028 and a review of
+by default. Start the worker explicitly after applying migrations and reviewing
 the merged configuration. Keep the provisioned API and mail erasure settings.
 Account erasure always requires its independent journal and root ACK channel.
 The default override also requires the independent record journal and root ACK
@@ -66,17 +66,21 @@ still delete a linked device during account erasure after an application rollbac
 
 ## Mini App Web parity
 
-The native menu points to `/app?telegram=1&lang=<locale>`. The settings button in the chat opens the same Mini App at the notifications panel. The code message has a native copy button. Participants enter the code in the original window and can then reopen the Mini App with the adjacent launch button. The first-party bridge sends native window events and opens the validated bot invitation in the Telegram chat. ULADIM uses the ordinary password and 2FA session. Google sign-in and Google account management open the ordinary site in a browser, and Google-only deletion reauthentication follows the same rule. A new browser cookie jar may require sign-in. The bridge does not exchange credentials or read Telegram identity data. Embedded third-party frames remain forbidden.
+The bot’s menu and inline buttons open `/app?telegram=1` with the selected language and destination. Native Telegram and Telegram Web send signed launch data to the same customer API. ULADIM verifies Telegram’s production Ed25519 signature, the configured numeric bot ID and the launch timestamp, then resolves the signed numeric user ID through the active code-confirmed chat link. This uses the device that originally completed the site login and site confirmation. Enabling or disabling account MFA invalidates that link. Linking again requires a current ordinary authenticated session.
+
+Each verified launch can be exchanged once. The Mini App holds its short-lived customer credential in memory and sends it only on customer API requests. The ordinary website keeps its existing Strict cookie and the Mini App uses the account selected by Telegram even if the browser is signed into a different ULADIM account. Closing and reopening from the bot supplies a fresh launch. Signing out of the Mini App ends that session. Disconnecting Telegram, revoking the linked device, or revoking all sessions invalidates previously opened Mini Apps. Existing credential and ownership checks still apply to protected actions. Staff access remains on the ordinary site.
+
+Telegram Web can frame only the Mini App document. A first visit without a linked account leads to the ordinary website for setup. Google account management and Google-only deletion reauthentication also use the ordinary site. A separate browser cookie jar may require its own sign-in.
 
 | Real Web surface | Mini App behavior | Automated evidence |
 |---|---|---|
-| Login and account session | Same password, 2FA, CSRF and session. Google goes to the ordinary browser. | Real synthetic password login, session check, forged launch data has no authority, sanitized browser handoff. |
+| Login and account session | The paired account opens directly. CSRF, account status, device revocation and sensitive-action checks remain active. | Signed synthetic launches, alternate browser account, concurrent exchange, logout, expiry, unlink/relink and MFA lifecycle. |
 | Today and tasks | Same personal and selected space screens, editor, and write model. | Real task captured through the bot service appears after Web sync. Editor Back preserves a draft and allows explicit discard. |
 | Calendar and notes | Same navigation, views and data. | Calendar opens, imported note is saved and visible. |
 | Finance and statements | Same views, parser and review. Browser fallback leads to Operations. | CSV file chooser and preview, safe fallback URL. Existing Web tests cover exact ledger saves and retry. |
 | Personal import | Same parser and sync. Browser fallback opens the import panel. | File chooser and saved synthetic text upload. |
 | Family | Same permission checks and selected space. Chat capture ignores family selection. | Family screen, ordinary navigation and core tests that keep task writes out of family. |
-| Profile, notifications and devices | Same account and settings. Telegram capture is a distinct opt-in. | First-run Mini App button, password sign-in to the requested panel, native chat handoff, confirmation in the original session and browser fallback. |
+| Profile, notifications and devices | Same account and settings. Finance and notification delivery each retain separate consent. | Original-session code confirmation, account-specific settings, native chat handoff and browser fallback. |
 | Security and deletion | Same reauthentication and scope. Browser handoff for Google. | Security and deletion screens open without mutations. Google handoff carries no provider proof. |
 | Viewport, safe area and close | Native insets are bounded visual hints. Back uses the app's dialog guards. | Native event simulation in Chromium and WebKit, keyboard geometry, safe areas, dirty editor Back and root close. |
 | Files opened outside the WebView | Explicit browser fallback for imports. The OS determines which browser opens links. | Verify outgoing URLs are same-origin and omit Telegram data and credentials. |
@@ -84,7 +88,7 @@ The native menu points to `/app?telegram=1&lang=<locale>`. The settings button i
 The browser tests simulate Telegram window events and use loopback HTTPS. A real iPhone/iPad test remains necessary for the installed Telegram menu, Apple keyboard, native file/download UI and Safari selection. Browser-level 2FA and statement-save coverage uses the existing ULADIM suites.
 
 ```sh
-python -m unittest backend.tests.test_telegram_pilot -v
+python -m unittest backend.tests.test_telegram_pilot backend.tests.test_telegram_mini -v
 python -m tool.check_telegram_pilot_browser --engine chromium
 python -m tool.check_telegram_pilot_browser --engine webkit
 ```
@@ -117,10 +121,7 @@ and sign-in endpoints remain disabled until this preview setting is removed.
 
 The server requests only `openid`, verifies the signed provider subject,
 consumes one-use state with PKCE and nonce, and checks that the original Web
-session can still link an identity. ULADIM does not use names, addresses,
-nicknames, phone numbers or Mini App `initData` to look up accounts. The Mini App
-opens the ordinary browser sign-in or Security screen. A separate browser cookie
-jar may require signing in again.
+session can still link an identity. The browser OIDC flow identifies its user by the verified provider subject. The separate Mini App exchange verifies Telegram’s signed launch data and the existing chat link. An ordinary browser opened for account setup or Google-specific actions uses the website’s own sign-in session.
 
 Run `python3 -m unittest backend.tests.test_telegram_login -v` with synthetic
 provider responses. Complete a live provider check only after entering approved

@@ -64,7 +64,8 @@ class MiniScenarios(fixture.PilotFixture):
         self.assertEqual(self.api('telegram/alert-routes', credential=token)[0], 200)
         self.assertEqual(self.api('session', credential=token, HTTP_USER_AGENT='different')[0], 401)
         self.assertEqual(self.api('session', cookie='__Host-uladim_account=' + token)[0], 401)
-        self.assertEqual(self.api('control/access', {}, credential=token, csrf=result['csrf'])[0], 404)
+        for action in ('control/access', 'staff/enrollment', 'staff/confirm'):
+            self.assertEqual(self.api(action, {}, credential=token, csrf=result['csrf'])[0], 404)
         self.assertEqual(self.api('session', credential='x'*43, cookie=cookie)[0], 401)
         self.assertEqual(self.api('logout', {}, credential=token)[0], 403)
         with self.assertRaises(Failure):

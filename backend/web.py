@@ -306,7 +306,7 @@ class Web:
             token = authorization.removeprefix('Bearer ')
             require(not staff and authorization.startswith('Bearer ') and SESSION_TOKEN.fullmatch(token),
                     'unauthorized', 401)
-            require(action != 'control/access', 'not_found', 404)
+            require(action != 'control/access' and not action.startswith('staff/'), 'not_found', 404)
         else:
             token = self.token(env, staff)
         agent = env.get('HTTP_USER_AGENT', '')[:500]
