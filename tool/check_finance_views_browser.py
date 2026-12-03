@@ -137,6 +137,27 @@ def main():
                 expect(page.locator('.budget-metrics')).to_contain_text('1 000,00 RUB')
                 assert page.locator('.finance-analysis,.ledger,.finance-accounts').count()==0
                 checks.append('budget shows actual current-period spending, positive carry allowance and remainder from shared engine')
+
+                page.set_viewport_size({'width':390,'height':650})
+                page.goto(origin+'/app?view=money&section=budgets')
+                finance_tabs=page.locator('.finance-navigation')
+                budget_tab=finance_tabs.locator('[data-section="budgets"][aria-current="page"]')
+                expect(budget_tab).to_be_in_viewport(ratio=.99)
+                assert finance_tabs.evaluate('tabs=>tabs.scrollLeft')>0
+                assert page.evaluate('window.scrollY')==0
+                finance_tabs.evaluate('tabs=>tabs.scrollLeft=0')
+                page.evaluate("window.scrollTo({top:100,behavior:'instant'})")
+                before_refresh=page.evaluate('window.scrollY')
+                assert before_refresh>0
+                page.evaluate('()=>{backgroundDirty=true;flushBackground();}')
+                assert finance_tabs.evaluate('tabs=>tabs.scrollLeft')==0
+                assert page.evaluate('window.scrollY')==before_refresh
+                budget_tab.click()
+                expect(budget_tab).to_be_in_viewport(ratio=.99)
+                expect(page.locator('main h1')).to_be_focused()
+                page.wait_for_function('window.scrollY===0')
+                checks.append('mobile budget links reveal the selected tab without overriding manual scroll on refresh')
+
                 page.evaluate("state.financeFilters={};referenceNavigate('money')")
                 for width in [320,375,820,1440]:
                     page.set_viewport_size({'width':width,'height':950})

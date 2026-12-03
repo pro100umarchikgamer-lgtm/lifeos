@@ -297,6 +297,8 @@ def main():
                 expect(reminder_page.locator(selector)).to_be_visible()
                 if category=='finances':
                     expect(reminder_page.locator('.finance-budget-remaining strong').first).not_to_have_text('—')
+                    current=reminder_page.locator('.finance-navigation [data-section="budgets"][aria-current="page"]')
+                    expect(current).to_be_in_viewport(ratio=.99)
                 assert reminder_page.evaluate("nativeEvents.some(event => event.name==='web_app_ready')")
                 assert not reminder_page.evaluate("nativeEvents.some(event => event.name==='web_app_open_link')")
                 assert len(reminder_context.pages)==1

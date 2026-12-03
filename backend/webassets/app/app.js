@@ -890,7 +890,7 @@ function referenceNavigate(tab,section=''){
  if(tab!=='account'||section!=='recovery')state.recoveryCaseId='';
  state.referenceSection=section;state.tab=tab;
  state.settingsTab=tab==='account'?section:'';
- render();window.scrollTo(0,0);
+ render({revealFinanceTab:tab==='money'});window.scrollTo(0,0);
  const heading=root.querySelector('main h1');if(heading){heading.tabIndex=-1;heading.dataset.focusTarget='true';heading.focus({preventScroll:true});}
 }
 function shell(){
@@ -957,14 +957,19 @@ function unavailableInbox(){const noop=()=>{};return {clear:noop,refresh:noop,se
 
 for(const [locale,label]of Object.entries(globalThis.UladimI18n.copy("grp_3e9940c9fe02",{ru:'Уведомления',en:'Notifications','uz-Latn':'Bildirishnomalar','uz-Cyrl':'Билдиришномалар'})))WEB_COPY[locale].web_inbox=label;
 function title(m,label,add){const intro=E('div',undefined,'intro');const a=E('div');if(label==='today')a.append(E('div',new Date().toLocaleDateString(state.lang,{day:'numeric',month:'long',weekday:'long'}),'eyebrow'));a.append(E('h1',t(label)));intro.append(a);if(add)intro.append(addButton(t('add'),add));m.append(intro);}
-function render(){window.UladimFieldMenu?.close();writeWorkspaceRoute();clearPersonalLayoutMounts();redrawFinance=null;if(!state.session){login();return;}const view=[state.tab,state.settingsTab||'',state.referenceSection||''].join('/'),previous=root.querySelector('main')?.dataset.view;const m=shell();m.dataset.view=view;if(previous!==view)m.classList.add('view-enter');backgroundDirty=false;inboxCenter().stage();if(state.tab==='inbox'){inboxCenter().page(m);return;}if(state.tab==='account'){account(m);workspaceContextHelp(m);return;}if(!state.space){onboarding(m);return;}
- if(state.tab==='today')today(m);else if(state.tab==='tasks')listTasks(m);else if(state.tab==='calendar')calendar(m);else if(state.tab==='notes')listNotes(m);else if(state.tab==='money')finance(m);workspaceContextHelp(m);
+function render({revealFinanceTab=false}={}){window.UladimFieldMenu?.close();writeWorkspaceRoute();clearPersonalLayoutMounts();redrawFinance=null;if(!state.session){login();return;}
+ const view=[state.tab,state.settingsTab||'',state.referenceSection||''].join('/');
+ const previousMain=root.querySelector('main'),previous=previousMain?.dataset.view;
+ const financeScroll=state.tab==='money'&&previous===view&&!revealFinanceTab
+  ?previousMain.querySelector('.finance-navigation')?.scrollLeft:undefined;
+ const m=shell();m.dataset.view=view;if(previous!==view)m.classList.add('view-enter');backgroundDirty=false;inboxCenter().stage();if(state.tab==='inbox'){inboxCenter().page(m);return;}if(state.tab==='account'){account(m);workspaceContextHelp(m);return;}if(!state.space){onboarding(m);return;}
+ if(state.tab==='today')today(m);else if(state.tab==='tasks')listTasks(m);else if(state.tab==='calendar')calendar(m);else if(state.tab==='notes')listNotes(m);else if(state.tab==='money')finance(m,financeScroll);workspaceContextHelp(m);
 }
 function openTabSection(tab,selector){
  state.referenceSection=tab==='money'?({'#finance-ledger':'ledger','#finance-accounts':'accounts','#finance-budgets':'budgets','#finance-analysis':'analysis'}[selector]||''):'';
  state.tab=tab;
  if(tab!=='account')state.settingsTab='';
- render();
+ render({revealFinanceTab:tab==='money'});
  if(tab==='money'){
   window.scrollTo(0,0);
   const heading=root.querySelector('main h1');if(heading){heading.tabIndex=-1;heading.dataset.focusTarget='true';heading.focus({preventScroll:true});}
@@ -1958,7 +1963,7 @@ function drawExpenseCategories(canvas,currency,groups){
  const parts=moneyParts(sum,currency);ctx.fillStyle=style.getPropertyValue('--ux-ink')||style.getPropertyValue('--ink');ctx.font='600 '+(20*scale)+'px system-ui';ctx.fillText(parts.number,360,170,174);ctx.font=(12*scale)+'px system-ui';ctx.fillText(parts.currency,360,195,174);ctx.textAlign='left';
  canvas.setAttribute('aria-label',t('expense')+': '+money(sum,currency)+(groups.length?'; '+groups.map(group=>group.label+': '+money(group.amount,currency)).join('; '):''));
 }
-function finance(m){
+function finance(m,previousTabScroll){
  const epoch=privateEpoch,workspace=state.space;
  const copy=globalThis.UladimI18n.copy("grp_71cf0331da0c",{
   ru:{overview:'Обзор финансов',history:'Вся история',balance:'Баланс счетов',recent:'Последние операции',report:'Отчёт по счёту',back:'Все счета',open:'Открыть отчёт',separate:'Суммы показаны отдельно по валютам.',noAccount:'Счёт больше недоступен',period:'Период отчёта'},
@@ -1990,6 +1995,17 @@ function finance(m){
   sections.append(item);
  }
  m.append(sections);
+ if(previousTabScroll!==undefined){
+  sections.scrollLeft=previousTabScroll;
+ }else if(sections.scrollWidth>sections.clientWidth){
+  const activeTab=sections.querySelector('[aria-current="page"]');
+  if(activeTab){
+   const tab=activeTab.getBoundingClientRect();
+   const left=sections.getBoundingClientRect().left+sections.clientLeft,right=left+sections.clientWidth;
+   if(tab.left<left)sections.scrollLeft+=Math.floor(tab.left-left);
+   else if(tab.right>right)sections.scrollLeft+=Math.ceil(tab.right-right);
+  }
+ }
  if(view==='report'){
   const back=button(copy.back,()=>referenceNavigate('money','accounts'),'text-button finance-report-back');back.prepend(icon('back'));m.append(back);
   if(!reportAccount){m.append(emptyPanel('money',copy.noAccount));return;}
