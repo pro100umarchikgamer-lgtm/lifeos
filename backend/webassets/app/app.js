@@ -1365,7 +1365,8 @@ function today(m){
  append(agendaActions,button(t('web_calendar'),()=>{state.tab='calendar';render();},'text-button'),
   addButton(t('family_kind_event'),()=>editRecord('event')));
  agenda.append(agendaActions);
- details.prepend(agenda);
+ if(dayEvents.length)details.prepend(agenda);
+ else side.prepend(agenda);
 
  const latest=todayCard(referenceCopy(10),'money');latest.classList.add('today-transactions');
  for(const r of records('transaction').sort((a,b)=>b.data.date.localeCompare(a.data.date)||b.seq-a.seq).slice(0,4)){
@@ -1387,7 +1388,7 @@ function today(m){
  }
  if(!recent.length)notes.append(E('p',t('empty_notes'),'empty'));
  notes.append(button(t('family_kind_note'),()=>editRecord('note'),'text-button'));
- append(grid,notes,details);
+ side.append(notes);grid.append(details);
 
 }
 function taskRow(r){
