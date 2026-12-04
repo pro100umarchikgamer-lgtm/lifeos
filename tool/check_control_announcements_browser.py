@@ -7,7 +7,7 @@ import json, os, time, uuid
 from playwright.sync_api import sync_playwright, expect
 from tool.control_browser_fixture import control_fixture,admit_control,choose_control_section
 
-OUT=Path('web_evidence/inbox')
+OUT=Path(os.environ.get('ULADIM_CONTROL_ANNOUNCEMENT_EVIDENCE','web_evidence/inbox'))
 
 def main():
  OUT.mkdir(parents=True,exist_ok=True);writes=[];checks=[];drafts=[];permissions=['dashboard.read','users.read','applications.manage','staff.manage','support.read','audit.read','flags.manage','announcements.manage','users.recover'];self_id=str(uuid.uuid4());count={'value':12}
@@ -17,7 +17,9 @@ def main():
   def api(route):
    path=urlsplit(route.request.url).path.removeprefix('/control/api/');body=route.request.post_data_json if route.request.method=='POST' else None
    if body is not None:writes.append((path,body))
-   if path=='session':data={'csrf':'fixture-csrf','staff_id':'fixture-staff','user_id':self_id,'roles':['admin'],'permissions':permissions}
+   if path=='session':
+    time.sleep(0.25)
+    data={'csrf':'fixture-csrf','staff_id':'fixture-staff','user_id':self_id,'roles':['admin'],'permissions':permissions}
    elif path=='user':data={'user':{'id':actor['id'],'email':'web@example.test','verified':1,'disabled_until':0},'devices':[],'entitlements':{'tier':'Free','source':'free','valid_until':None,'grants':[],'holds':{}}}
    elif path=='user/recovery':data={'recovery_requested':True}
    elif path=='dashboard':data={'accounts':12,'support_pending':2}
@@ -29,8 +31,15 @@ def main():
     data=next(d for d in drafts if d['id']==body['id']);data.update(state='published',revision=2,recipient_count=count['value'] if data['audience']=='all' else len(data['user_ids']))
    else:data={}
    route.fulfill(json=data)
+  def delayed_workbench(route):
+   time.sleep(0.25)
+   route.continue_()
+  page.route('**/assets/control-workbench.js',delayed_workbench)
   page.route('**/control/api/**',api);page.goto(control+'/');expect(page.get_by_role('heading',name='Обзор сервиса',exact=True)).to_be_visible()
-  nav=page.locator('.tabs select');assert nav.locator('option').count()==9;choose_control_section(page,'announcements');expect(page.get_by_role('heading',name='Уведомления',exact=True)).to_be_visible();page.get_by_role('button',name='Новое сообщение',exact=True).click()
+  nav=page.locator('.tabs select')
+  expect(nav.locator('option[value=announcements]')).to_be_attached()
+  expect(nav.locator('option')).to_have_count(9)
+  choose_control_section(page,'announcements');expect(page.get_by_role('heading',name='Уведомления',exact=True)).to_be_visible();page.get_by_role('button',name='Новое сообщение',exact=True).click()
   expect(page.get_by_label('Только мне — проверка',exact=True)).to_be_checked();expect(page.get_by_label('В центре уведомлений',exact=True)).to_be_checked();checks.append('capability_navigation_preserves_existing_sections_and_defaults_self')
   page.get_by_label('Заголовок',exact=True).fill('Обновления ULADIM');page.get_by_label('Текст сообщения',exact=True).fill('Уведомления и напоминания теперь в одном месте.\nЛичные записи остаются вашими.');page.get_by_label('Причина для журнала аудита',exact=True).fill('Проверка сообщения для собственного аккаунта')
   page.get_by_label('Баннер при входе',exact=True).check();expect(page.locator('.control-announcement-preview')).to_have_attribute('data-format','banner');page.screenshot(path=str(OUT/'control-preview-banner.png'),full_page=True)
@@ -43,6 +52,6 @@ def main():
   choose_control_section(page,'announcements');page.get_by_role('button',name='Новое сообщение',exact=True).click();page.get_by_label('Заголовок',exact=True).fill('<img src=x onerror=alert(1)>');assert page.locator('.control-announcement-preview img').count()==0;checks.append('plain_text_preview_never_injects_html');page.get_by_label('Заголовок',exact=True).fill('Новости ULADIM');page.get_by_label('Текст сообщения',exact=True).fill('Проверяйте сообщения и напоминания в удобное время.')
   for width in [390,834,1440]:
    page.set_viewport_size({'width':width,'height':1000});page.screenshot(path=str(OUT/f'control-composer-{width}.png'),full_page=True);assert page.evaluate('document.documentElement.scrollWidth<=innerWidth')
-  checks.append('responsive_control_composer_without_overflow');page.evaluate("id=>staffUser(id)",actor['id']);page.get_by_role('button',name='Отправить письмо восстановления',exact=True).click();expect(page.locator('main')).to_contain_text('защита MFA сохраняется');page.get_by_label('Причина для журнала аудита',exact=True).fill('Обращение владельца аккаунта');page.get_by_role('button',name='Отправить письмо',exact=True).click();expect(page.get_by_role('heading',name='Письмо восстановления запрошено',exact=True)).to_be_visible();assert any(path=='user/recovery' and body['user_id']==actor['id'] for path,body in writes);checks.append('staff_recovery_requires_reason_and_owner_completes_email_flow');choose_control_section(page,'dashboard');expect(page.get_by_role('heading',name='Обзор сервиса',exact=True)).to_be_visible();expect(page.get_by_role('button',name='Раздел Control',exact=True)).to_have_count(1);checks.append('return_to_control_overview_keeps_one_navigation');permissions.remove('announcements.manage');page.reload();expect(page.get_by_role('heading',name='Обзор сервиса',exact=True)).to_be_visible();assert page.locator('.tabs select option[value=announcements]').count()==0;expect(page.locator('.control-overview-links').get_by_role('button',name='Уведомления',exact=False)).to_have_count(0);checks.append('notification_management_hidden_without_server_permission');assert not errors,errors;context.close();browser.close()
+  checks.append('responsive_control_composer_without_overflow');page.evaluate("id=>staffUser(id)",actor['id']);page.get_by_role('button',name='Отправить письмо восстановления',exact=True).click();expect(page.locator('main')).to_contain_text('защита MFA сохраняется');page.get_by_label('Причина для журнала аудита',exact=True).fill('Обращение владельца аккаунта');page.get_by_role('button',name='Отправить письмо',exact=True).click();expect(page.get_by_role('heading',name='Письмо восстановления запрошено',exact=True)).to_be_visible();assert any(path=='user/recovery' and body['user_id']==actor['id'] for path,body in writes);checks.append('staff_recovery_requires_reason_and_owner_completes_email_flow');choose_control_section(page,'dashboard');expect(page.get_by_role('heading',name='Обзор сервиса',exact=True)).to_be_visible();expect(page.get_by_role('button',name='Раздел Control',exact=True)).to_have_count(1);checks.append('return_to_control_overview_keeps_one_navigation');permissions.remove('announcements.manage');page.reload();expect(page.get_by_role('heading',name='Обзор сервиса',exact=True)).to_be_visible();expect(nav.locator('option[value=dashboard]')).to_be_attached();expect(nav.locator('option[value=announcements]')).to_have_count(0);expect(page.locator('.control-overview-links').get_by_role('button',name='Уведомления',exact=False)).to_have_count(0);checks.append('notification_management_hidden_without_server_permission');assert not errors,errors;context.close();browser.close()
  summary={'checks':checks,'transport':'Real disposable owner browser admission and WSGI assets; synthetic staff API. No authenticated staff session or real recipients.'};(OUT/'control-checks.json').write_text(json.dumps(summary,ensure_ascii=False,indent=2)+'\n');print(json.dumps(summary,ensure_ascii=False))
 if __name__=='__main__':main()
