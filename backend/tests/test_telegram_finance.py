@@ -129,6 +129,56 @@ class FinanceScenarios:
                 self.assertEqual(self.pilot.process(self.update(number,text)).kind,'finance_format')
         self.assertEqual(self.entries(),[])
 
+    def assert_negated_card_needs_payment_and_confirmation(self, wording):
+        card = self.put_account('Fixture default card')
+        wallet = self.put_account('Fixture cash wallet')
+        self.link()
+        self.pilot.finance.settings(self.authorized_actor(self.owner), {
+            'enabled': True, 'mode': 'quick', 'automatic': True, 'default_account': card,
+            'payment_accounts': {card: 'card', wallet: 'cash'},
+        })
+
+        def default_account():
+            snapshot = self.request(self.owner, 'sync', query='workspace=' + self.personal)[1]['records']
+            return next(record for record in snapshot if record['id'] == card)
+
+        before = default_account()
+        update = self.update(2, '−350 RUB ' + wording)
+        payment = self.pilot.process(update)
+        automatic_entries = self.entries()
+        observed = (payment.kind, len(automatic_entries),
+                    sum(entry['data']['account_id'] == card for entry in automatic_entries))
+        self.assertEqual(observed, ('finance_draft', 0, 0), 'Reply, operation count, default card writes')
+        self.assertEqual(set(dict(payment.buttons)), {'Наличные', 'Карта', 'Отменить'})
+
+        choose_cash = self.callback(3, dict(payment.buttons)['Наличные'])
+        accounts = self.pilot.process(choose_cash)
+        self.assertEqual(set(dict(accounts.buttons)), {'Fixture cash wallet', 'Отменить'})
+        choose_wallet = self.callback(4, dict(accounts.buttons)['Fixture cash wallet'])
+        preview = self.pilot.process(choose_wallet)
+        self.assertIn('Расход · 350,00 RUB', preview.description)
+        self.assertIn('Fixture cash wallet', preview.description)
+        self.assertEqual(self.entries(), [])
+
+        save = self.callback(5, dict(preview.buttons)['Сохранить'])
+        self.assertEqual(self.pilot.process(save).kind, 'finance_saved')
+        self.assertEqual(self.pilot.process(update).kind, 'finance_expired')
+        self.assertEqual(self.pilot.process(save).kind, 'finance_saved')
+        entry, = self.entries()
+        data = entry['data']
+        self.assertEqual((data['kind'], data['currency'], data['amount_minor'], data['account_id']),
+                         ('expense', 'RUB', 35000, wallet))
+        self.assertEqual(default_account(), before)
+
+    def test_quick_auto_waits_when_bank_card_is_negated(self):
+        self.assert_negated_card_needs_payment_and_confirmation('не банковской картой')
+
+    def test_quick_auto_waits_when_credit_card_is_negated(self):
+        self.assert_negated_card_needs_payment_and_confirmation('не кредитной картой')
+
+    def test_quick_auto_waits_when_without_credit_card_is_explicit(self):
+        self.assert_negated_card_needs_payment_and_confirmation('without a credit card')
+
     def test_help_and_task_recovery_follow_current_finance_setting(self):
         account=self.put_account('Fixture wallet')
         self.link()

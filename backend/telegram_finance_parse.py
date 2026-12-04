@@ -60,14 +60,17 @@ def _words(alternatives: str) -> re.Pattern[str]:
 
 _CASH_PAYMENT = (r'наличными|наличн(?:ые|ых)|наличк(?:а|ой|у)|(?:(?:in|with)\s+)?cash|'
                  r'naqd(?:ga|\s+pul(?:ga)?)?|нақд(?:га|\s+пул(?:га)?)?')
-_CARD_PAYMENT = (r'картой|картою|карточкой|(?:на|по|с)\s+(?:банковск(?:ую|ой)\s+)?карт(?:у|е|ы)|'
-                 r'(?:by|with|on|to|from|via)\s+(?:(?:a|the|my|your)\s+)?(?:(?:debit|credit)\s+)?card|'
+_RU_CARD_KIND = r'(?:банковской|дебетовой|кредитной)'
+_EN_CARD = r'(?:(?:a|the|my|your)\s+)?(?:(?:debit|credit)\s+)?card'
+_CARD_PAYMENT = (rf'(?:{_RU_CARD_KIND}\s+)?(?:картой|картою|карточкой)|'
+                 rf'(?:на|по|с)\s+(?:банковск(?:ую|ой)\s+)?карт(?:у|е|ы)|'
+                 rf'(?:by|with|on|to|from|via)\s+{_EN_CARD}|'
                  r'karta(?:da|dan|ga|\s+(?:orqali|bilan))|kartam(?:ga|dan|da)|'
                  r'карта(?:да|дан|га|\s+(?:орқали|билан))|картам(?:га|дан|да)')
 _PAYMENT_HINT = _words(
     rf'(?P<negative>(?:не|not|no|without)\s+(?:{_CASH_PAYMENT}|{_CARD_PAYMENT})|'
     rf'(?:{_CASH_PAYMENT}|{_CARD_PAYMENT})\s+(?:emas|эмас)|'
-    rf'без\s+(?:наличных|(?:банковской\s+)?карты)|(?:not|no|without)\s+(?:a\s+)?card)|'
+    rf'без\s+(?:наличных|(?:{_RU_CARD_KIND}\s+)?карты)|(?:not|no|without)\s+{_EN_CARD})|'
     rf'(?P<cash>{_CASH_PAYMENT})|(?P<card>{_CARD_PAYMENT})'
 )
 
