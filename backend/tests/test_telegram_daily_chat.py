@@ -1,5 +1,6 @@
 """Daily commands use personal records and honor the current chat grant."""
 import datetime as dt
+from unittest.mock import patch
 from unittest import TestCase, skipUnless
 from uuid import uuid4
 
@@ -9,22 +10,33 @@ from backend.telegram_worker import Poller, TransportError
 
 
 class RetryTransport:
-    def __init__(self, update):
+    def __init__(self, update, failure='rate_limited', *, accepted_before_failure=False):
         self.update = update
         self.sent = []
-        self.fail_next_send = True
+        self.offsets = []
+        self.attempts = 0
+        self.failure = failure
+        self.accepted_before_failure = accepted_before_failure
 
     def call(self, method, body):
         if method == 'getMe':
             return {'id': fixture.BOT_ID, 'username': fixture.BOT, 'is_bot': True}
         if method == 'getUpdates':
+            self.offsets.append(body.get('offset'))
             return [self.update] if body.get('offset', 0) <= self.update['update_id'] else []
         if method != 'sendMessage':
             raise AssertionError(method)
-        if self.fail_next_send:
-            self.fail_next_send = False
-            raise TransportError('provider_unavailable')
+        self.attempts += 1
+        if self.failure:
+            failure, self.failure = self.failure, None
+            if self.accepted_before_failure:
+                self.sent.append(body['text'])
+            raise TransportError(failure)
         self.sent.append(body['text'])
+
+
+class ProcessInterrupted(BaseException):
+    pass
 
 
 class ChatScenarios(fixture.PilotFixture):
@@ -45,7 +57,7 @@ class ChatScenarios(fixture.PilotFixture):
 
     def render(self, reply):
         sent = []
-        self.pilot.chat.send_panel(reply, sent.append)
+        self.pilot.chat.send_reply(reply, sent.append)
         self.assertEqual(len(sent), 1)
         return sent[0]
 
@@ -56,10 +68,10 @@ class ChatScenarios(fixture.PilotFixture):
                         'from': {'id': self.pilot.bot_id, 'is_bot': True}},
         }}
 
-    def fail_once(self, update):
-        transport = RetryTransport(update)
+    def fail_once(self, update, category='rate_limited'):
+        transport = RetryTransport(update, category)
         worker = Poller(transport, self.pilot, lambda: None)
-        with self.assertRaisesRegex(TransportError, 'provider_unavailable'):
+        with self.assertRaisesRegex(TransportError, category):
             worker.step()
         self.assertIsNone(worker.offset)
         self.assertEqual(transport.sent, [])
@@ -68,18 +80,99 @@ class ChatScenarios(fixture.PilotFixture):
     def retry_after_restart(self, transport):
         worker = Poller(transport, TelegramPilot(self.backend, self.settings), lambda: None)
         worker.step()
-        self.assertEqual(worker.offset, transport.update['update_id'] + 1)
+        expected_offset = transport.update['update_id'] + 1
+        self.assertEqual(worker.offset, expected_offset)
+        attempts = transport.attempts
         worker.step()
+        self.assertEqual(transport.offsets[-2:], [None, expected_offset])
+        self.assertIsNone(worker.offset)
+        self.assertEqual(transport.attempts, attempts)
+
+    def test_success_or_unknown_result_is_not_resent_on_restart(self):
+        self.link()
+        self.set_access(finance_read=True)
+        cases = ((None, False, 1), ('network_or_protocol', True, 1), ('network_or_protocol', False, 0))
+        for index, (failure, accepted, expected) in enumerate(cases):
+            note = f'Синтетическая заметка {index}'
+            for row, command in enumerate(('/note ' + note, '/tasks', '/balance')):
+                with self.subTest(failure=failure, accepted=accepted, command=command):
+                    transport = RetryTransport(self.update(2 + index * 3 + row, command), failure,
+                                               accepted_before_failure=accepted)
+                    worker = Poller(transport, self.pilot, lambda: None)
+                    if failure:
+                        with self.assertRaisesRegex(TransportError, failure):
+                            worker.step()
+                        self.assertIsNone(worker.offset)
+                    else:
+                        worker.step()
+                        self.assertEqual(transport.offsets, [None])
+                    self.retry_after_restart(transport)
+                    self.assertEqual((transport.attempts, len(transport.sent)), (1, expected))
+            notes = [r['data']['body'] for r in self.backend.pull(self.owner, self.personal, 0)['records']
+                     if r['kind'] == 'note']
+            self.assertEqual(notes.count(note), 1)
+
+    def test_permissions_checked_again_after_processing_before_provider_send(self):
+        self.link()
+        self.set_access(finance_read=True)
+        for scenario, rebind in enumerate((False, True)):
+            for index, command in enumerate(('/tasks', '/balance', '/note Синтетический черновик')):
+                with self.subTest(command=command, rebind=rebind):
+                    number = 2 + scenario * 10 + index
+                    transport = self.fail_once(self.update(number, command))
+                    restarted = TelegramPilot(self.backend, self.settings)
+                    worker = Poller(transport, restarted, lambda: None)
+                    original_send = worker._send
+
+                    def change_access_then_send(reply):
+                        if rebind:
+                            self.assertEqual(self.request(self.owner, 'telegram/disconnect', 'POST')[0], 200)
+                            self.link(number=100 + number)
+                            self.set_access(finance_read=True)
+                        else:
+                            self.assertEqual(self.set_access(planning=False, finance_read=False)[0], 200)
+                        original_send(reply)
+
+                    with patch.object(worker, '_send', change_access_then_send):
+                        worker.step()
+                    worker.step()
+                    self.assertEqual(transport.offsets[-1], number + 1)
+                    self.assertEqual((transport.attempts, transport.sent), (1, []))
+                    self.set_access(finance_read=True)
+
+    def test_process_interrupted_after_provider_accepts_before_local_success(self):
+        self.link()
+        self.set_access(finance_read=True)
+        for number, command in enumerate(('/note Записать один раз', '/tasks', '/balance'), 2):
+            with self.subTest(command=command):
+                transport = RetryTransport(self.update(number, command), None)
+                worker = Poller(transport, self.pilot, lambda: None)
+                send = worker._send_message
+
+                def interrupt_after_acceptance(reply):
+                    send(reply)
+                    raise ProcessInterrupted()
+
+                with patch.object(worker, '_send_message', interrupt_after_acceptance):
+                    with self.assertRaises(ProcessInterrupted):
+                        worker.step()
+                self.assertIsNone(worker.offset)
+                self.retry_after_restart(transport)
+                self.assertEqual((transport.attempts, len(transport.sent)), (1, 1))
+        notes = [r['data']['body'] for r in self.backend.pull(self.owner, self.personal, 0)['records']
+                 if r['kind'] == 'note']
+        self.assertEqual(notes, ['Записать один раз'])
 
     def test_note_reply_reaches_chat_after_worker_restart_without_another_write(self):
         self.link()
         self.set_access()
-        transport = self.fail_once(self.update(2, '/note Синтетический план'))
-        self.retry_after_restart(transport)
+        for number, failure in enumerate(('rate_limited', 'not_sent'), 2):
+            transport = self.fail_once(self.update(number, f'/note Синтетический план {number}'), failure)
+            self.retry_after_restart(transport)
+            self.assertEqual(transport.sent, ['Заметка сохранена в личном пространстве.'])
         notes = [r['data']['body'] for r in self.backend.pull(self.owner, self.personal, 0)['records']
                  if r['kind'] == 'note']
-        self.assertEqual(notes, ['Синтетический план'])
-        self.assertEqual(transport.sent, ['Заметка сохранена в личном пространстве.'])
+        self.assertCountEqual(notes, ['Синтетический план 2', 'Синтетический план 3'])
 
     def test_tasks_and_balance_retry_only_for_the_original_live_grant_and_link(self):
         self.link()
@@ -150,11 +243,11 @@ class ChatScenarios(fixture.PilotFixture):
         token = self.render(deferred).buttons[0][1]
         self.set_access(planning=False, finance_read=True)
         sent = []
-        self.pilot.chat.send_panel(deferred, sent.append)
+        self.pilot.chat.send_reply(deferred, sent.append)
         self.assertEqual(sent, [])
         self.assertIn('устарела', self.pilot.process(self.callback(4, token)).description)
         self.set_access(planning=True, finance_read=True)
-        self.pilot.chat.send_panel(deferred, sent.append)
+        self.pilot.chat.send_reply(deferred, sent.append)
         self.assertEqual(sent, [])
         self.assertIn('устарела', self.pilot.process(self.callback(5, token)).description)
         post_consent = self.message(6, '/tasks')
@@ -162,7 +255,7 @@ class ChatScenarios(fixture.PilotFixture):
         self.now += 601
         self.assertIn('устарела', self.pilot.process(self.callback(7, token)).description)
         self.assertEqual(self.message(8, '/disconnect').kind, 'disconnected')
-        self.pilot.chat.send_panel(post_consent, sent.append)
+        self.pilot.chat.send_reply(post_consent, sent.append)
         self.assertEqual(sent, [])
         self.link(number=9)
         self.assertEqual(self.request(self.owner, 'telegram/chat-access')[1],

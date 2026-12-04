@@ -108,7 +108,8 @@ class Reply:
     help_connected: bool = False
     callback_message_id: int = 0
     destination: str | None = None
-    chat_panel: tuple | None = None
+    chat_panel: bool = False
+    chat_delivery: tuple | None = None
 
 
 class TelegramPilot:

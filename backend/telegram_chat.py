@@ -139,14 +139,16 @@ class TelegramChat:
         return self.pilot._mac('daily-chat-reply', update_digest, command, *access).hex()
 
     def _remember_reply(self, db, update_digest, command, access, sender, locale, section, outcome):
+        digest = self._receipt_digest(update_digest, command, access)
         db.execute('INSERT INTO telegram_pilot_receipts VALUES(?,?,?)',
-                   (self._receipt_digest(update_digest, command, access), outcome, locale))
-        return self._make_reply(sender, locale, section, access, outcome)
+                   (digest, outcome, locale))
+        return self._make_reply(sender, locale, section, access, digest, outcome)
 
-    def _make_reply(self, sender, locale, section, access, outcome):
+    def _make_reply(self, sender, locale, section, access, digest, outcome):
+        delivery = (digest, access)
         if outcome == 'panel':
-            return Reply(sender, 'chat_action', locale, destination=section, chat_panel=access)
-        return self.reply(sender, locale, outcome, section)
+            return Reply(sender, 'chat_action', locale, destination=section, chat_panel=True, chat_delivery=delivery)
+        return replace(self.reply(sender, locale, outcome, section), chat_delivery=delivery)
 
     def replay(self, db, message, update_digest):
         command = message.text.split(maxsplit=1)[0] if message.text.strip() else ''
@@ -165,11 +167,12 @@ class TelegramChat:
         if workspace is None:
             return None
         access = (uid, link['device_id'], workspace, scope, grant[scope])
+        digest = self._receipt_digest(update_digest, command, access)
         receipt = db.execute('SELECT reply,locale FROM telegram_pilot_receipts WHERE digest=?',
-                             (self._receipt_digest(update_digest, command, access),)).fetchone()
+                             (digest,)).fetchone()
         if not receipt:
             return None
-        return self._make_reply(message.sender, receipt['locale'], section, access, receipt['reply'])
+        return self._make_reply(message.sender, receipt['locale'], section, access, digest, receipt['reply'])
 
     def command(self, db, link, message, command, argument, receipt_digest):
         sender, locale, uid = message.sender, link['locale'], link['user_id']
@@ -206,10 +209,23 @@ class TelegramChat:
         return self._remember_reply(db, receipt_digest, command, access, sender, locale, section,
                                     'note' if accepted else 'save_failed')
 
-    def send_panel(self, reply, send):
-        uid, device, workspace, scope, key = reply.chat_panel
-        # Serialize disclosure with /disconnect, opt-out and account erasure.
+    def send_reply(self, reply, send):
+        from .telegram_worker import TransportError
+
+        receipt, (uid, device, workspace, scope, key) = reply.chat_delivery
+        delivery = self.pilot._mac('daily-chat-delivery', receipt).hex()
+        error = None
         with self.backend.delivery_transaction(uid) as db:
+            claim = db.execute('INSERT INTO telegram_pilot_receipts VALUES(?,?,?) ON CONFLICT(digest) DO NOTHING',
+                               (delivery, 'sending', reply.locale))
+            if not claim.rowcount:
+                return
+            # Reserve before I/O. Keep the reservation after an unknown outcome
+            # so an update replay cannot send a second possibly delivered reply.
+            db.commit()
+            self.backend.begin_delivery_snapshot(db)
+            # Recheck inside the current privacy transaction, including on a
+            # retry and after SQLite released its write lock at the commit.
             link = self.pilot._link_for_sender(db, reply.chat_id)
             if not link or (link['user_id'], link['device_id']) != (uid, device):
                 return
@@ -222,10 +238,22 @@ class TelegramChat:
                 self.backend._workspace(db, {'id': uid, 'verified': 1}, workspace)
             except Failure:
                 return
-            lines, buttons = self._panel(db, uid, workspace, key, reply)
-            copy = COPY[reply.locale]
-            description = '\n'.join((copy[reply.destination], '', *(lines or [copy['empty']])))
-            send(replace(reply, description=description, buttons=buttons, chat_panel=None))
+            if reply.chat_panel:
+                lines, buttons = self._panel(db, uid, workspace, key, reply)
+                copy = COPY[reply.locale]
+                description = '\n'.join((copy[reply.destination], '', *(lines or [copy['empty']])))
+                reply = replace(reply, description=description, buttons=buttons)
+            try:
+                accepted = send(reply)
+            except TransportError as failure:
+                if failure.category in ('rate_limited', 'rate_limit_pause', 'not_sent'):
+                    db.execute('DELETE FROM telegram_pilot_receipts WHERE digest=?', (delivery,))
+                error = failure
+            else:
+                outcome = 'rejected' if accepted is False else 'sent'
+                db.execute('UPDATE telegram_pilot_receipts SET reply=? WHERE digest=?', (outcome, delivery))
+        if error is not None:
+            raise error
 
     @staticmethod
     def _tasks(db, uid, workspace):

@@ -186,6 +186,15 @@ private personal space. Telegram retains chat messages already delivered.
 Revoking access blocks new reads and completion buttons. Unlinking the chat
 clears both permissions. Remove any previously delivered messages in Telegram.
 
+For replies to these commands, the worker saves a reservation before calling
+Telegram and rechecks the current link, workspace and consent before sending.
+A confirmed rate limit or refused connection can retry. After a timeout or
+other unknown result, the worker keeps the reservation and acknowledges the
+update on replay without sending again. A crash after reservation can leave
+the chat without an answer. This avoids a duplicate if Telegram had accepted
+the message just before the crash. The note stays saved. Send a new read
+command to see current records if a reply is missing.
+
 `/event`, `/family`, `/import`, `/export`, `/profile`, `/devices`, `/theme`
 and `/settings` open the corresponding section of the signed Mini App. Event
 creation, shared tasks, family changes and editing financial entries use the

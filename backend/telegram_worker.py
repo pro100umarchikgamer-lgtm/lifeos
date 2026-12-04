@@ -7,7 +7,7 @@ import os
 import re
 import stat
 import time
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
@@ -228,6 +228,11 @@ class TelegramAPI:
                         except (ValueError, OSError, HTTPException, TransportError, RecursionError):
                             pass
                 self._check(method, error.code, payload)
+        except (ConnectionRefusedError, URLError) as error:
+            reason = error.reason if isinstance(error, URLError) else error
+            if method == 'sendMessage' and isinstance(reason, ConnectionRefusedError):
+                raise TransportError('not_sent') from None
+            raise TransportError('network_or_protocol') from None
         except (OSError, HTTPException, ValueError, RecursionError):
             raise TransportError('network_or_protocol') from None
         if payload.get('ok') is not True or 'result' not in payload:
@@ -305,8 +310,8 @@ class Poller:
         self.api.call('sendMessage', body)
 
     def _send(self, reply):
-        if reply.chat_panel:
-            self.pilot.chat.send_panel(reply, self._send_message)
+        if reply.chat_delivery:
+            self.pilot.chat.send_reply(reply, self._send_message)
             return
         if reply.kind == 'finance_draft':
             self.pilot.send_finance_preview(reply, self._send_message)
@@ -378,7 +383,7 @@ class Poller:
                 raise
             # The task receipt is durable even if the chat blocks the reply.
             log.warning('telegram_reply_unavailable')
-            return
+            return False
         if reply.kind == 'code' or reply.help_connected:
             try:
                 self.api.call('setChatMenuButton', {'chat_id': reply.chat_id,
@@ -387,6 +392,7 @@ class Poller:
                 if error.category != 'reply_unavailable':
                     raise
                 log.warning('telegram_menu_unavailable')
+        return True
 
     def run(self):
         failures = 0

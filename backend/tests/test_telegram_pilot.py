@@ -12,7 +12,7 @@ from threading import Event
 from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
-from urllib.error import HTTPError
+from urllib.error import HTTPError, URLError
 from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 
@@ -579,6 +579,18 @@ class TelegramPostgresTests(PilotScenarios,unittest.TestCase):
 
 class TelegramTransportTests(unittest.TestCase):
     fake_token='123456789:'+'a'*35
+
+    def test_send_transport_distinguishes_refused_connection_from_unknown_timeout(self):
+        class Opener:
+            def __init__(self, reason):
+                self.reason = reason
+
+            def open(self, request, timeout):
+                raise URLError(self.reason)
+
+        for reason, expected in ((ConnectionRefusedError(), 'not_sent'), (TimeoutError(), 'network_or_protocol')):
+            with self.subTest(expected=expected), self.assertRaisesRegex(TransportError, expected):
+                TelegramAPI(self.fake_token, Opener(reason)).call('sendMessage', {})
 
     def test_provider_errors_retries_and_bounds_never_expose_provider_details(self):
         class Opener:
