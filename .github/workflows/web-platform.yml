@@ -148,6 +148,8 @@ jobs:
           ULADIM_PUBLISHING_EVIDENCE=web_evidence/control-publishing python -m tool.check_control_publishing_browser
           python -m tool.check_pwa_install_browser --built-styles
           python -m tool.check_web_feedback_browser --built-styles --output web_evidence/web-feedback
+          python -m tool.check_transfer_support_browser
+          python -m tool.check_transfer_support_browser --engine webkit
       - name: November recorded feedback and private referrals
         run: |
           python -m tool.check_shared_editor_browser --output web_evidence/shared-editor

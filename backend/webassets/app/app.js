@@ -1690,6 +1690,10 @@ function budgetEditorStart(period,at=localDate()){
  else if(period==='week')date.setUTCDate(date.getUTCDate()-(date.getUTCDay()+6)%7);
  return date.toISOString().slice(0,10);
 }
+function addAccountButton(open){
+ const labels={ru:'Добавить счёт',en:'Add account','uz-Latn':'Hisob qo‘shish','uz-Cyrl':'Ҳисоб қўшиш'};
+ return addButton(labels[state.lang]||t('family_kind_account'),open);
+}
 function editRecord(kind,r=null,{eventDay=localDate(),onSaved,accountId}={}){
  if(r?.deleted)return;
  if(kind==='transfer'&&r&&[r.data.from_id,r.data.to_id].some(id=>!records('account').some(a=>a.id===id))){
@@ -1700,6 +1704,16 @@ function editRecord(kind,r=null,{eventDay=localDate(),onSaved,accountId}={}){
     const reference=accountReference(id);values.append(E('dt',label+' · '+(reference?.name||erasedFinanceCopy()[0])),reference?moneyElement(amount,reference.currency,'','', 'dd'):E('dd','—'));
    }
    values.append(E('dt',t('family_date')),E('dd',displayDate(r.data.date)));container.append(values);
+  });return;
+ }
+ if(kind==='transfer'&&!r&&records('account').length<2){
+  dialog(t('family_kind_transfer'),container=>{
+   container.classList.add('transfer-prerequisite');
+   const add=addAccountButton(()=>{
+    container.close();
+    editRecord('account',null,{onSaved:()=>editRecord('transfer',null,{onSaved})});
+   });
+   append(container,E('p',t('web_transfer_accounts')),add);
   });return;
  }
  const workspace=state.space,epoch=privateEpoch,taskKey=kind==='task'&&!r?taskActionKey('create'):'';
@@ -1713,7 +1727,7 @@ function editRecord(kind,r=null,{eventDay=localDate(),onSaved,accountId}={}){
  let operation=draft?.operation||pendingTask?.operation||null,accepted=Boolean(draft?.accepted||pendingTask?.accepted);
  const fields={};
  let taskSchedule=null,taskScheduleMeta=null,taskScheduleDirty=false,taskScheduleRequest=null,guard;
- let taskSchedulePanel,taskScheduleMount,taskScheduleStatus,taskScheduleReload,taskScheduleState='loading';
+ let taskSchedulePanel,taskScheduleMount,taskScheduleStatus,taskScheduleReload,taskScheduleState='loading',transferMessage;
  const taskSchedules=window.UladimTaskReminders;
  const taskScheduleCopy=taskSchedules?.copy(state.lang);
  const draftRevision=draft?.revision??r?.revision??0;
@@ -1911,7 +1925,21 @@ function editRecord(kind,r=null,{eventDay=localDate(),onSaved,accountId}={}){
    fields.start.addEventListener('input',showPeriod);fields.end.addEventListener('input',showPeriod);
    append(f,dates,summary,options);showPeriod();
   }
-  if(kind==='transfer'){if(records('account').length<2)f.append(E('p',t('web_transfer_accounts'),'error'));const accounts=records('account').map(a=>[a.id,a.data.name+' · '+a.data.currency]);fields.from=select(f,'from',t('family_from'),accounts,data.from_id||accounts[0]?.[0]);fields.to=select(f,'to',t('family_to'),accounts,data.to_id||accounts[1]?.[0]);fields.received=input(f,'received',t('received_amount'),'text',r?decimalInput(data.received_minor||0,records('account').find(a=>a.id===data.to_id)?.data.currency||'RUB'):'');fields.received.placeholder=decimalInput(0,records('account').find(a=>a.id===fields.to.value)?.data.currency||'RUB');fields.to.addEventListener('change',()=>{fields.received.placeholder=decimalInput(0,records('account').find(a=>a.id===fields.to.value)?.data.currency||'RUB');});fields.from.addEventListener('change',()=>{fields.amount.placeholder=decimalInput(0,records('account').find(a=>a.id===fields.from.value)?.data.currency||'RUB');});fields.date=input(f,'date',t('family_date'),'date',data.date||localDate());}
+  if(kind==='transfer'){
+   const accounts=records('account');
+   const currency=id=>accounts.find(account=>account.id===id)?.data.currency||'RUB';
+   const choices=accounts.map(a=>[a.id,a.data.name+' · '+a.data.currency]);
+   fields.from=select(f,'from',t('family_from'),choices,data.from_id||accounts[0]?.id);
+   fields.to=select(f,'to',t('family_to'),choices,data.to_id||accounts[1]?.id);
+   fields.received=input(f,'received',t('received_amount'),'text',r?decimalInput(data.received_minor||0,currency(data.to_id)):'');
+   fields.received.placeholder=decimalInput(0,currency(fields.to.value));
+   fields.to.addEventListener('change',()=>{fields.received.placeholder=decimalInput(0,currency(fields.to.value));});
+   fields.from.addEventListener('change',()=>{fields.amount.placeholder=decimalInput(0,currency(fields.from.value));});
+   fields.date=input(f,'date',t('family_date'),'date',data.date||localDate());
+   transferMessage=E('p',undefined,'small transfer-account-status');
+   transferMessage.setAttribute('role','status');
+   (fields.to.choiceField||fields.to).after(transferMessage);
+  }
   let accessOptions=kind==='event'?f.querySelector('.event-options'):kind==='budget'?f.querySelector('.budget-options'):null;
   if(!accessOptions){accessOptions=E('details',undefined,'record-options');accessOptions.append(E('summary',t('family_visibility')));f.append(accessOptions);}
   fields.visibility=select(accessOptions,'visibility',t('family_visibility'),[['private',visibilityCaption('private')],['shared',visibilityCaption('shared')]],r?.visibility||(currentSpace()?.role==='child'?'shared':'private'));
@@ -1930,6 +1958,7 @@ function editRecord(kind,r=null,{eventDay=localDate(),onSaved,accountId}={}){
   if(disabled)f.disabled=true;return fields;
  },async v=>{
   if(workspace!==state.space||epoch!==privateEpoch)throw {code:'view_changed'};
+  if(kind==='transfer'&&!operation&&(!v.from.value||!v.to.value||v.from.value===v.to.value))throw {displayMessage:t('web_transfer_accounts')};
   if(kind==='task'&&taskScheduleState!=='ready')throw {code:'service_unavailable',displayMessage:taskScheduleCopy?.loadFailed||t('web_server_error')};
   if(kind==='task'&&taskScheduleDirty)taskSchedule.value();
   if(!operation){let data={...r?.data};
@@ -1999,6 +2028,16 @@ function editRecord(kind,r=null,{eventDay=localDate(),onSaved,accountId}={}){
  editor.addEventListener('pendingchange',lockActions);lockActions();if(remove)more.append(remove);editor.append(more);}
  const scrolling=E('div',undefined,'editor-fields'),fieldset=editor.querySelector('fieldset');fieldset.replaceWith(scrolling);scrolling.append(fieldset);const more=editor.querySelector('.editor-more');if(more)scrolling.append(more);
  const actions=E('div',undefined,'editor-actions');append(actions,editor.querySelector('button[type=submit]'),secondary);editor.append(actions);
+ if(transferMessage){
+  const submit=actions.querySelector('button[type=submit]');
+  const update=()=>{
+   const invalid=!fields.from.value||!fields.to.value||fields.from.value===fields.to.value;
+   transferMessage.textContent=invalid?t('web_transfer_accounts'):'';
+   submit.disabled=invalid||editor.dataset.pending==='true';
+  };
+  fields.from.addEventListener('change',update);fields.to.addEventListener('change',update);
+  editor.addEventListener('pendingchange',update);update();
+ }
  guard=editorGuard(container,editor,actions,()=>Boolean(operation||draft||pendingTask),()=>{if(draftKey&&!operation)writeNoteDraft(draftKey,null);},()=>Boolean(operation));
  if(kind==='task')queueMicrotask(loadTaskSchedule);
  });
@@ -2237,8 +2276,7 @@ function finance(m,previousTabScroll){
  if(!currencies.length&&!records('transfer').length&&['overview','ledger'].includes(view)){
   const panel=card(t('empty_money'),t('ux_empty_accounts'));
   panel.classList.add('finance-first-account');
-  const createLabel={ru:'Добавить счёт',en:'Add account','uz-Latn':'Hisob qo‘shish','uz-Cyrl':'Ҳисоб қўшиш'}[state.lang]||t('family_kind_account');
-  panel.append(addButton(createLabel,()=>editRecord('account')));
+  panel.append(addAccountButton(()=>editRecord('account')));
   grid.append(panel);return;
  }
  const currency=select(chartCurrency,'chart-currency',t('currency'),currencies.map(c=>[c,c]),reportAccount?.data.currency||(currencies.includes(financeFilters.currency)?financeFilters.currency:currencies[0]));
@@ -2953,7 +2991,7 @@ function appearanceSettings(content){
 }
 async function account(m){
  const section=state.settingsTab||'profile';
- const pageTitle={deletion:'web_account_deletion',recovery:'web_recovery',notifications:'web_notifications',security:'account_privacy',devices:'account_devices','personal-import':'web_personal_import',referrals:'referrals_title'};
+ const pageTitle={deletion:'web_account_deletion',recovery:'web_recovery',notifications:'web_notifications',security:'account_privacy',devices:'account_devices','personal-import':'web_personal_import',referrals:'referrals_title',support:'account_support'};
  title(m,pageTitle[section]||'account_manage');m.classList.add('settings-page');
  if(section==='data-export')m.querySelector('h1').textContent=recordExportCopy()[0];
  m.dataset.settingsDetail=String(Boolean(state.settingsTab));
@@ -3070,14 +3108,16 @@ async function support(m){
  if(activeSupportThread?.epoch===privateEpoch)return openThread(activeSupportThread.id,m);
  activeSupportThread=null;
  const result=await call('support');if(!m.isConnected||state.tab!=='account'||state.settingsTab!=='support')return;
- const copy=supportCopy(),c=card(t('account_support'));m.append(c);c.append(E('p',copy.hint,'small'));
- if(!result.tickets?.length)c.append(E('p',copy.empty,'small'));
- for(const ticket of result.tickets||[])c.append(button(ticket.subject,()=>openThread(ticket.id),'secondary support-ticket-link'));
+ const copy=supportCopy(),c=card(null,copy.hint);m.append(c);
  form(c,'',f=>{
   const category=select(f,'category',copy.category,copy.categories,'other');
   const subject=input(f,'subject',t('account_subject')),message=input(f,'message',t('account_message'),'textarea');subject.maxLength=160;message.maxLength=8000;
   return {category,subject,message};
  },async v=>{await call('support',{category:v.category.value,subject:v.subject.value,message:v.message.value});toast(t('account_done'));render();},t('account_send'));
+ const history=card(result.tickets?.length?copy.back:null);
+ if(!result.tickets?.length)history.append(E('p',copy.empty,'small'));
+ for(const ticket of result.tickets||[])history.append(button(ticket.subject,()=>openThread(ticket.id),'secondary support-ticket-link'));
+ m.append(history);
 }
 async function openThread(id,content){
  const target=content||root.querySelector('.settings-content[data-section="support"]');
