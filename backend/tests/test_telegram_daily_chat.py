@@ -5,7 +5,26 @@ from uuid import uuid4
 
 from backend.tests import test_telegram_pilot as fixture
 from backend.telegram_pilot import TelegramPilot
-from backend.telegram_worker import Poller
+from backend.telegram_worker import Poller, TransportError
+
+
+class RetryTransport:
+    def __init__(self, update):
+        self.update = update
+        self.sent = []
+        self.fail_next_send = True
+
+    def call(self, method, body):
+        if method == 'getMe':
+            return {'id': fixture.BOT_ID, 'username': fixture.BOT, 'is_bot': True}
+        if method == 'getUpdates':
+            return [self.update] if body.get('offset', 0) <= self.update['update_id'] else []
+        if method != 'sendMessage':
+            raise AssertionError(method)
+        if self.fail_next_send:
+            self.fail_next_send = False
+            raise TransportError('provider_unavailable')
+        self.sent.append(body['text'])
 
 
 class ChatScenarios(fixture.PilotFixture):
@@ -36,6 +55,64 @@ class ChatScenarios(fixture.PilotFixture):
             'message': {'message_id': 25, 'chat': {'type': 'private', 'id': sender},
                         'from': {'id': self.pilot.bot_id, 'is_bot': True}},
         }}
+
+    def fail_once(self, update):
+        transport = RetryTransport(update)
+        worker = Poller(transport, self.pilot, lambda: None)
+        with self.assertRaisesRegex(TransportError, 'provider_unavailable'):
+            worker.step()
+        self.assertIsNone(worker.offset)
+        self.assertEqual(transport.sent, [])
+        return transport
+
+    def retry_after_restart(self, transport):
+        worker = Poller(transport, TelegramPilot(self.backend, self.settings), lambda: None)
+        worker.step()
+        self.assertEqual(worker.offset, transport.update['update_id'] + 1)
+        worker.step()
+
+    def test_note_reply_reaches_chat_after_worker_restart_without_another_write(self):
+        self.link()
+        self.set_access()
+        transport = self.fail_once(self.update(2, '/note Синтетический план'))
+        self.retry_after_restart(transport)
+        notes = [r['data']['body'] for r in self.backend.pull(self.owner, self.personal, 0)['records']
+                 if r['kind'] == 'note']
+        self.assertEqual(notes, ['Синтетический план'])
+        self.assertEqual(transport.sent, ['Заметка сохранена в личном пространстве.'])
+
+    def test_tasks_and_balance_retry_only_for_the_original_live_grant_and_link(self):
+        self.link()
+        self.set_access(finance_read=True)
+        family = self.workspace(self.owner, 'family')
+        for workspace, label in ((self.personal, 'Личные данные'), (family, 'Семейные данные')):
+            self.put(self.owner, workspace, 'task',
+                     {'title': label, 'completed': 0, 'assignment': 'any', 'assignees': [], 'review': 0})
+            self.put(self.owner, workspace, 'account', {'name': label, 'currency': 'RUB', 'opening_minor': 123456})
+        for index, command in enumerate(('/tasks', '/balance')):
+            with self.subTest(command=command):
+                transport = self.fail_once(self.update(2 + index, command))
+                self.retry_after_restart(transport)
+                self.assertEqual(len(transport.sent), 1, transport.sent)
+                self.assertIn('Личные данные', transport.sent[0])
+                self.assertNotIn('Семейные данные', transport.sent[0])
+
+        revoked = [self.fail_once(self.update(4 + index, command))
+                   for index, command in enumerate(('/tasks', '/balance'))]
+        self.set_access(planning=False, finance_read=False)
+        for transport in revoked:
+            self.retry_after_restart(transport)
+            self.assertEqual(transport.sent, [])
+        self.set_access(finance_read=True)
+        for transport in revoked:
+            self.retry_after_restart(transport)
+            self.assertEqual(transport.sent, [])
+        replacement = self.fail_once(self.update(6, '/balance'))
+        self.assertEqual(self.request(self.owner, 'telegram/disconnect', 'POST')[0], 200)
+        self.link(number=8)
+        self.set_access(finance_read=True)
+        self.retry_after_restart(replacement)
+        self.assertEqual(replacement.sent, [])
 
     def test_opt_in_task_list_and_completion_exclude_family_and_other_account(self):
         self.link()
@@ -101,7 +178,7 @@ class ChatScenarios(fixture.PilotFixture):
         self.assertEqual(self.tasks(), [])
         note = self.update(3, '/note Қайд №1')
         self.assertIn('сохранена', self.pilot.process(note).description)
-        self.assertIsNone(self.pilot.process(note))
+        self.assertIn('сохранена', self.pilot.process(note).description)
         notes = self.render(self.message(4, '/notes'))
         self.assertEqual(notes.description.count('Қайд №1'), 1)
         local = dt.datetime.fromtimestamp(self.now+3600, dt.timezone.utc).replace(tzinfo=None)

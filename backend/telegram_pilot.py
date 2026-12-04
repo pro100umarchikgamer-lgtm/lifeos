@@ -364,7 +364,7 @@ class TelegramPilot:
             return 'finance_disabled', locale
         if not self.active_chat_actor(db, link):
             return 'unlinked', locale
-        return self.chat.command(db, link, message, command, argument), locale
+        return self.chat.command(db, link, message, command, argument, receipt_digest), locale
 
     def send_finance_preview(self, reply, send):
         if reply.finance_preview is None:
@@ -410,8 +410,11 @@ class TelegramPilot:
                                   (receipt_digest,)).fetchone()
             if previous:
                 kind, locale = previous['reply'], previous['locale']
-                if kind == 'help' and (callback or message.text.split(maxsplit=1)[:1] not in (['/start'], ['/help'])):
-                    return None
+                if kind == 'help':
+                    if callback:
+                        return None
+                    if message.text.split(maxsplit=1)[:1] not in (['/start'], ['/help']):
+                        return self.chat.replay(db, message, receipt_digest)
             elif message:
                 kind, locale = self._reply_for(db,message,now,receipt_digest)
             else:

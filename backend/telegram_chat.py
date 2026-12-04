@@ -132,7 +132,46 @@ class TelegramChat:
     def reply(sender, locale, key, destination=None):
         return Reply(sender, 'chat_action', locale, description=COPY[locale][key], destination=destination)
 
-    def command(self, db, link, message, command, argument):
+    def _receipt_digest(self, update_digest, command, access):
+        # The receipt stores an outcome, never the chat content or grant.
+        # When a binding, personal workspace or consent changes, the new
+        # authorization cannot retrieve a reply made under the old one.
+        return self.pilot._mac('daily-chat-reply', update_digest, command, *access).hex()
+
+    def _remember_reply(self, db, update_digest, command, access, sender, locale, section, outcome):
+        db.execute('INSERT INTO telegram_pilot_receipts VALUES(?,?,?)',
+                   (self._receipt_digest(update_digest, command, access), outcome, locale))
+        return self._make_reply(sender, locale, section, access, outcome)
+
+    def _make_reply(self, sender, locale, section, access, outcome):
+        if outcome == 'panel':
+            return Reply(sender, 'chat_action', locale, destination=section, chat_panel=access)
+        return self.reply(sender, locale, outcome, section)
+
+    def replay(self, db, message, update_digest):
+        command = message.text.split(maxsplit=1)[0] if message.text.strip() else ''
+        section = 'notes' if command == '/note' else READ.get(command)
+        if section is None:
+            return None
+        link = self.pilot._link_for_sender(db, message.sender)
+        if not link or not self.pilot.active_chat_actor(db, link):
+            return None
+        uid = link['user_id']
+        scope = 'finance_key' if section in ('accounts', 'ledger') else 'planning_key'
+        grant = self._grant(db, uid)
+        if not grant or not grant[scope]:
+            return None
+        workspace = self.pilot.owned_personal_workspace(db, uid)
+        if workspace is None:
+            return None
+        access = (uid, link['device_id'], workspace, scope, grant[scope])
+        receipt = db.execute('SELECT reply,locale FROM telegram_pilot_receipts WHERE digest=?',
+                             (self._receipt_digest(update_digest, command, access),)).fetchone()
+        if not receipt:
+            return None
+        return self._make_reply(message.sender, receipt['locale'], section, access, receipt['reply'])
+
+    def command(self, db, link, message, command, argument, receipt_digest):
         sender, locale, uid = message.sender, link['locale'], link['user_id']
         if command in OPEN:
             return self.reply(sender, locale, 'open', OPEN[command])
@@ -151,9 +190,9 @@ class TelegramChat:
         workspace = self.pilot.owned_personal_workspace(db, uid)
         if workspace is None:
             return 'workspace_required'
+        access = (uid, link['device_id'], workspace, scope, grant[scope])
         if command != '/note':
-            return Reply(sender, 'chat_action', locale, destination=section,
-                         chat_panel=(uid, link['device_id'], workspace, scope, grant[scope]))
+            return self._remember_reply(db, receipt_digest, command, access, sender, locale, section, 'panel')
         if not argument or any(char == '\x00' or 0xd800 <= ord(char) <= 0xdfff for char in argument):
             return self.reply(sender, locale, 'note_help', 'notes')
         key = self.pilot._origin_key(message)
@@ -164,7 +203,8 @@ class TelegramChat:
             'audience': [], 'data': {'body': argument},
         }
         accepted = self.pilot.commit_record(db, actor, workspace, operation)
-        return self.reply(sender, locale, 'note' if accepted else 'save_failed', 'notes')
+        return self._remember_reply(db, receipt_digest, command, access, sender, locale, section,
+                                    'note' if accepted else 'save_failed')
 
     def send_panel(self, reply, send):
         uid, device, workspace, scope, key = reply.chat_panel
