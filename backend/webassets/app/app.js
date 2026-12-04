@@ -1228,7 +1228,7 @@ function today(m){
  function updateQuick(){
   submit.disabled=draft.busy;
   field.readOnly=!!draft.operation;
-  submit.setAttribute('aria-label',t(draft.operation&&!draft.busy?'retry':'web_add_task'));
+  submit.setAttribute('aria-label',t(draft.operation&&!draft.busy?'retry':'quick_add'));
   submit.replaceChildren(draft.operation&&!draft.busy?document.createTextNode('↻'):icon('add'));
   feedback.hidden=!draft.message;feedback.textContent=draft.message;
  }
