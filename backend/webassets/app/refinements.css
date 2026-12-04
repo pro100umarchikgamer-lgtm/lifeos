@@ -354,7 +354,7 @@ body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-ti
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-timeline>li::after{inset-inline-start:4px;width:7px;height:7px;background:var(--ux-green)}
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-timeline>li>:is(time,span){grid-column:2;grid-row:1;padding:0;font-size:12px}
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-timeline>li>button{grid-column:1;grid-row:1;min-height:44px;padding-inline:0;color:var(--ux-ink)}
-body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-notes>.note-link{display:flex;flex-wrap:nowrap;min-height:44px;margin:0;padding:8px 0;border:0;border-block-end:1px solid var(--today-rule);border-radius:0;background:none}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-notes>.note-link{display:flex;flex-flow:row nowrap;align-items:center;min-height:44px;margin:0;padding:8px 0;border:0;border-block-end:1px solid var(--today-rule);border-radius:0;background:none}
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-notes>.note-link>.ui-icon{flex:none;width:18px;height:18px;padding:6px;border-radius:7px}
 @media(max-width:759px){
  body[data-design=clarity][data-reference-layout=b12] #root main.today-page{padding-block-start:94px;gap:12px}
@@ -415,6 +415,9 @@ body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-ti
 }
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-notes .note-excerpt{
  color:var(--ux-muted);line-height:1.45;
+}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-note-text{
+ display:grid;min-width:0;gap:2px;overflow-wrap:anywhere;
 }
 @media(min-width:760px){
  body[data-design=clarity][data-reference-layout=b12] #root .today-page .intro>div{

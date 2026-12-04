@@ -47,9 +47,27 @@ try{
  w.document.querySelector('form').dispatchEvent(new w.Event('submit',{bubbles:true,cancelable:true}));
  await wait(()=>w.document.querySelector('.nav'));
  const home=w.document.querySelector('.today-page');
- assert(home.querySelector('.today-grid > .today-notes'),'Today notes have their own grid area');
- assert(home.querySelector('.today-side .today-finance-brief'),'The monthly summary belongs in the Today side column');
- assert(home.querySelector('.today-details .today-agenda'),'The seven-day agenda remains available below the overview');
+ const notes=home.querySelector('.today-grid .today-notes');
+ const summary=home.querySelector('.today-side .today-finance-brief');
+ assert(notes?.querySelector('#today-notes-heading'),'Today exposes a labelled recent-notes section');
+ assert.equal(notes.getAttribute('aria-labelledby'),'today-notes-heading');
+ assert(summary,'The monthly summary belongs in the Today side column');
+ assert(summary.compareDocumentPosition(notes)&w.Node.DOCUMENT_POSITION_FOLLOWING,'Recent notes follow the monthly summary in reading order');
+ const note=notes.querySelector('button[aria-label="Планы на выходные"]');
+ assert(note&&!note.disabled&&!note.closest('[hidden],[inert]'),'The saved note can be opened from Today');
+ note.click();
+ const todayNote=w.document.querySelector('dialog.note-editor');
+ assert(todayNote?.querySelector('textarea').value.startsWith('Планы на выходные'),'Today opens the same saved note in the ordinary editor');
+ todayNote.close();
+ await wait(()=>!todayNote.isConnected);
+ const agendaCard=home.querySelector('.today-grid .today-agenda');
+ assert.equal(agendaCard?.querySelectorAll('.today-week button[aria-label]').length,7,'Today keeps all seven date shortcuts');
+ if(home.querySelector('.today-schedule')){
+  assert(agendaCard.closest('.today-details'),'When there are events today, the full week follows the overview');
+ }else{
+  assert(summary.parentElement.contains(agendaCard)&&agendaCard.compareDocumentPosition(summary)&w.Node.DOCUMENT_POSITION_FOLLOWING,
+   'On a day without events, the seven-day agenda leads the side column');
+ }
  button('История операций',home).click();
  const initialLedger=w.document.querySelector('#finance-ledger');
  assert(initialLedger?.querySelector('h2').textContent==='История операций','Today opens the finance ledger');

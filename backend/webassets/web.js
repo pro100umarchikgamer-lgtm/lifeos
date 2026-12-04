@@ -1030,6 +1030,10 @@ async function landing(config) {
   sourceBlock("faq",{label:globalThis.UladimI18n.text("literal_a3ca1c94161e",{},"Вопросы и ответы"),href:"/faq"}),
   sourceBlock("support",{label:globalThis.UladimI18n.text("literal_f0012086d52e",{},"Поддержка"),href:"/support"})
  ],editorialLink);
+ const faqLinks=[...learn.querySelectorAll('a[href]')].filter(link=>link.origin===location.origin&&link.pathname==='/faq');
+ const footerFaq=document.querySelector('body > footer .footer-faq');
+ if(footerFaq)footerFaq.hidden=faqLinks.length>0;
+ for(const duplicate of faqLinks.slice(1))duplicate.remove();
  app.append(learn);
 }
 function applicationCards(full) {

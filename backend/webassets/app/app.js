@@ -95,14 +95,17 @@ function readWorkspaceRoute(){
  const value=one('view'),tab=Object.hasOwn(WORKSPACE_ROUTES,value)?value:'today',section=one('section');
  return {tab,section:WORKSPACE_ROUTES[tab].includes(section)?section:'',space:ROUTE_UUID.test(one('selectedspace')||'')?one('selectedspace'):null};
 }
-function writeWorkspaceRoute(){
+function writeWorkspaceRoute(pushRoute=false){
  if(!state.session)return;const url=new URL(location.href),tab=Object.hasOwn(WORKSPACE_ROUTES,state.tab)?state.tab:'today',section=tab==='account'?state.settingsTab:tab==='money'?state.referenceSection:'';
  url.searchParams.set('view',tab);url.searchParams.delete('section');if(validWorkspaceSection(tab,section))url.searchParams.set('section',section);
  if(['owner','staff'].includes(url.searchParams.get('setup'))&&!(tab==='account'&&['','profile'].includes(section||'')))url.searchParams.delete('setup');
  url.searchParams.delete('selectedspace');if(ROUTE_UUID.test(state.space||'')&&state.spaces.some(space=>space.id===state.space))url.searchParams.set('selectedspace',state.space);
  if(tab==='account'&&section==='recovery'&&ROUTE_UUID.test(state.recoveryCaseId||'')){url.searchParams.set('settings','recovery');url.searchParams.set('case',state.recoveryCaseId);}
  else{if(['security','deletion','recovery'].includes(url.searchParams.get('settings')))url.searchParams.delete('settings');url.searchParams.delete('case');state.recoveryCaseId='';}
- const target=url.pathname+url.search+url.hash;if(target!==location.pathname+location.search+location.hash)history.replaceState(telegramShell?.signedLaunch?{uladimTelegramLaunch:true}:null,'',target);
+ const target=url.pathname+url.search+url.hash;
+ if(target===location.pathname+location.search+location.hash)return;
+ if(pushRoute&&!telegramShell)history.pushState(null,'',target);
+ else history.replaceState(telegramShell?.signedLaunch?{uladimTelegramLaunch:true}:null,'',target);
 }
 function validWorkspaceSection(tab,section){return typeof section==='string'&&WORKSPACE_ROUTES[tab].includes(section);}
 function telegramWebHandoff(){
@@ -582,14 +585,17 @@ function dialogHeading(d,title){
  d.setAttribute('aria-labelledby',title.id);
  return head;
 }
-function dialog(title,build){
+function dialog(title,build,{returnFocus}={}){
  const d=E('dialog');
  d.dataset.workspace=state.space||'';
  const heading=E('h2',title);
  d.append(dialogHeading(d,heading));
  build(d);
  document.body.append(d);
- d.addEventListener('close',()=>d.remove());
+ d.addEventListener('close',()=>{
+  d.remove();
+  if(returnFocus?.isConnected)returnFocus.focus({preventScroll:true});
+ });
  d.showModal();
  heading.focus({preventScroll:true});
  return d;
@@ -1047,13 +1053,19 @@ function openMiniHelp(topic,titleText,fallback,{importGuide=false,opener}={}){
  void load();
 }
 
-function referenceNavigate(tab,section=''){
+function referenceNavigate(tab,section='',{pushRoute=true}={}){
  if(tab!=='account'||section!=='recovery')state.recoveryCaseId='';
  state.referenceSection=section;state.tab=tab;
  state.settingsTab=tab==='account'?section:'';
- render({revealFinanceTab:tab==='money'});window.scrollTo(0,0);
+ render({revealFinanceTab:tab==='money',pushRoute});window.scrollTo(0,0);
  const heading=root.querySelector('main h1');if(heading){heading.tabIndex=-1;heading.dataset.focusTarget='true';heading.focus({preventScroll:true});}
 }
+window.addEventListener('popstate',()=>{
+ if(telegramShell||!state.session||document.querySelector('dialog[open]'))return;
+ const {tab,section}=readWorkspaceRoute();
+ const currentSection=state.tab==='account'?state.settingsTab:state.tab==='money'?state.referenceSection:'';
+ if(tab!==state.tab||section!==currentSection)referenceNavigate(tab,section,{pushRoute:false});
+});
 function shell(){
  const previousMenu=root.querySelector('.nav-more');
  const keepMenu=previousMenu?.open&&previousMenu.dataset.tab===state.tab;
@@ -1122,7 +1134,7 @@ function unavailableInbox(){const noop=()=>{};return {clear:noop,refresh:noop,se
 
 for(const [locale,label]of Object.entries(globalThis.UladimI18n.copy("grp_3e9940c9fe02",{ru:'Уведомления',en:'Notifications','uz-Latn':'Bildirishnomalar','uz-Cyrl':'Билдиришномалар'})))WEB_COPY[locale].web_inbox=label;
 function title(m,label,add){const intro=E('div',undefined,'intro');const a=E('div');if(label==='today')a.append(E('div',new Date().toLocaleDateString(state.lang,{day:'numeric',month:'long',weekday:'long'}),'eyebrow'));a.append(E('h1',t(label)));intro.append(a);if(add)intro.append(addButton(t('add'),add));m.append(intro);}
-function render({revealFinanceTab=false}={}){window.UladimFieldMenu?.close();writeWorkspaceRoute();clearPersonalLayoutMounts();redrawFinance=null;if(!state.session){login();return;}
+function render({revealFinanceTab=false,pushRoute=false}={}){window.UladimFieldMenu?.close();writeWorkspaceRoute(pushRoute);clearPersonalLayoutMounts();redrawFinance=null;if(!state.session){login();return;}
  const view=[state.tab,state.settingsTab||'',state.referenceSection||''].join('/');
  const previousMain=root.querySelector('main'),previous=previousMain?.dataset.view;
  const financeScroll=state.tab==='money'&&previous===view&&!revealFinanceTab
@@ -1134,7 +1146,7 @@ function openTabSection(tab,selector){
  state.referenceSection=tab==='money'?({'#finance-ledger':'ledger','#finance-accounts':'accounts','#finance-budgets':'budgets','#finance-analysis':'analysis'}[selector]||''):'';
  state.tab=tab;
  if(tab!=='account')state.settingsTab='';
- render({revealFinanceTab:tab==='money'});
+ render({revealFinanceTab:tab==='money',pushRoute:true});
  if(tab==='money'){
   window.scrollTo(0,0);
   const heading=root.querySelector('main h1');if(heading){heading.tabIndex=-1;heading.dataset.focusTarget='true';heading.focus({preventScroll:true});}
@@ -1207,13 +1219,18 @@ function today(m){
  const taskHead=E('div',undefined,'today-task-head');
  const count=t('web_today_progress').replace('{done}',done).replace('{total}',tasks.length);
  append(taskHead,a.firstElementChild,E('span',count,'small'));
- const taskTitle=append(E('div',undefined,'today-task-title'),taskHead,addButton(t('web_add_task'),()=>editRecord('task')));
+ const openTaskEditor=addButton(t('web_add_task'),()=>editRecord('task',null,{returnFocus:openTaskEditor,onSaved:()=>{
+  root.querySelector('.today-task-title>button')?.focus({preventScroll:true});
+  toast(t('account_done'));
+ }}));
+ const taskTitle=append(E('div',undefined,'today-task-title'),taskHead,openTaskEditor);
  a.prepend(append(E('div',undefined,'today-progress'),taskTitle,progress));
  const quick=E('form',undefined,'quick-capture'),field=E('input');
  field.name='quick-task';field.placeholder=t('web_quick_task');field.setAttribute('aria-label',t('web_quick_task'));
  field.maxLength=2000;field.required=true;field.enterKeyHint='done';
  const submit=E('button',undefined,'primary icon');submit.type='submit';
  const feedback=E('p',undefined,'quick-capture-status');feedback.setAttribute('role','status');
+ feedback.id='today-quick-status';field.setAttribute('aria-describedby',feedback.id);
  append(quick,field,submit);append(a,quick,feedback);
  const workspace=state.space,epoch=privateEpoch,key=taskActionKey('quick');
  const saved=readTaskAction(key);
@@ -1227,10 +1244,11 @@ function today(m){
  field.addEventListener('input',()=>{draft.title=field.value;draft.message='';updateQuick();});
  function updateQuick(){
   submit.disabled=draft.busy;
+  quick.setAttribute('aria-busy',String(draft.busy));
   field.readOnly=!!draft.operation;
   submit.setAttribute('aria-label',t(draft.operation&&!draft.busy?'retry':'quick_add'));
   submit.replaceChildren(draft.operation&&!draft.busy?document.createTextNode('↻'):icon('add'));
-  feedback.hidden=!draft.message;feedback.textContent=draft.message;
+  feedback.textContent=draft.busy?t('web_loading'):draft.message;
  }
  updateQuick();
  if(telegramShell?.native)quick.requestTelegramBack=()=>{
@@ -1270,7 +1288,12 @@ function today(m){
    if(privateEpoch!==epoch)return;
    storeTaskAction(key,null);
    quickTasks.delete(workspace);
-   if(state.space===workspace&&['today','tasks'].includes(state.tab))render();
+   if(state.space===workspace&&['today','tasks'].includes(state.tab)){
+    const returnFocus=quick.contains(document.activeElement);
+    render();
+    if(returnFocus)root.querySelector('.quick-capture input')?.focus({preventScroll:true});
+    toast(t('account_done'));
+   }
   }catch(error){
    if(privateEpoch!==epoch)return;
    if(!draft.accepted&&!error.uncertain&&error.code!=='unauthorized'){
@@ -1362,7 +1385,7 @@ function today(m){
  for(const o of upcoming.slice(0,3))agenda.append(eventRow(o));
  if(!upcoming.length)agenda.append(E('p',t('web_no_events'),'empty'));
  const agendaActions=E('div',undefined,'task-actions');
- append(agendaActions,button(t('web_calendar'),()=>{state.tab='calendar';render();},'text-button'),
+ append(agendaActions,button(t('web_calendar'),()=>referenceNavigate('calendar'),'text-button'),
   addButton(t('family_kind_event'),()=>editRecord('event')));
  agenda.append(agendaActions);
  if(dayEvents.length)details.prepend(agenda);
@@ -1378,10 +1401,12 @@ function today(m){
  latest.append(button(t('web_all_operations'),()=>openTabSection('money','#finance-ledger'),'text-button'));details.append(latest);
  const notes=todayCard(t('recent_notes'),'notes');
  notes.classList.add('today-notes');
+ notes.firstElementChild.id='today-notes-heading';
+ notes.setAttribute('aria-labelledby','today-notes-heading');
  const recent=records('note').sort((a,b)=>b.seq-a.seq).slice(0,2);
  for(const r of recent){
   const lines=r.data.body.split('\n'),label=lines[0].slice(0,110)||t('family_kind_note');
-  const note=button('',()=>editRecord('note',r),'note-link');note.setAttribute('aria-label',label);
+  const note=button('',()=>editRecord('note',r,{returnFocus:note}),'note-link');note.setAttribute('aria-label',label);
   const text=E('span',undefined,'today-note-text');text.append(E('strong',label));
   const excerpt=lines.slice(1).join(' ').trim();if(excerpt)text.append(E('span',excerpt.slice(0,110),'note-excerpt'));
   append(note,icon('notes'),text);notes.append(note);
@@ -1695,7 +1720,7 @@ function addAccountButton(open){
  const labels={ru:'Добавить счёт',en:'Add account','uz-Latn':'Hisob qo‘shish','uz-Cyrl':'Ҳисоб қўшиш'};
  return addButton(labels[state.lang]||t('family_kind_account'),open);
 }
-function editRecord(kind,r=null,{eventDay=localDate(),onSaved,accountId}={}){
+function editRecord(kind,r=null,{eventDay=localDate(),onSaved,accountId,returnFocus}={}){
  if(r?.deleted)return;
  if(kind==='transfer'&&r&&[r.data.from_id,r.data.to_id].some(id=>!records('account').some(a=>a.id===id))){
   dialog(t('family_kind_transfer'),container=>{
@@ -2041,7 +2066,7 @@ function editRecord(kind,r=null,{eventDay=localDate(),onSaved,accountId}={}){
  }
  guard=editorGuard(container,editor,actions,()=>Boolean(operation||draft||pendingTask),()=>{if(draftKey&&!operation)writeNoteDraft(draftKey,null);},()=>Boolean(operation));
  if(kind==='task')queueMicrotask(loadTaskSchedule);
- });
+ },{returnFocus});
  if(r)d.dataset.recordId=r.id;
  if(taskKey)d.addEventListener('close',()=>{
   if(epoch===privateEpoch&&workspace===state.space&&['today','tasks'].includes(state.tab)&&readTaskAction(taskKey))render();

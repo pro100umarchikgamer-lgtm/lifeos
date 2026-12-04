@@ -1,4 +1,6 @@
 /* ULADIM: editorial hierarchy, workspace structure, calm teal surfaces. */
+:root{--motion-fast:100ms;--motion-view:150ms;--motion-ease:cubic-bezier(.2,.7,.2,1)}
+@keyframes uladim-reveal{from{opacity:.94}to{opacity:1}}
 :root,body[data-design=clarity]{--bg:#f8f9f6;--card:#fff;--ink:#172e2b;--muted:#586d67;--line:#d9e2dc;--accent:#185b50;--button:#fff;--soft:#e5eee8;--income:#176c54;--expense:#a63f36;--radius:12px;--control:44px;--space:8px;--shadow:0 8px 32px #183e3010}
 body[data-theme=dark],body[data-design=clarity][data-theme=dark]{color-scheme:dark;--bg:#101b19;--card:#182723;--ink:#edf5ef;--muted:#a7bdb2;--line:#344940;--accent:#a2dec6;--button:#12372b;--soft:#233e33;--income:#8fdfb6;--expense:#ffb1a3;--shadow:none}
 @media(prefers-color-scheme:dark){:root,body[data-design=clarity]:not([data-theme=light]){color-scheme:dark;--bg:#101b19;--card:#182723;--ink:#edf5ef;--muted:#a7bdb2;--line:#344940;--accent:#a2dec6;--button:#12372b;--soft:#233e33;--income:#8fdfb6;--expense:#ffb1a3;--shadow:none}}
@@ -47,7 +49,7 @@ body[data-design=clarity] button:hover{box-shadow:inset 0 0 0 99px #768c7b12}
 body[data-design=clarity] button:disabled{cursor:wait}
 .quick-actions{gap:10px;margin:0 0 24px}.quick-actions button{background:var(--card)!important;color:var(--accent)!important;border:1px solid var(--line);font-weight:550}
 .quick-actions button:first-child{background:var(--accent)!important;color:var(--button)!important;border-color:var(--accent)}
-.note-link{display:block!important;text-align:left;background:transparent!important;color:var(--ink)!important;width:100%;border-radius:0!important;border-bottom:1px solid var(--line)!important;padding:14px 0!important;white-space:pre-wrap;font-weight:400!important}
+.note-link{display:block;text-align:left;background:transparent!important;color:var(--ink)!important;width:100%;border-radius:0!important;border-bottom:1px solid var(--line)!important;padding:14px 0!important;white-space:pre-wrap;font-weight:400!important}
 .note-preview{display:-webkit-box;-webkit-line-clamp:5;-webkit-box-orient:vertical;overflow:hidden;line-height:1.7;font-size:.9375rem}
 .task-filters{display:grid;grid-template-columns:2fr 1fr;gap:16px;margin-bottom:20px}.task-filters label{margin-top:0}
 .calendar-toolbar{display:flex;align-items:center;justify-content:space-between;gap:16px;margin-bottom:24px}.calendar-toolbar h2{margin:0;text-align:center;text-transform:capitalize}
@@ -1418,7 +1420,7 @@ body[data-design=clarity] :is(.transaction-editor,.budget-editor) label{margin-b
 }
 
 .quick-capture-status{margin:4px 0 10px;color:var(--ux-muted);font-size:.875rem;line-height:1.45}
-.quick-capture-status[hidden]{display:none}
+.quick-capture-status:empty{margin:0}
 @media(max-width:759px){
  body[data-design=clarity] header .workspace{width:auto;max-width:min(68%,22rem);min-width:0}
 }
@@ -3510,21 +3512,18 @@ body[data-theme=dark]:has(main.focus-login>.auth-form-panel){
 /* app/experience.css */
 /* Shared interaction and form treatment across the existing product. */
 body[data-design=clarity] {
- --motion-fast:140ms;
- --motion-view:190ms;
  -webkit-tap-highlight-color:transparent;
 }
 body[data-design=clarity] :is(button,a,input,select,textarea) {
- transition:background-color var(--motion-fast) ease,border-color var(--motion-fast) ease,box-shadow var(--motion-fast) ease,color var(--motion-fast) ease,transform var(--motion-fast) ease;
+ transition:background-color var(--motion-fast) var(--motion-ease),border-color var(--motion-fast) var(--motion-ease),box-shadow var(--motion-fast) var(--motion-ease),color var(--motion-fast) var(--motion-ease),filter var(--motion-fast) var(--motion-ease);
 }
+body[data-design=clarity] .quick-capture :is(button:active,button:disabled) { filter:brightness(.88); }
 body[data-design=clarity] dialog::backdrop { background:#17132360;backdrop-filter:none!important;-webkit-backdrop-filter:none!important; }
 @media(prefers-reduced-motion:no-preference) {
- body[data-design=clarity] dialog[open] { animation:uladim-dialog-in var(--motion-view) ease-out; }
- body[data-design=clarity] dialog[open]::backdrop { animation:uladim-fade-in var(--motion-fast) ease-out; }
- body[data-design=clarity] dialog[open]:is(.note-editor,.inbox-startup-fullscreen) { animation-name:uladim-fade-in; }
- body[data-design=clarity] .editor-discard-choice:not([hidden]) { animation:uladim-fade-in var(--motion-fast) ease-out; }
+ body[data-design=clarity] :is(dialog[open],main.view-enter) { animation:uladim-reveal var(--motion-view) var(--motion-ease); }
+ body[data-design=clarity] dialog[open]::backdrop { animation:uladim-fade-in var(--motion-fast) var(--motion-ease); }
+ body[data-design=clarity] .editor-discard-choice:not([hidden]) { animation:uladim-reveal var(--motion-fast) var(--motion-ease); }
 }
-@keyframes uladim-dialog-in { from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none} }
 @keyframes uladim-fade-in { from{opacity:0}to{opacity:1} }
 body[data-design=clarity] :is(button,a,input,select,textarea):focus-visible {
  outline:2px solid var(--ux-green);
@@ -3532,9 +3531,7 @@ body[data-design=clarity] :is(button,a,input,select,textarea):focus-visible {
 }
 body[data-design=clarity] :is(h1,h2,section)[tabindex="-1"]:focus,
 body[data-design=clarity] [data-focus-target]:focus { outline:none!important; }
-body[data-design=clarity] main.view-enter { animation:uladim-view-in var(--motion-view) ease-out; }
 .header-tool-label { display:none; }
-@keyframes uladim-view-in { from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)} }
 body[data-design=clarity] :is(dialog,.settings-content) form { max-width:100%; }
 body[data-design=clarity] :is(dialog,.settings-content) :is(input,select,textarea) {
  min-height:46px;border-radius:11px;
@@ -4122,7 +4119,7 @@ body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-ti
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-timeline>li::after{inset-inline-start:4px;width:7px;height:7px;background:var(--ux-green)}
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-timeline>li>:is(time,span){grid-column:2;grid-row:1;padding:0;font-size:12px}
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-timeline>li>button{grid-column:1;grid-row:1;min-height:44px;padding-inline:0;color:var(--ux-ink)}
-body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-notes>.note-link{display:flex;flex-wrap:nowrap;min-height:44px;margin:0;padding:8px 0;border:0;border-block-end:1px solid var(--today-rule);border-radius:0;background:none}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-notes>.note-link{display:flex;flex-flow:row nowrap;align-items:center;min-height:44px;margin:0;padding:8px 0;border:0;border-block-end:1px solid var(--today-rule);border-radius:0;background:none}
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-notes>.note-link>.ui-icon{flex:none;width:18px;height:18px;padding:6px;border-radius:7px}
 @media(max-width:759px){
  body[data-design=clarity][data-reference-layout=b12] #root main.today-page{padding-block-start:94px;gap:12px}
@@ -4183,6 +4180,9 @@ body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-ti
 }
 body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-notes .note-excerpt{
  color:var(--ux-muted);line-height:1.45;
+}
+body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-note-text{
+ display:grid;min-width:0;gap:2px;overflow-wrap:anywhere;
 }
 @media(min-width:760px){
  body[data-design=clarity][data-reference-layout=b12] #root .today-page .intro>div{

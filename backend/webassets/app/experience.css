@@ -1,20 +1,17 @@
 /* Shared interaction and form treatment across the existing product. */
 body[data-design=clarity] {
- --motion-fast:140ms;
- --motion-view:190ms;
  -webkit-tap-highlight-color:transparent;
 }
 body[data-design=clarity] :is(button,a,input,select,textarea) {
- transition:background-color var(--motion-fast) ease,border-color var(--motion-fast) ease,box-shadow var(--motion-fast) ease,color var(--motion-fast) ease,transform var(--motion-fast) ease;
+ transition:background-color var(--motion-fast) var(--motion-ease),border-color var(--motion-fast) var(--motion-ease),box-shadow var(--motion-fast) var(--motion-ease),color var(--motion-fast) var(--motion-ease),filter var(--motion-fast) var(--motion-ease);
 }
+body[data-design=clarity] .quick-capture :is(button:active,button:disabled) { filter:brightness(.88); }
 body[data-design=clarity] dialog::backdrop { background:#17132360;backdrop-filter:none!important;-webkit-backdrop-filter:none!important; }
 @media(prefers-reduced-motion:no-preference) {
- body[data-design=clarity] dialog[open] { animation:uladim-dialog-in var(--motion-view) ease-out; }
- body[data-design=clarity] dialog[open]::backdrop { animation:uladim-fade-in var(--motion-fast) ease-out; }
- body[data-design=clarity] dialog[open]:is(.note-editor,.inbox-startup-fullscreen) { animation-name:uladim-fade-in; }
- body[data-design=clarity] .editor-discard-choice:not([hidden]) { animation:uladim-fade-in var(--motion-fast) ease-out; }
+ body[data-design=clarity] :is(dialog[open],main.view-enter) { animation:uladim-reveal var(--motion-view) var(--motion-ease); }
+ body[data-design=clarity] dialog[open]::backdrop { animation:uladim-fade-in var(--motion-fast) var(--motion-ease); }
+ body[data-design=clarity] .editor-discard-choice:not([hidden]) { animation:uladim-reveal var(--motion-fast) var(--motion-ease); }
 }
-@keyframes uladim-dialog-in { from{opacity:0;transform:translateY(3px)}to{opacity:1;transform:none} }
 @keyframes uladim-fade-in { from{opacity:0}to{opacity:1} }
 body[data-design=clarity] :is(button,a,input,select,textarea):focus-visible {
  outline:2px solid var(--ux-green);
@@ -22,9 +19,7 @@ body[data-design=clarity] :is(button,a,input,select,textarea):focus-visible {
 }
 body[data-design=clarity] :is(h1,h2,section)[tabindex="-1"]:focus,
 body[data-design=clarity] [data-focus-target]:focus { outline:none!important; }
-body[data-design=clarity] main.view-enter { animation:uladim-view-in var(--motion-view) ease-out; }
 .header-tool-label { display:none; }
-@keyframes uladim-view-in { from{opacity:0;transform:translateY(5px)}to{opacity:1;transform:translateY(0)} }
 body[data-design=clarity] :is(dialog,.settings-content) form { max-width:100%; }
 body[data-design=clarity] :is(dialog,.settings-content) :is(input,select,textarea) {
  min-height:46px;border-radius:11px;
