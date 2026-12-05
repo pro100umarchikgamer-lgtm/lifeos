@@ -223,9 +223,11 @@ def check_statement_faq(browser, origin):
             assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
             if language == 'ru':
                 question.screenshot(path=OUT/'faq-statement-search-390.png', animations='disabled')
-            page.unroute('**/public-pages/document?*')
+            # The delay probes are complete. Let the next document load without interception.
+            page.unroute_all(behavior='wait')
             route.focus()
             page.keyboard.press('Enter')
+            page.wait_for_url(origin+'/docs#statement', wait_until='commit', timeout=5000)
             expect(page.locator('#statement h2')).to_be_in_viewport()
             assert page.url.endswith('/docs#statement'), page.url
             expect(page.locator('html')).to_have_attribute('lang', language)
@@ -242,6 +244,79 @@ def check_statement_faq(browser, origin):
     print('STATEMENT_FAQ_PASS four locales, 320/390, delayed config/editorial both orders, keyboard link, shared formats and scanned PDF help', flush=True)
 
 
+def statement_anchor_state(page, stage):
+    state = page.evaluate('''() => {
+        const heading = document.querySelector('main #statement > h2');
+        const rect = heading?.getBoundingClientRect();
+        const hit = rect && document.elementFromPoint(rect.x + rect.width/2, rect.y + rect.height/2);
+        return {url:location.pathname + location.search + location.hash, hash:location.hash,
+                loading:document.body.classList.contains('surface-loading'), scrollY,
+                rect:rect?.toJSON() ?? null, viewportHeight:innerHeight,
+                visibility:heading ? getComputedStyle(heading).visibility : null,
+                hit:!!heading?.contains(hit)};
+    }''')
+    print(json.dumps({'statement_anchor': stage, **state}), flush=True)
+    assert state['hash'] == '#statement', state
+    if stage == 'committed':
+        assert state['loading'] and state['rect'] is None, state
+    else:
+        expect(page.locator('main #statement > h2')).to_be_in_viewport(ratio=1)
+        assert not state['loading'] and state['visibility'] == 'visible' and state['hit'], state
+        assert 0 <= state['rect']['top'] < state['rect']['bottom'] <= state['viewportHeight'], state
+
+
+def check_statement_anchor(browser, origin):
+    context = browser.new_context(viewport={'width':320, 'height':820}, has_touch=True, reduced_motion='reduce')
+    page = context.new_page()
+    pending = {}
+    source_url = '**/assets/public-guide.json'
+    editorial_url = '**/public-pages/document?page=%2Fdocs&*'
+    target_url = origin+'/docs#statement'
+    try:
+        page.goto(origin+'/faq?lang=ru')
+        search = page.locator('#help-search')
+        search.fill('выписк')
+        statement_link = page.locator('details#statement a[href="/docs#statement"]')
+        page.route(source_url, lambda route: pending.__setitem__('guide', route))
+        page.route(editorial_url, lambda route: pending.__setitem__('editorial', route))
+        with page.expect_request(source_url), page.expect_request(editorial_url):
+            statement_link.tap()
+            page.wait_for_url(target_url, wait_until='commit')
+        expect(page.locator('body.surface-loading')).to_have_count(1)
+        statement_anchor_state(page, 'committed')
+        pending.pop('guide').continue_()
+        expect(page.locator('body.surface-loading')).to_have_count(0)
+        statement_anchor_state(page, 'initial')
+
+        editorial_title = 'Синтетическая редакция руководства'
+        pending.pop('editorial').fulfill(json={
+            'page':'/docs', 'locale':'ru', 'revision':1,
+            'content':{'fields':{'title':editorial_title, 'lead':'Синтетический текст редактора. ' * 120},
+                       'regions':{}},
+        })
+        expect(page.get_by_role('heading', level=1)).to_have_text(editorial_title)
+        statement_anchor_state(page, 'editorial')
+        page.screenshot(path=OUT/'statement-anchor-editorial-320.png', animations='disabled')
+
+        page.unroute_all(behavior='wait')
+        page.go_back(wait_until='commit')
+        page.wait_for_url(origin+'/faq?lang=ru', wait_until='commit')
+        expect(search).to_be_visible()
+        print('STATEMENT_BACK_PASS FAQ search visible after Back', flush=True)
+        page.go_forward(wait_until='commit')
+        page.wait_for_url(target_url, wait_until='commit')
+        expect(page.locator('main #statement > h2')).to_be_in_viewport(ratio=1)
+        statement_anchor_state(page, 'forward')
+
+        direct = context.new_page()
+        direct.goto(target_url, wait_until='commit')
+        expect(direct.locator('main #statement > h2')).to_be_in_viewport(ratio=1)
+        statement_anchor_state(direct, 'direct')
+    finally:
+        context.close()
+    print('STATEMENT_ANCHOR_PASS tap, delayed first render and editorial, Back/Forward, direct link', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--engine', default='chromium', choices=('chromium', 'webkit'))
@@ -250,7 +325,8 @@ def main():
     args = parser.parse_args()
     OUT.mkdir(parents=True,exist_ok=True)
     results=[]
-    with fixture() as (origin,backend,*_):
+    # An idle browser connection must not block a separate document request.
+    with fixture(threaded=True) as (origin,backend,*_):
         with sync_playwright() as playwright:
             options = {}
             if args.engine == 'chromium':
@@ -266,6 +342,7 @@ def main():
                     return
             check_faq_refresh(browser, origin)
             check_statement_faq(browser, origin)
+            check_statement_anchor(browser, origin)
             if args.faq_refresh_only:
                 browser.close()
                 return

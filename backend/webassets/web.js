@@ -1205,6 +1205,10 @@ async function renderPublicGuide(){
  const copy=guideCopy[language],previous=app.querySelector('.public-guide');
  const focusId=previous?.contains(document.activeElement)?document.activeElement.id:null;
  const scroll=window.scrollY;
+ const anchorId=location.hash.slice(1);
+ const anchor=document.getElementById(anchorId);
+ const previousHeading=previous?.contains(anchor)?anchor.querySelector('h2'):null;
+ const previousRect=previousHeading?.getBoundingClientRect();
  const title=pageCopy('title',copy.title);
  heading(title,pageCopy('lead',copy.lead));
  document.title=title+' · ULADIM';
@@ -1248,12 +1252,17 @@ async function renderPublicGuide(){
  resources.setAttribute('aria-label',globalThis.UladimI18n.text('literal_e49558f3eb38',{},'По теме'));
  editorialRegion(resources,'resources',[sourceBlock('faq',{label:faqLabel,href:'/faq'})],editorialLink);
  guide.append(resources);app.append(guide);
+ const target=document.getElementById(anchorId);
  if(previous){
   if(focusId)document.getElementById(focusId)?.focus({preventScroll:true});
-  window.scrollTo(0,scroll);
- }else if(location.hash){
-  const section=document.getElementById(location.hash.slice(1));
-  if(guide.contains(section))section.scrollIntoView();
+  // Keep the linked heading in place when updated copy above it changes height.
+  const heading=guide.contains(target)?target.querySelector('h2'):null;
+  const position=heading&&previousRect?.bottom>0&&previousRect.top<window.innerHeight
+   ?window.scrollY+heading.getBoundingClientRect().top-previousRect.top:scroll;
+  window.scrollTo(0,position);
+ }else{
+  document.body.classList.remove('surface-loading');
+  if(guide.contains(target))target.scrollIntoView();
  }
 }
 

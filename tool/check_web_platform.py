@@ -5,7 +5,8 @@ from contextlib import contextmanager
 from dataclasses import replace
 from pathlib import Path
 import json, os, sys, tempfile, threading, uuid
-from wsgiref.simple_server import make_server
+from socketserver import ThreadingMixIn
+from wsgiref.simple_server import WSGIServer, make_server
 from cryptography.fernet import Fernet
 from tool.web_browser_navigation import open_task_filters, open_tab, open_settings, open_finance_section, choose_field
 from playwright.sync_api import sync_playwright, expect
@@ -17,8 +18,14 @@ from tool.web_test_tls import enable_test_tls
 
 OUT=Path('web_evidence/platform')
 PASSWORD='synthetic-web-platform-password'
+
+
+class ThreadedWSGIServer(ThreadingMixIn, WSGIServer):
+    daemon_threads = True
+
+
 @contextmanager
-def fixture(https=False, *, wrap_application=None):
+def fixture(https=False, *, wrap_application=None, threaded=False):
     with tempfile.TemporaryDirectory() as folder:
         mail={}
         dsn=os.environ.get('ULADIM_WEB_TEST_DATABASE_URL','')
@@ -54,7 +61,8 @@ def fixture(https=False, *, wrap_application=None):
         put('budget',{'name':'Повседневные расходы','currency':'RUB','limit_minor':3000000,'period':'month','start_on':'2026-11-01','end_on':None,'rollover':'none','participants':[]})
         put('event',{'title':'Встреча с семьёй','schedule':{'localStart':'2026-11-10T18:30:00','timezone':'Europe/Moscow','allDay':False,'repeat':'weekly','interval':1,'until':None}})
         settings=Settings.load({'DATABASE_URL':'postgresql://example/db','EMAIL_QUEUE_KEY':Fernet.generate_key().decode(),'RATE_LIMIT_KEY':'fixture-'+'x'*48,'SMTP_HOST':'127.0.0.1','SMTP_TLS':'none','EMAIL_FROM':'fixture@example.test'})
-        server=make_server('127.0.0.1',0,lambda e,s:[],handler_class=Quiet)
+        server_class = ThreadedWSGIServer if threaded else WSGIServer
+        server=make_server('127.0.0.1',0,lambda e,s:[],server_class=server_class,handler_class=Quiet)
         if https: enable_test_tls(server,folder)
         origin=('https' if https else 'http')+'://localhost:'+str(server.server_port)
         app=Application(backend,replace(settings,site_origin=origin,control_origin='http://control.localhost:'+str(server.server_port),require_https=False))
