@@ -640,6 +640,7 @@ export function createControlPublishing({app, heading, api, uploadApk, getLangua
       section.dataset.guideSection = spec.id;
       spec.fields.forEach((key, index) => appendPreviewField(section, index===0 ? 'title' : 'body', content.fields[key], 'h3'));
       for (const name of spec.regions) editor.renderRegion(section, content.regions[name], previewOptions());
+      if (spec.id === 'statement') section.append(...editor.statementFacts(language).map(line => element('p', line)));
       preview.append(section);
     }
     for (const [name, blocks] of Object.entries(content.regions)) {

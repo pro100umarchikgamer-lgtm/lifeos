@@ -1240,6 +1240,7 @@ async function renderPublicGuide(){
    editorialRegion(list,regions[0],baseline,({fields})=>el('li',fields.body),node=>add(el('li'),node));
    if(list.childElementCount)title.after(list);
   }
+  if(id==='statement')section.append(...publicEditor().statementFacts(authLanguage).map(line=>el('p',line)));
   if(destination)section.append(link(id==='account'?copy.signIn:id==='installation'?copy.download:copy.open,destination,true));
   jump.addEventListener('click',()=>section.focus({preventScroll:true}));
  }
@@ -1313,6 +1314,10 @@ function focusLoginStory(create,lang){
 }
 
 const ANDROID_RELEASE_CERTIFICATE='5fa37e4abf1ec90d5787bd0d7dc4cf0b3f49022172f9d25e91f4d8a76702a96e';
+const STATEMENT_FAQ_TITLE=globalThis.UladimI18n.copy('public_statement_question',{
+ ru:'Как импортировать банковскую выписку?',en:'How do I import a bank statement?',
+ 'uz-Latn':'Bank ko‘chirmasini qanday import qilaman?', 'uz-Cyrl':'Банк кўчирмасини қандай импорт қиламан?'
+});
 const ANDROID_RELEASE_STATUS=globalThis.UladimI18n.copy('public_android_release_status',{
  ru:{checking:'Проверяем доступность APK…',unavailable:'APK для Android сейчас недоступен. Вы можете открыть ULADIM в браузере.'},
  en:{checking:'Checking Android download availability…',unavailable:'The Android APK is currently unavailable. You can use ULADIM in your browser.'},
@@ -1419,6 +1424,12 @@ const publicExperience=(()=>{
     const details=node('details',undefined,'help-question');details.id='family-access';
     details.append(node('summary',question),add(node('div',undefined,'help-answer'),node('p',answer,'family-beta-terms')));
     section.append(details);
+    const statement=node('details',undefined,'help-question');statement.id='statement';
+    const body=node('div',undefined,'help-answer');
+    body.append(...publicEditor().statementFacts(authLanguage).map(line=>node('p',line)));
+    body.append(inline(globalThis.UladimI18n.text('literal_4c2a7790d22f',{},'Пошаговое руководство'),'/docs#statement'));
+    statement.append(node('summary',STATEMENT_FAQ_TITLE[authLanguage]||STATEMENT_FAQ_TITLE.en),body);
+    section.append(statement);
    }
    for(const item of [...section.children].slice(2))entries.push({details:item,section,text:(title+' '+(publishedText.get(item)??item.textContent)).toLocaleLowerCase(authLanguage)});
    for(const original of questions){

@@ -9,7 +9,7 @@ from tool.web_browser_navigation import open_settings, open_tab
 
 OUT=Path(os.environ.get('ULADIM_PUBLIC_HELP_EVIDENCE','web_evidence/public-help'))
 PAGES={'/faq':'.help-question','/privacy':'.help-document','/terms':'.help-document','/delete-account':'.help-steps','/support':'.help-support-grid','/download':'.help-download-grid','/plans':'.help-plans'}
-ANCHORS=('today','tasks','calendar','notes','finances','account','security','notifications','recovery','family','import','support','privacy','deletion','plans','installation','delete-staff-account')
+ANCHORS=('today','tasks','calendar','notes','finances','account','security','notifications','recovery','family','import','support','privacy','deletion','plans','installation','delete-staff-account','statement')
 GUIDE_ANCHORS=('first-record','account','today','tasks','calendar','notes','finances','statement',
                'import','family','notifications','security','telegram','services','installation')
 
@@ -182,6 +182,66 @@ def check_faq_refresh(browser, origin):
     print('FAQ_REFRESH_PASS delayed config/editorial in both orders; query, caret, focus and disclosure retained', flush=True)
 
 
+def check_statement_faq(browser, origin):
+    catalog = json.loads(Path('backend/webassets/app/translations.json').read_text())
+    keys = catalog['groups']['grp_483a7f1d812d']
+    formats = ('CSV', 'TSV', 'TXT', 'JSON', 'OFX', 'QIF', 'PDF', 'XLSX')
+    queries = {'ru':'выписк', 'en':'statement', 'uz-Latn':'ko‘chirma', 'uz-Cyrl':'кўчирма'}
+    for index, (language, query) in enumerate(queries.items()):
+        page = browser.new_page(viewport={'width':320, 'height':820}, reduced_motion='reduce')
+        pending = {}
+        try:
+            page.route('**/account/api/config', lambda route: pending.__setitem__('config', route))
+            page.route('**/public-pages/document?*', lambda route: pending.__setitem__('editorial', route))
+            with page.expect_request('**/account/api/config'), page.expect_request('**/public-pages/document?*'):
+                page.goto(origin+'/faq?lang='+language)
+            search = page.locator('#help-search')
+            question = page.locator('details#statement')
+            route = question.locator('a[href="/docs#statement"]')
+            search.fill(query)
+            search.press('Home')
+            expect(route).to_be_visible()
+            texts = [catalog['translations'][language].get(key) or catalog['source'][key]['values'][language]
+                     for key in (keys['help'], keys['import_pdf_scanned'])]
+            assert all(value in texts[0] for value in formats) and '5 ' in texts[0], texts[0]
+            responses = {'config':{'public_legal':{'operatorName':'Synthetic delayed config'}},
+                         'editorial':{'page':'/faq', 'locale':language, 'revision':1,
+                                      'content':{'fields':{'title':'Synthetic retained search'},'regions':{}}}}
+            order = ('editorial','config') if index % 2 else ('config','editorial')
+            for source in order:
+                search.evaluate('(input, source) => input.dataset.refresh = source', source)
+                pending.pop(source).fulfill(json=responses[source])
+                expect(search).not_to_have_attribute('data-refresh', source)
+                expect(search).to_have_value(query)
+                expect(search).to_be_focused()
+                assert search.evaluate('input => input.selectionStart') == 0
+                expect(route).to_be_visible()
+            for text in texts:
+                expect(question.get_by_text(text, exact=True)).to_be_visible()
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            page.set_viewport_size({'width':390,'height':844})
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            if language == 'ru':
+                question.screenshot(path=OUT/'faq-statement-search-390.png', animations='disabled')
+            page.unroute('**/public-pages/document?*')
+            route.focus()
+            page.keyboard.press('Enter')
+            expect(page.locator('#statement h2')).to_be_in_viewport()
+            assert page.url.endswith('/docs#statement'), page.url
+            expect(page.locator('html')).to_have_attribute('lang', language)
+            for text in texts:
+                expect(page.locator('#statement').get_by_text(text, exact=True)).to_be_visible()
+                expect(page.locator('#import').get_by_text(text, exact=True)).to_have_count(0)
+            for width in (320,390):
+                page.set_viewport_size({'width':width,'height':844})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+            if language == 'ru':
+                page.screenshot(path=OUT/'guide-statement-formats-390.png', animations='disabled')
+        finally:
+            page.close()
+    print('STATEMENT_FAQ_PASS four locales, 320/390, delayed config/editorial both orders, keyboard link, shared formats and scanned PDF help', flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--engine', default='chromium', choices=('chromium', 'webkit'))
@@ -205,6 +265,7 @@ def main():
                     browser.close()
                     return
             check_faq_refresh(browser, origin)
+            check_statement_faq(browser, origin)
             if args.faq_refresh_only:
                 browser.close()
                 return
@@ -238,7 +299,7 @@ def main():
             search.fill('definitely-no-answer')
             expect(page.locator('.help-empty')).to_be_visible()
             search.fill('')
-            expect(page.locator('.help-question:visible')).to_have_count(22)
+            expect(page.locator('.help-question:visible')).to_have_count(23)
             summary=page.locator('#today summary');summary.focus();page.keyboard.press('Enter')
             expect(page.locator('#today')).to_have_attribute('open','')
             for anchor in ANCHORS:

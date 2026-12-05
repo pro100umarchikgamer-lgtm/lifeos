@@ -98,6 +98,13 @@
     return content;
   }
 
+  // Use the importer's own translations for supported files and scanned PDFs.
+  function statementFacts(locale) {
+    const copies = root.UladimI18n.copy('grp_483a7f1d812d', {en: {help: '', import_pdf_scanned: ''}});
+    const copy = copies[locale] || copies.en;
+    return [copy.help, copy.import_pdf_scanned].filter(value => value && !value.startsWith('loc_'));
+  }
+
 
   // Public pages and the registration dialog use the same release facts and copy.
   const node=(tag,text,className)=>{
@@ -338,6 +345,6 @@ const LEGAL_FACTS=Object.freeze({
  ]);
  }
 
-  root.UladimPublicPages = {safeLink, previewUrl, renderBlock, renderRegion, field, region, load,
+  root.UladimPublicPages = {safeLink, previewUrl, renderBlock, renderRegion, field, region, load, statementFacts,
     legalFacts, legalContactAddress, legalSafety, renderReader, renderLegal};
 })(globalThis);

@@ -186,7 +186,7 @@
         ],
         "statement": [
           "Импорт банковской выписки",
-          "Проверьте пространство и добавьте счёт нужной валюты. Откройте «Операции → Импортировать выписку». Выберите файл банка. Поддерживаются CSV, XLSX и некоторые текстовые PDF.",
+          "Проверьте пространство и добавьте счёт нужной валюты. Откройте «Операции → Импортировать выписку». Выберите файл банка.",
           "Проверьте счёт, валюту, даты, знаки сумм и совпадения. Если порядок дня и месяца неясен, выберите его в предпросмотре. Отметьте нужные операции и нажмите «Импортировать выбранное».",
           "Если PDF отсканирован, защищён паролем или читается неверно, скачайте CSV или XLSX в банке. Проверьте результат в «Операциях» до повторной загрузки."
         ],
@@ -278,7 +278,7 @@
         ],
         "statement": [
           "Import a bank statement",
-          "Check the space and add an account in the right currency. Open Transactions → Import statement and choose the file from your bank. CSV, XLSX and some text PDFs are supported.",
+          "Check the space and add an account in the right currency. Open Transactions → Import statement and choose the file from your bank.",
           "Check the account, currency, dates, amount signs and matches. If the day and month could be reversed, choose the correct order in the preview. Select the transactions you want and choose Import selected.",
           "If a PDF is scanned, password-protected or reads incorrectly, download a CSV or XLSX from your bank. Check Transactions before importing again."
         ],
@@ -370,7 +370,7 @@
         ],
         "statement": [
           "Bank ko‘chirmasini import qilish",
-          "Makonni tekshiring va kerakli valyutada hisob qo‘shing. «Amallar → Ko‘chirmani import qilish»ni ochib, bank faylini tanlang. CSV, XLSX va ayrim matnli PDF fayllar o‘qiladi.",
+          "Makonni tekshiring va kerakli valyutada hisob qo‘shing. «Amallar → Ko‘chirmani import qilish»ni ochib, bank faylini tanlang.",
           "Hisob, valyuta, sanalar, summalarning ishorasi va mos yozuvlarni tekshiring. Kun va oy tartibi noaniq bo‘lsa, oldindan ko‘rishda to‘g‘ri tartibni tanlang. Kerakli amallarni belgilab, tanlanganlarni import qiling.",
           "PDF skanerlangan, parol bilan himoyalangan yoki noto‘g‘ri o‘qilsa, bankdan CSV yoki XLSX yuklang. Qayta importdan oldin «Amallar»dagi natijani tekshiring."
         ],
@@ -462,7 +462,7 @@
         ],
         "statement": [
           "Банк кўчирмасини импорт қилиш",
-          "Маконни текширинг ва керакли валютада ҳисоб қўшинг. «Амаллар → Кўчирмани импорт қилиш»ни очиб, банк файлини танланг. CSV, XLSX ва айрим матнли PDF файллар ўқилади.",
+          "Маконни текширинг ва керакли валютада ҳисоб қўшинг. «Амаллар → Кўчирмани импорт қилиш»ни очиб, банк файлини танланг.",
           "Ҳисоб, валюта, саналар, суммаларнинг ишораси ва мос ёзувларни текширинг. Кун ва ой тартиби ноаниқ бўлса, олдиндан кўришда тўғри тартибни танланг. Керакли амалларни белгилаб, танланганларни импорт қилинг.",
           "PDF сканерланган, парол билан ҳимояланган ёки нотўғри ўқилса, банкдан CSV ёки XLSX юкланг. Қайта импортдан олдин «Амаллар»даги натижани текширинг."
         ],
