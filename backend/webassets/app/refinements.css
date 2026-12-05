@@ -378,6 +378,10 @@ body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-no
  body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .today-money-row>div{row-gap:0}
  body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .money-display{line-height:1.25}
 }
+@media(max-width:359px){
+ /* Keep the summary compact when wide glyphs wrap whole measures onto another line. */
+ body[data-design=clarity][data-reference-layout=b12] #root .today-page .today-finance-brief .today-money-row{row-gap:1px;padding-block:2px}
+}
 
 body[data-design=clarity][data-reference-layout=b12] #root .today-page{
  --today-accent-surface:color-mix(in srgb,var(--ux-green) 7%,var(--today-card));
