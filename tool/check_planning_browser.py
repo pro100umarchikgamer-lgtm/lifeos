@@ -1,6 +1,7 @@
 """Task and calendar acceptance through the real Web app and an isolated database."""
 import argparse
 from datetime import datetime, timezone
+import json
 import os
 from pathlib import Path
 import re
@@ -49,6 +50,47 @@ def hittable(control):
         const r = element.getBoundingClientRect();
         return element.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2));
     }'''), 'Control is covered at its centre'
+
+
+def calendar_touch(page, output):
+    open_tab(page, 'Календарь')
+    cell = page.get_by_role('button', name='6 декабря', exact=True)
+    geometry = cell.evaluate('''element => {
+        const r = element.getBoundingClientRect();
+        const x = r.x + r.width / 2, y = r.y + r.height / 2;
+        const hit = document.elementFromPoint(x, y);
+        const nav = document.querySelector('.reference-sidebar').getBoundingClientRect();
+        return {x, y, navTop: nav.top, scrollY,
+            hitsDate: element.contains(hit), target: hit?.closest('button')?.innerText};
+    }''')
+    assert geometry['scrollY'] == 0, 'Use the unscrolled month view'
+    width = page.viewport_size['width']
+    screenshot(page, output, f'calendar-touch-{width}-before')
+    # Tap the reported point without locator scrolling or retrying failed hit tests.
+    page.touchscreen.tap(geometry['x'], geometry['y'])
+    main = page.locator('main')
+    view = main.get_attribute('data-view')
+    print('CALENDAR_TOUCH', width, json.dumps({**geometry, 'viewAfterTap': view},
+                                            ensure_ascii=False), flush=True)
+    screenshot(page, output, f'calendar-touch-{width}-after')
+    assert geometry['hitsDate'], 'Tap at the date centre was intercepted'
+    expect(page.locator('.nav button[data-tab=calendar]')).to_have_attribute('aria-current', 'page')
+    expect(main.get_by_role('heading', name='Профиль', exact=True)).to_have_count(0)
+    expect(cell).to_have_attribute('aria-pressed', 'true')
+    expect(main.locator('.calendar-agenda-date')).to_have_accessible_name('воскресенье, 6 декабря')
+
+
+def calendar_touch_sizes(browser, output, https):
+    with fixture(https=https) as (origin, *_):
+        context, page, errors = configure_context(browser, origin, 'Asia/Tashkent', 320, 820, touch=True)
+        with context:
+            calendar_touch(page, output)
+            for width, height in ((360, 820), (390, 844)):
+                page.set_viewport_size({'width': width, 'height': height})
+                page.goto(origin + '/app')
+                expect(page.get_by_role('heading', name='Сегодня', exact=True)).to_be_visible()
+                calendar_touch(page, output)
+            assert not errors, errors
 
 
 def calendar_layout(page, output, failures):
@@ -197,9 +239,10 @@ def sign_out(page):
     expect(page.get_by_role('heading', name='Войти', exact=True)).to_be_visible()
 
 
-def configure_context(browser, origin, zone, width, height, *, pwa=False):
+def configure_context(browser, origin, zone, width, height, *, pwa=False, touch=False):
     context = browser.new_context(viewport={'width': width, 'height': height},
                                   timezone_id=zone, locale='ru-RU', reduced_motion='reduce',
+                                  is_mobile=touch, has_touch=touch,
                                   service_workers='allow' if pwa else 'block',
                                   ignore_https_errors=origin.startswith('https:'))
     page = context.new_page()
@@ -318,6 +361,7 @@ def main():
         with getattr(playwright, args.engine).launch(**launch) as browser:
             print('BROWSER', args.engine, browser.version, 'DB',
                   'PostgreSQL' if os.environ.get('ULADIM_WEB_TEST_DATABASE_URL') else 'SQLite', flush=True)
+            calendar_touch_sizes(browser, args.output, https=args.engine == 'webkit')
             for width, height in ((320, 820), (390, 844), (820, 1180), (1180, 820)):
                 context, page, errors = configure_context(browser, origin, 'Asia/Tashkent', width, height)
                 with context:

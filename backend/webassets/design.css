@@ -3226,6 +3226,11 @@ body[data-design=clarity][data-reference-layout=b12] #root .calendar-page .calen
 body[data-design=clarity][data-reference-layout=b12] #root .calendar-page .calendar-day-layout>.calendar-toolbar{border:1px solid var(--ux-border);border-radius:9px;padding-block-end:22px}
 body[data-design=clarity][data-reference-layout=b12] #root .calendar-page .calendar-day-layout .calendar-agenda{min-height:320px}
 
+@media(max-width:359px){
+ html:not([data-telegram-mini=true]) body[data-design=clarity][data-reference-layout=b12] #root .calendar-page .intro h1{font-size:26px}
+ html:not([data-telegram-mini=true]) body[data-design=clarity][data-reference-layout=b12] #root .calendar-page .intro>button.calendar-new-event{gap:6px;padding-inline:8px}
+}
+
 body[data-design=clarity][data-reference-layout=b12] #root .notes-page .notes-toolbar{display:flex;align-items:center;justify-content:space-between;gap:18px;max-width:none;margin:0 0 22px;padding:0 0 17px;border-bottom:1px solid var(--ux-border)}
 body[data-design=clarity][data-reference-layout=b12] #root .notes-page .notes-library-heading{display:flex;align-items:center;gap:9px;flex:none}
 body[data-design=clarity][data-reference-layout=b12] #root .notes-page .notes-library-heading h2{font-size:14px;font-weight:600;line-height:1.5;letter-spacing:0;margin:0}
