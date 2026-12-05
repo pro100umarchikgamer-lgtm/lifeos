@@ -9,13 +9,16 @@ class TelegramFinanceParseTests(unittest.TestCase):
         cases = {
             'cash':('−350 рублей НАЛИЧНЫМИ','paid 350 EUR in cash','+25 000 UZS naqd pul','10 000 сўм нақдга'),
             'card':('+350 рублей на карту','−350 ₽ карточкой','−350 ₽ моей банковской картой',
-                    'paid 350 EUR with my debit card',
+                    '−350 RUB с моей зарплатной карты','paid 350 EUR with my debit card',
                     '+25 000 UZS kartamga','−10 000 сўм карта орқали'),
             'ambiguous':('−350 ₽ наличными или картой','−350 ₽ не наличными','−350 ₽ без карты',
-                         '−350 RUB не моей банковской картой',
+                         '−350 RUB не моей банковской картой','−350 RUB не моей зарплатной картой',
+                         '−350 RUB не своей личной картой','−350 RUB не с моей карты',
+                         '−350 RUB не через чужую виртуальную карту','−350 RUB без вашей новой карточки',
+                         '−350 RUB с моей личной карты или наличными',
                          '−350 EUR not by card','−350 EUR without a card','−350 EUR not in cash',
                          '−350 UZS naqd pul emas','−350 UZS карта орқали эмас'),
-            None:('кофе 350 рублей','buy a birthday card','карта лояльности','cashback','cardboard',
+            None:('кофе 300 ₽','кофе 350 рублей','buy a birthday card','карта лояльности','cashback','cardboard',
                   'банкнота наличнымислово','kartadagi')
         }
         for expected, messages in cases.items():

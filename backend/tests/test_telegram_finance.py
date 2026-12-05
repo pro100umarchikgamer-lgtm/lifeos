@@ -103,6 +103,8 @@ class FinanceScenarios:
         self.assertEqual((saved['account_id'],saved['amount_minor']),(wallet,123456))
         self.assertEqual(self.pilot.process(self.update(11,'−50 RUB by card')).kind,'finance_saved')
         self.assertIn((card,5000),[(r['data']['account_id'],r['data']['amount_minor']) for r in self.entries()])
+        self.assertEqual(self.pilot.process(self.update(12,'−60 RUB моей зарплатной картой')).kind,'finance_saved')
+        self.assertIn((card,6000),[(r['data']['account_id'],r['data']['amount_minor']) for r in self.entries()])
 
     def test_quick_unresolved_payment_never_uses_default_account(self):
         card = self.put_account('Fixture card')
@@ -176,6 +178,15 @@ class FinanceScenarios:
 
     def test_quick_auto_waits_when_my_bank_card_is_negated(self):
         self.assert_negated_card_needs_payment_and_confirmation('не моей банковской картой')
+
+    def test_quick_auto_waits_when_my_payroll_card_is_negated(self):
+        self.assert_negated_card_needs_payment_and_confirmation('не моей зарплатной картой')
+
+    def test_quick_auto_waits_when_own_personal_card_is_negated(self):
+        self.assert_negated_card_needs_payment_and_confirmation('не своей личной картой')
+
+    def test_quick_auto_waits_when_payment_from_my_card_is_negated(self):
+        self.assert_negated_card_needs_payment_and_confirmation('не с моей карты')
 
     def test_quick_auto_waits_when_credit_card_is_negated(self):
         self.assert_negated_card_needs_payment_and_confirmation('не кредитной картой')

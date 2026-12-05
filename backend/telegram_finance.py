@@ -134,7 +134,8 @@ class TelegramFinance:
         quick = preferences['mode']=='quick'
         hint = parse_payment_hint(text) if quick else None
         payment = hint if hint in PAYMENT_TYPES else None
-        if hint and (account is None or preferences['payment_accounts'].get(account['id']) != hint):
+        if hint == 'ambiguous' or (
+                payment and (account is None or preferences['payment_accounts'].get(account['id']) != payment)):
             # A different or unresolved payment method supplies no reliable default currency.
             account, fallback = None, None
         capture = parse_finance_text(text,default_currency=fallback)
