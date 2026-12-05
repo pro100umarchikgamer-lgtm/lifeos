@@ -79,16 +79,36 @@ const TELEGRAM_AUTH_COPY={
  'uz-Cyrl':['Телеграм орқали кириш','Телеграм орқали кириб бўлмади. ULADIM созламаларидаги уланишни текширинг.']
 };
 const telegramAuthCopy=()=>TELEGRAM_AUTH_COPY[authLanguage]||TELEGRAM_AUTH_COPY.en;
+const TELEGRAM_LOGIN_FEEDBACK={
+ ru:{cancelled:'Вход через Telegram отменён. Вы можете попробовать ещё раз или выбрать другой способ входа.',unlinked:'Для этого Telegram-аккаунта вход ещё не подключён. Войдите привычным способом и подключите его в настройках безопасности ULADIM.'},
+ en:{cancelled:'Telegram sign-in was cancelled. Try again or choose another way to sign in.',unlinked:'This Telegram account is not connected for sign-in yet. Sign in as usual and connect it in ULADIM security settings.'},
+ 'uz-Latn':{cancelled:'Telegram orqali kirish bekor qilindi. Qayta urinib ko‘ring yoki boshqa kirish usulini tanlang.',unlinked:'Bu Telegram hisobi orqali kirish hali ulanmagan. Odatdagi usulda kiring va uni ULADIM xavfsizlik sozlamalarida ulang.'},
+ 'uz-Cyrl':{cancelled:'Телеграм орқали кириш бекор қилинди. Қайта уриниб кўринг ёки бошқа кириш усулини танланг.',unlinked:'Бу Телеграм ҳисоби орқали кириш ҳали уланмаган. Одатдаги усулда киринг ва уни ULADIM хавфсизлик созламаларида уланг.'}
+};
+function telegramLoginFeedback(code){
+ const copy=TELEGRAM_LOGIN_FEEDBACK[authLanguage]||TELEGRAM_LOGIN_FEEDBACK.en;
+ if(code==='telegram_login_cancelled')return copy.cancelled;
+ if(code==='telegram_login_unlinked')return copy.unlinked;
+ return telegramAuthCopy()[1];
+}
+
+function telegramLoginNotice(code){
+ login();
+ const message=el('p',telegramLoginFeedback(code),'notice');
+ message.setAttribute('role','status');
+ app.querySelector('.auth-form-panel h1').after(message);
+}
 
 async function telegramLoginReturn(){
  const url=new URL(location.href);url.searchParams.delete('telegramLogin');
  history.replaceState(null,'',url.pathname+url.search+url.hash);
  try{
   const result=await api('telegram-login/complete',{});
-  if(result.error)throw new Error(telegramAuthCopy()[1]);
+  if(result.error){telegramLoginNotice(result.error);return;}
   if(result.mfa_required){loginMfa(result.challenge,'telegram-login/mfa');return;}
+  if(result.authenticated!==true)throw new Error();
   csrf=result.csrf;await dashboard();
- }catch{login();notice(telegramAuthCopy()[1]);}
+ }catch{telegramLoginNotice();}
 }
 
 function login(){

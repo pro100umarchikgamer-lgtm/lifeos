@@ -116,6 +116,25 @@ test('removes launch proof from the URL and transfers it once without retaining 
   assert.equal(reload.takeLaunchData(), '');
 });
 
+test('hands a fresh native launch to the app when Telegram reuses the same document', () => {
+  const { host, windowEvents } = launch();
+  const received = [];
+  host.UladimTelegramShell.onLaunch(() => received.push(host.UladimTelegramShell.takeLaunchData()));
+  for (const proof of ['user=fixture&auth_date=123&signature=first', 'user=fixture&auth_date=124&signature=second']) {
+    host.location.hash = '#tgWebAppData=' + encodeURIComponent(proof);
+    windowEvents.dispatchEvent(new Event('hashchange'));
+    assert.equal(received.at(-1), proof);
+    assert.equal(host.location.hash, '');
+    assert.equal(host.UladimTelegramShell.signedLaunch, true);
+    assert.equal(JSON.stringify(host.history.state), '{"uladimTelegramLaunch":true}');
+    assert.equal(host.UladimTelegramShell.takeLaunchData(), '');
+  }
+  host.location.hash = '#content';
+  windowEvents.dispatchEvent(new Event('hashchange'));
+  assert.equal(received.length, 2);
+  assert.equal(host.location.hash, '#content');
+});
+
 test('duplicate and oversized launch parameters do not reach the exchange', () => {
   for (const hash of ['#tgWebAppData=user%3D1&tgWebAppData=user%3D2', '#tgWebAppData=user%3D' + 'a'.repeat(16384)]) {
     const { host } = launch(390, 844, { hash });

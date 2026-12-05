@@ -58,7 +58,7 @@ def signed_launch(key, timestamp, sender):
     return urlencode(fields)
 
 
-def check_linked_launch(browser, evidence_dir):
+def check_linked_launch(browser, evidence_dir, *, native_only=False):
     private_key = Ed25519PrivateKey.generate()
     services = {}
 
@@ -133,6 +133,43 @@ def check_linked_launch(browser, evidence_dir):
                 'tgWebAppData': signed_launch(private_key, int(backend.clock()), sender),
                 'tgWebAppPlatform': 'webk', 'tgWebAppVersion': '8.0',
             })
+
+        # No site cookies. Simulate a delayed native launch on an existing document,
+        # then a new WebView after closing it, using a distinct signed proof each time.
+        for width, height in ((320, 760), (390, 844), (820, 1024)):
+            with browser.new_context(ignore_https_errors=True, service_workers='block', locale='ru-RU',
+                                     viewport={'width': width, 'height': height}, has_touch=True) as mobile:
+                mobile.add_init_script('window.TelegramWebviewProxy = {postEvent() {}}')
+                exchange = '**/account/api/telegram-mini/session'
+                account = '**/account/api/session'
+                page = mobile.new_page()
+                page.goto(home_url)
+                expect(page.get_by_role('link', name=reopen_label, exact=True)).to_be_visible()
+                expect(page.locator('input[name=password]')).to_have_count(0)
+                initial_document = page.evaluate('performance.timeOrigin')
+                fresh = urlsplit(launch_url(SENDER)).fragment
+                with page.expect_response(account) as principal, page.expect_response(exchange, timeout=5000) as opened:
+                    page.evaluate('hash => { location.hash = hash; }', fresh)
+                assert opened.value.status == 200 and principal.value.json()['email'] == 'web@example.test'
+                expect(page.get_by_role('heading', name='Сегодня', exact=True)).to_be_visible()
+                assert page.evaluate('performance.timeOrigin') == initial_document
+                assert page.evaluate('location.hash') == ''
+                assert not mobile.cookies(origin)
+                page.close()
+
+                reopened = mobile.new_page()
+                with reopened.expect_response(exchange) as opened, reopened.expect_response(account) as principal:
+                    reopened.goto(launch_url(SENDER))
+                assert opened.value.status == 200 and principal.value.json()['email'] == 'web@example.test'
+                expect(reopened.get_by_role('heading', name='Сегодня', exact=True)).to_be_visible()
+                expect(reopened.locator('input[name=password]')).to_have_count(0)
+                assert not mobile.cookies(origin)
+                if evidence_dir:
+                    evidence_dir.mkdir(parents=True, exist_ok=True)
+                    reopened.screenshot(path=evidence_dir / f'native-reopen-{width}.png', animations='disabled')
+        print('TELEGRAM_NATIVE_REOPEN_PASS delayed fragment in same document, fresh reopen, no cookies, 320/390/820', flush=True)
+        if native_only:
+            return
 
         # Start with a valid normal browser cookie. Telegram's user is still authoritative.
         other = context.new_page()
@@ -209,14 +246,6 @@ def check_linked_launch(browser, evidence_dir):
             expect(duplicate.locator('.nav')).to_have_count(0)
             duplicate.close()
 
-        # The native chat-menu button starts a fresh session too.
-        native = context.new_page()
-        native.add_init_script('window.TelegramWebviewProxy = {postEvent() {}}')
-        native.goto(launch_url(SENDER))
-        expect(native.get_by_role('heading', name='Сегодня', exact=True)).to_be_visible()
-        expect(native.locator('input[name=password]')).to_have_count(0)
-        native.close()
-
         def mini_session_status(frame_page, token):
             # A real same-origin request with exactly the credential issued to this synthetic launch.
             return frame_page.frames[-1].evaluate("""async token => {
@@ -260,7 +289,16 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--evidence', type=Path)
     parser.add_argument('--linked-evidence-dir', type=Path)
+    parser.add_argument('--native-only', action='store_true')
+    parser.add_argument('--engine', choices=('chromium', 'webkit'), default='chromium')
     args = parser.parse_args()
+    if args.native_only:
+        with sync_playwright() as runtime:
+            binary = os.environ.get('ULADIM_CHROMIUM') if args.engine == 'chromium' else None
+            browser = getattr(runtime, args.engine).launch(**({'executable_path': binary} if binary else {}))
+            check_linked_launch(browser, args.linked_evidence_dir, native_only=True)
+            browser.close()
+        return
     with patch('tool.check_web_platform.Application', side_effect=configured_app), \
             fixture(https=True) as (origin, *_), sync_playwright() as runtime:
         binary = os.environ.get('ULADIM_CHROMIUM')

@@ -52,7 +52,7 @@ let calendarMode='month',savedLanguage='';
 let packs={},alertTimer,navObserver,privateEpoch=0,redrawFinance=null,backgroundDirty=false;
 const personalLayoutCache=new Map(),personalLayoutMounts=new Set();
 const sessionEvents=!telegramShell?.signedLaunch&&typeof BroadcastChannel==='function'?new BroadcastChannel('uladim-session'):null;
-sessionEvents?.addEventListener('message',event=>{if(event.data==='signed-out'){window.UladimReferrals?.forget();clearIdentity();login();}});
+sessionEvents?.addEventListener('message',event=>{if(!telegramShell?.signedLaunch&&event.data==='signed-out'){window.UladimReferrals?.forget();clearIdentity();login();}});
 const pendingDeletes=new Map();
 const quickTasks=new Map();
 const taskChanges=new Map();
@@ -158,6 +158,9 @@ function telegramEntry(reason,retry){
 async function startTelegramSession(){
  let proof=telegramShell.takeLaunchData();
  const epoch=privateEpoch;
+ const status=E('p',telegramReopenCopy()[2]);status.setAttribute('role','status');
+ const splash=append(E('main',undefined,'boot-splash'),E('h1','ULADIM'),status);splash.id='content';
+ root.replaceChildren(splash);
  async function attempt(){
   try{
    if(!miniSessionToken){
@@ -735,7 +738,7 @@ function settingsInline(title,build,trigger){
 }
 async function finishSignOut(){
  try{await call('logout',{});}catch(error){error.displayMessage=globalThis.UladimI18n.copy("grp_a6e916b61e61",{ru:'Не удалось подтвердить выход. Проверьте подключение и повторите.',en:'Could not confirm sign-out. Check your connection and retry.','uz-Latn':'Chiqish tasdiqlanmadi. Ulanishni tekshiring va takrorlang.','uz-Cyrl':'Чиқиш тасдиқланмади. Уланишни текширинг ва такрорланг.'})[state.lang]||'Could not confirm sign-out. Check your connection and retry.';throw error;}
- window.UladimReferrals?.forget();clearIdentity();sessionEvents?.postMessage('signed-out');login();
+ window.UladimReferrals?.forget();clearIdentity();if(!telegramShell?.signedLaunch)sessionEvents?.postMessage('signed-out');login();
  const status=E('p',sessionCopy('done'),'signout-success');status.setAttribute('role','status');root.querySelector('.auth-form-panel')?.prepend(status);
 }
 function signoutPage(host){
@@ -3257,7 +3260,11 @@ async function backgroundRefresh(){
 window.addEventListener('online',()=>backgroundRefresh().catch(report));
 window.addEventListener('offline',()=>{updateSyncStatus();toast(t('web_online'));});
 window.addEventListener('pagehide',()=>{clearIdentity();root.replaceChildren();alerts.replaceChildren();});
-window.addEventListener('pageshow',e=>{if(e.persisted)start().catch(error=>{if(error.code==='unauthorized'){clearIdentity();login();}else report(error);});});
+window.addEventListener('pageshow',event=>{
+ if(!event.persisted)return;
+ if(telegramShell?.signedLaunch){if(!root.firstChild)telegramEntry('reopen');return;}
+ start().catch(error=>{if(error.code==='unauthorized'){clearIdentity();login();}else report(error);});
+});
 document.addEventListener('visibilitychange',()=>{if(document.visibilityState==='visible')backgroundRefresh().catch(report);});
 document.addEventListener('focusout',()=>requestAnimationFrame(()=>{flushBackground();inboxCenter().stage();}));
 setInterval(()=>{if(document.visibilityState==='visible'&&navigator.onLine)backgroundRefresh().catch(report);},30000);
@@ -3277,6 +3284,7 @@ telegramShell?.start(()=>{
  if(!root.querySelector('.quick-capture')?.requestTelegramBack?.())telegramShell.close();
 },()=>Boolean(document.querySelector('dialog[open]')||root.querySelector('input[name=quick-task]')?.value.trim()));
 (async()=>{
+ const bootEpoch=privateEpoch;
  try{
   packs=await (await fetch('/app/assets/locales.json',{cache:'no-store'})).json();
   if(!packs[state.lang])state.lang='ru';
@@ -3288,11 +3296,8 @@ telegramShell?.start(()=>{
    if(useHint)preferences();
   }
   await globalThis.UladimI18n.load(packs);globalThis.UladimI18n.setLanguage(state.lang);window.UladimReferrals?.configureCopies(packs);applyTheme();
-  if(telegramShell?.signedLaunch){
-   const status=root.querySelector('.boot-splash [role=status]');
-   if(status)status.textContent=telegramReopenCopy()[2];
-   await startTelegramSession();return;
-  }
+  telegramShell?.onLaunch(()=>{clearIdentity();void startTelegramSession();});
+  if(telegramShell?.signedLaunch){await startTelegramSession();return;}
   // Without Telegram proof, a cross-site frame cannot use the ordinary Strict cookie.
   if(telegramWebFrame){telegramWebHandoff();return;}
   if(telegramShell&&document.documentElement.dataset.telegramReopen){telegramEntry('reopen');return;}
@@ -3304,11 +3309,12 @@ telegramShell?.start(()=>{
    else if(callback.get('google')==='return')await googleReturn();
    else await start();
   }catch(error){
+   if(bootEpoch!==privateEpoch&&telegramShell?.suppliedLaunch)return;
    if(error.code==='unauthorized'){login();if(new URLSearchParams(location.search).get('action')==='signup')await signup();}
    else{login();report(error);}
   }
   if('serviceWorker'in navigator)navigator.serviceWorker.register('/app/sw.js',{scope:'/app'}).catch(()=>{});
- }catch{root.textContent='ULADIM · '+t('retry');}
+ }catch{if(bootEpoch===privateEpoch||!telegramShell?.suppliedLaunch)root.textContent='ULADIM · '+t('retry');}
 })();
 
 const SIGNUP_COPY = globalThis.UladimI18n.copy("grp_9637d353b44e",{

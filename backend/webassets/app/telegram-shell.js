@@ -4,16 +4,25 @@
 (function(root){
  const document=root.document,html=document.documentElement;
  if(html.dataset.telegramMini!=='true')return;
- const fragment=new URLSearchParams(root.location.hash.slice(1));
- const envelopes=fragment.getAll('tgWebAppData');
- const suppliedLaunch=envelopes.length>0;
- let launchData=envelopes.length===1&&envelopes[0].length<=16384&&envelopes[0].includes('=')?envelopes[0]:'';
- const signedLaunch=Boolean(launchData||root.history?.state?.uladimTelegramLaunch);
- if([...fragment.keys()].some(key=>key.startsWith('tgWebApp'))){
-  // Only a UI marker survives reload. Telegram proof is kept in memory until exchange.
+ let launchData='',suppliedLaunch=false,launchListener;
+ let signedLaunch=Boolean(root.history.state?.uladimTelegramLaunch);
+ function captureLaunch(){
+  const fragment=new URLSearchParams(root.location.hash.slice(1));
+  if(![...fragment.keys()].some(key=>key.startsWith('tgWebApp')))return;
+  const envelopes=fragment.getAll('tgWebAppData');
+  if(envelopes.length){
+   suppliedLaunch=true;
+   launchData=envelopes.length===1&&envelopes[0].length<=16384&&envelopes[0].includes('=')?envelopes[0]:'';
+   signedLaunch ||= Boolean(launchData);
+  }
+  // Only a UI marker survives reload. The signed proof stays in memory until exchange.
   const state=signedLaunch?{...root.history.state,uladimTelegramLaunch:true}:root.history.state;
   root.history.replaceState(state,'',root.location.pathname+root.location.search);
+  if(envelopes.length)launchListener?.();
  }
+ captureLaunch();
+ // Telegram may deliver a fresh envelope when reusing the current document.
+ root.addEventListener('hashchange',captureLaunch);
  const proxy=root.TelegramWebviewProxy;
  const native=typeof proxy?.postEvent==='function';
  const framed=Boolean(root.parent&&root.parent!==root);
@@ -96,7 +105,9 @@
  document.addEventListener('focusin',update);
  document.addEventListener('focusout',()=>root.requestAnimationFrame(update));
  update();
- root.UladimTelegramShell={native,framed,signedLaunch,suppliedLaunch,url,open,openBotInvite,
+ root.UladimTelegramShell={native,framed,url,open,openBotInvite,
+  get signedLaunch(){return signedLaunch;},get suppliedLaunch(){return suppliedLaunch;},
+  onLaunch(listener){launchListener=listener;},
   takeLaunchData(){const value=launchData;launchData='';return value;},close:()=>post('web_app_close'),start(onBack,needsGuard){
   back=onBack;
   if(!native&&!framed)return;

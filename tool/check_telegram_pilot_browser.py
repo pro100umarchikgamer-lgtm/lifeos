@@ -949,13 +949,18 @@ def main():
                 db.execute('INSERT INTO account_credentials VALUES(?,1) ON CONFLICT(user_id) DO NOTHING',(public_actor['id'],))
                 db.execute('INSERT INTO telegram_login_identities VALUES(?,?,?)',('1234567890','synthetic-subject',public_actor['id']))
 
+            outcome = 'cancelled'
+
             def telegram_callback(route):
                 query = parse_qs(urlsplit(route.request.url).query)
                 now = int(public_backend.clock())
-                oidc_claims.update(iss=ISSUER,aud='1234567890',sub='synthetic-subject',
+                subject = 'unlinked-subject' if outcome == 'unlinked' else 'synthetic-subject'
+                # Even a matching email cannot stand in for the connected subject.
+                oidc_claims.update(iss=ISSUER,aud='1234567890',sub=subject,email=public_actor['email'],
                                    nonce=query['nonce'][0],iat=now,exp=now+120)
+                result = {'error':'access_denied'} if outcome == 'cancelled' else {'code':'synthetic-public-provider-code'}
                 callback = public_origin+'/account/api/telegram-login/callback?' + urlencode({
-                    'state':query['state'][0],'code':'synthetic-public-provider-code',
+                    'state':query['state'][0],**result,
                 })
                 route.fulfill(content_type='text/html',
                               body=f'<meta http-equiv="refresh" content="0;url={escape(callback, quote=True)}">')
@@ -973,10 +978,24 @@ def main():
             sign_in=page.get_by_role('link',name='Войти',exact=True).first
             expect(sign_in).to_have_attribute('href','/account')
             sign_in.click()
-            page.get_by_role('button',name='Войти через Telegram',exact=True).click()
+            telegram_login = page.get_by_role('button', name='Войти через Telegram', exact=True)
+            google_login = page.get_by_role('button', name='Продолжить с Google', exact=True)
+            for outcome, feedback in (
+                ('cancelled', 'Вход через Telegram отменён.'),
+                ('unlinked', 'Для этого Telegram-аккаунта вход ещё не подключён.'),
+            ):
+                expect(telegram_login).to_be_visible()
+                expect(google_login).to_be_visible()
+                telegram_login.click()
+                expect(page.get_by_text(feedback, exact=False)).to_be_visible()
+                expect(google_login).to_be_visible()
+                assert page.url == public_origin+'/account'
+                assert page.request.get(public_origin+'/account/api/session').status == 401
+            outcome = 'linked'
+            telegram_login.click()
             page.wait_for_url(public_origin+'/account')
             expect(page.get_by_role('heading',name='Двухфакторная защита',exact=True)).to_be_visible()
-            assert len(completed) == 1
+            assert len(completed) == 3
             assert page.request.get(public_origin+'/account/api/session').status==401
             page.locator('input[name=code]').fill(totp(seed,int(public_backend.clock())//30+1))
             with page.expect_response(lambda response: response.url.endswith('/account/api/telegram-login/mfa')) as mfa:
@@ -984,6 +1003,21 @@ def main():
             assert mfa.value.status==200
             expect(page.get_by_role('heading',name='Сегодня',exact=True)).to_be_visible()
             assert page.request.get(public_origin+'/account/api/session').json()['user_id']==public_actor['id']
+            print('TELEGRAM_WEB_LOGIN_PASS landing, Google alongside, cancel, unlinked subject, MFA, existing account', flush=True)
+
+        def google_only(backend, settings):
+            return Application(backend, replace(settings, google_client_id='synthetic-fixture.apps.googleusercontent.com',
+                                                google_client_secret='synthetic-unused'))
+
+        with patch('tool.check_web_platform.Application', side_effect=google_only), \
+             fixture(https=True) as (unconfigured_origin, *_), browser.new_context(
+                 ignore_https_errors=True, service_workers='block') as unconfigured:
+            page = unconfigured.new_page()
+            for path in ('/account', '/app'):
+                page.goto(unconfigured_origin+path)
+                expect(page.get_by_role('button', name='Продолжить с Google', exact=True)).to_be_visible()
+                expect(page.get_by_role('button', name='Войти через Telegram', exact=True)).to_have_count(0)
+            print('TELEGRAM_UNCONFIGURED_PASS Google visible and Telegram absent in /account and /app', flush=True)
 
         with fixture(https=True) as (recovery_origin, recovery_backend, recovery_actor, recovery_space), browser.new_context(
                 viewport={'width':390,'height':844},locale='ru-RU',timezone_id='Europe/Moscow',
