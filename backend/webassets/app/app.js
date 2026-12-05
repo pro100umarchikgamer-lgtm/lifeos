@@ -224,6 +224,16 @@ function eventColor(record){
  let hash=0;for(const char of String(record.id||record.data.title||''))hash=(Math.imul(hash,31)+char.charCodeAt(0))>>>0;
  return colors[hash%colors.length];
 }
+function openPlanningEditor(kind,record,opener,selector,options={}){
+ const workspace=state.space,tab=state.tab;
+ const restoreFocus=()=>{
+  if(workspace!==state.space||tab!==state.tab)return;
+  const control=root.querySelector(selector);
+  if(control?.getClientRects().length&&!control.disabled)control.focus({preventScroll:true});
+  else focusWorkspaceHeading();
+ };
+ editRecord(kind,record,{...options,returnFocus:opener,onSaved:restoreFocus,onDeleted:restoreFocus});
+}
 function eventRow(o,agenda=false){
  const row=E('div',undefined,'row event-row'),caption=E('div',undefined,'text');
  row.style.setProperty('--event-color',eventColor(o.record));
@@ -237,7 +247,12 @@ function eventRow(o,agenda=false){
   append(caption,title,E('p',date+' · '+when,'small'));
  }
  if(currentSpace()?.kind==='family')caption.append(E('span',t('family_'+o.record.visibility),'calendar-event-visibility'));
- return append(row,caption,iconButton('more',t('edit')+' · '+o.record.data.title,()=>editRecord('event',o.record)));
+ const edit=iconButton('more',t('edit')+' · '+o.record.data.title,()=>{
+  if(agenda)openPlanningEditor('event',o.record,edit,`.calendar-agenda [data-edit-event="${CSS.escape(o.record.id)}"]`);
+  else editRecord('event',o.record);
+ });
+ if(agenda)edit.dataset.editEvent=o.record.id;
+ return append(row,caption,edit);
 }
 const CALENDAR_COPY=globalThis.UladimI18n.copy("grp_3c98a98cc123",{
  ru:['Неделя','День','Предыдущая неделя','Следующая неделя','Предыдущий день','Следующий день'],
@@ -251,7 +266,7 @@ function offsetDate(date,days){
  return shifted;
 }
 function calendar(m){
- const addEvent=()=>editRecord('event',null,{eventDay:state.calendarDay});
+ const addEvent=(opener,selector)=>openPlanningEditor('event',null,opener,selector,{eventDay:state.calendarDay});
  const copy=globalThis.UladimI18n.copy("grp_2258c4ce0eac",{
   ru:['Планы и встречи','Ваши планы и встречи в одном месте.','Новое событие','Добавить событие'],
   en:['Plans and gatherings','Your plans and gatherings, all in one place.','New event','Add event'],
@@ -263,7 +278,8 @@ function calendar(m){
  const intro=m.querySelector('.intro'),introText=intro.firstElementChild;
  introText.prepend(E('div',copy[0],'eyebrow'));
  introText.append(E('p',copy[1],'workspace-description'));
- intro.append(addButton(copy[2],addEvent));
+ const newEvent=addButton(copy[2],()=>addEvent(newEvent,'.calendar-new-event'));
+ newEvent.classList.add('calendar-new-event');intro.append(newEvent);
  const date=new Date(state.calendarDay+'T12:00:00'),year=date.getFullYear(),month=date.getMonth();
  const [weekLabel,dayLabel,previousWeek,nextWeek,previousDay,nextDay]=CALENDAR_COPY[state.lang]||CALENDAR_COPY.en;
  const weekStart=offsetDate(date,-((date.getDay()+6)%7));
@@ -372,18 +388,32 @@ function calendar(m){
   for(const o of selected){const row=eventRow(o,true);row.dataset.visibility=o.record.visibility;events.append(row);}
   agenda.append(events);
  }else agenda.append(emptyPanel('calendar',t('web_no_events')));
- const add=addButton(copy[3],addEvent);add.classList.add('calendar-add-event');agenda.append(add);
+ const add=addButton(copy[3],()=>addEvent(add,'.calendar-add-event'));add.classList.add('calendar-add-event');agenda.append(add);
  const picker=E('div',undefined,'calendar-picker');
  const field=input(picker,'calendar-day',t('web_day'),'date',state.calendarDay);
  field.addEventListener('change',()=>{if(field.value)showDate(field.value,'[name=calendar-day]');});
  agenda.append(picker);
 }
-function queueDelete(r,workspace){
+function queueDelete(r,workspace,onDeleted){
  if(!navigator.onLine){toast(t('web_online'));return;}
  const epoch=privateEpoch,job={timer:null},notification=E('div',undefined,'toast undo');
- append(notification,E('span',t('web_deleted_pending')),button(t('web_cancel'),()=>{clearTimeout(job.timer);pendingDeletes.delete(r.id);notification.remove();render();}));alerts.append(notification);
- pendingDeletes.set(r.id,job);render();
- job.timer=setTimeout(async()=>{notification.remove();if(epoch!==privateEpoch){pendingDeletes.delete(r.id);return;}try{await saveOperation({id:crypto.randomUUID(),action:'record.delete',record_id:r.id,revision:r.revision},workspace);pendingDeletes.delete(r.id);await refresh();render();}catch(error){pendingDeletes.delete(r.id);if(state.session){render();report(error);toast(t('web_delete_failed'));}}},4000);
+ const redraw=(restoreFocus=false)=>{
+  const headingFocused=onDeleted&&document.activeElement===root.querySelector('main h1');
+  render();if(restoreFocus||headingFocused)onDeleted?.();
+ };
+ append(notification,E('span',t('web_deleted_pending')),button(t('web_cancel'),()=>{clearTimeout(job.timer);pendingDeletes.delete(r.id);notification.remove();redraw(true);}));alerts.append(notification);
+ pendingDeletes.set(r.id,job);redraw(true);
+ job.timer=setTimeout(async()=>{
+  notification.remove();
+  if(epoch!==privateEpoch){pendingDeletes.delete(r.id);return;}
+  try{
+   await saveOperation({id:crypto.randomUUID(),action:'record.delete',record_id:r.id,revision:r.revision},workspace);
+   pendingDeletes.delete(r.id);await refresh();redraw();
+  }catch(error){
+   pendingDeletes.delete(r.id);
+   if(state.session){redraw();report(error);toast(t('web_delete_failed'));}
+  }
+ },4000);
 }
 
 const CLARITY_COPY=globalThis.UladimI18n.copy("grp_a42b252e47ec",{
@@ -1470,7 +1500,11 @@ function taskRow(r){
    busy:false,message:saved.conflict?errorText({code:'conflict'}):pendingTaskMessage(saved.accepted)});
  }
  check.type='checkbox';check.setAttribute('aria-label',r.data.title);
- const edit=iconButton('more',t('edit')+' · '+r.data.title,()=>editRecord('task',r));
+ const edit=iconButton('more',t('edit')+' · '+r.data.title,()=>{
+  if(state.tab==='tasks')openPlanningEditor('task',r,edit,`.tasks-page [data-edit-task="${CSS.escape(r.id)}"]`);
+  else editRecord('task',r);
+ });
+ if(state.tab==='tasks')edit.dataset.editTask=r.id;
  const status=E('div',undefined,'task-change-status'),message=E('span');
  message.setAttribute('role','status');
  const retry=button(t('retry'),()=>complete(),'secondary');
@@ -1539,14 +1573,21 @@ function listTasks(m){
  const retryCreate=readTaskAction(taskActionKey('create'));
  const retryQuick=readTaskAction(taskActionKey('quick'));
  m.classList.add('tasks-page');
- title(m,'widget_tasks',retryCreate||retryQuick?null:()=>editRecord('task'));
- if(retryCreate||retryQuick)m.querySelector('.intro').append(button(t('web_task_retry_create'),()=>{
-  if(retryCreate)editRecord('task');
-  else{
-   openTabSection('today','.today-tasks h2');
-   root.querySelector('.quick-capture button')?.focus({preventScroll:true});
-  }
- },'secondary'));
+ title(m,'widget_tasks');
+ const intro=m.querySelector('.intro'),createSelector='.tasks-page .task-create';
+ if(retryCreate||retryQuick){
+  const retry=button(t('web_task_retry_create'),()=>{
+   if(retryCreate)openPlanningEditor('task',null,retry,createSelector);
+   else{
+    openTabSection('today','.today-tasks h2');
+    root.querySelector('.quick-capture button')?.focus({preventScroll:true});
+   }
+  },'secondary task-create');
+  intro.append(retry);
+ }else{
+  const add=addButton(t('add'),()=>openPlanningEditor('task',null,add,createSelector));
+  add.classList.add('task-create');intro.append(add);
+ }
  const workspace=E('div',undefined,'task-workspace'),primary=E('div',undefined,'task-primary');
  const overview=E('aside',undefined,'task-overview'),tasks=records('task'),done=tasks.filter(r=>Boolean(r.data.completed)).length;
  overview.setAttribute('aria-label',t('widget_tasks'));
@@ -1764,7 +1805,7 @@ function addAccountButton(open){
  const labels={ru:'Добавить счёт',en:'Add account','uz-Latn':'Hisob qo‘shish','uz-Cyrl':'Ҳисоб қўшиш'};
  return addButton(labels[state.lang]||t('family_kind_account'),open);
 }
-function editRecord(kind,r=null,{eventDay=localDate(),onSaved,accountId,returnFocus}={}){
+function editRecord(kind,r=null,{eventDay=localDate(),onSaved,onDeleted,accountId,returnFocus}={}){
  if(r?.deleted)return;
  if(kind==='transfer'&&r&&[r.data.from_id,r.data.to_id].some(id=>!records('account').some(a=>a.id===id))){
   dialog(t('family_kind_transfer'),container=>{
@@ -2093,7 +2134,7 @@ function editRecord(kind,r=null,{eventDay=localDate(),onSaved,accountId,returnFo
    await guard.close();render();
  },'secondary');reload.hidden=!operation&&!draft&&!pendingTask;more.append(reload);
  editor.addEventListener('submiterror',event=>{if(operation||['conflict','revision_conflict'].includes(event.detail.code))reload.hidden=false;});
- const remove=r.editable?button(t('delete'),async()=>{await guard.close();queueDelete(r,workspace);},'danger'):null;
+ const remove=r.editable?button(t('delete'),async()=>{await guard.close();queueDelete(r,workspace,onDeleted);},'danger'):null;
  const lockActions=()=>{reload.disabled=editor.dataset.pending==='true';if(remove)remove.disabled=editor.dataset.pending==='true'||Boolean(operation)||editor.querySelector('fieldset').disabled;};
  editor.addEventListener('pendingchange',lockActions);lockActions();if(remove)more.append(remove);editor.append(more);}
  const scrolling=E('div',undefined,'editor-fields'),fieldset=editor.querySelector('fieldset');fieldset.replaceWith(scrolling);scrolling.append(fieldset);const more=editor.querySelector('.editor-more');if(more)scrolling.append(more);
