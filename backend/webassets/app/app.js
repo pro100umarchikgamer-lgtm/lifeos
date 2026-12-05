@@ -880,7 +880,7 @@ function login(emailHint=''){
   divider.setAttribute('aria-hidden','true');
   append(m,divider,button(telegramShell?miniCopy().google:t('account_google_sign_in'),()=>beginGoogle(),'focus-login-google'));
   if(telegramShell){
-   const setup=button(miniGooglePasswordCopy().entry,()=>recover({google:true}));
+   const setup=button(googlePasswordSetupCopy().entry,()=>recover({google:true}));
    m.append(append(E('div',undefined,'focus-login-links focus-login-google-password'),setup));
   }
  }
@@ -925,9 +925,9 @@ async function beginGoogle(invitation,{fromSignup=false}={}){
  location.assign(result.authorization_url);
 }
 const TELEGRAM_LOGIN_COPY={
- ru:{title:'Вход через Telegram',signIn:'Войти через Telegram',external:'Войти через Telegram в браузере',consent:'Разрешить использовать этот Telegram-аккаунт для входа в ULADIM',link:'Подключить вход',unlink:'Отключить вход',password:'Для подключения входа через Telegram сначала установите пароль. Выберите «Забыли пароль?» и используйте ту же почту, с которой входите через Google.',help:'Эта настройка отвечает за вход на сайте. Для мини-приложения достаточно привязать чат кодом.',linked:'Вход через Telegram подключён.',error:'Не удалось подтвердить вход через Telegram. Проверьте подключение в настройках ULADIM.'},
- en:{title:'Telegram sign-in',signIn:'Sign in with Telegram',external:'Sign in with Telegram in your browser',consent:'Allow this Telegram account to sign in to ULADIM',link:'Connect sign-in',unlink:'Disconnect sign-in',password:'Set a password before connecting Telegram sign-in. Choose “Forgot password?” and enter the email you use for Google sign-in.',help:'This setting controls sign-in on the website. Linking the chat by code lets you enter the Mini App.',linked:'Telegram sign-in is connected.',error:'Could not confirm Telegram sign-in. Check the connection in ULADIM settings.'},
- 'uz-Latn':{title:'Telegram orqali kirish',signIn:'Telegram orqali kirish',external:'Brauzerda Telegram orqali kirish',consent:'Bu Telegram hisobi orqali ULADIMga kirishga ruxsat berish',link:'Kirishni ulash',unlink:'Kirishni uzish',password:'Telegram orqali kirishni ulashdan oldin parol belgilang. «Parolni unutdingizmi?» tugmasini bosing va Google orqali kirishda ishlatgan emailingizni kiriting.',help:'Bu sozlama saytga kirish uchun. Mini-ilovaga kirish uchun chatni kod bilan ulang.',linked:'Telegram orqali kirish ulandi.',error:'Telegram orqali kirish tasdiqlanmadi. ULADIM sozlamalaridagi ulanishni tekshiring.'}
+ ru:{title:'Вход через Telegram',signIn:'Войти через Telegram',external:'Войти через Telegram в браузере',consent:'Разрешить использовать этот Telegram-аккаунт для входа в ULADIM',link:'Подключить вход',unlink:'Отключить вход',password:'Для подключения входа через Telegram сначала установите пароль. Используйте ту же почту, с которой входите через Google.',help:'Эта настройка отвечает за вход на сайте. Для мини-приложения достаточно привязать чат кодом.',linked:'Вход через Telegram подключён.',error:'Не удалось подтвердить вход через Telegram. Проверьте подключение в настройках ULADIM.'},
+ en:{title:'Telegram sign-in',signIn:'Sign in with Telegram',external:'Sign in with Telegram in your browser',consent:'Allow this Telegram account to sign in to ULADIM',link:'Connect sign-in',unlink:'Disconnect sign-in',password:'Set a password before connecting Telegram sign-in. Use the email you already use to sign in with Google.',help:'This setting controls sign-in on the website. Linking the chat by code lets you enter the Mini App.',linked:'Telegram sign-in is connected.',error:'Could not confirm Telegram sign-in. Check the connection in ULADIM settings.'},
+ 'uz-Latn':{title:'Telegram orqali kirish',signIn:'Telegram orqali kirish',external:'Brauzerda Telegram orqali kirish',consent:'Bu Telegram hisobi orqali ULADIMga kirishga ruxsat berish',link:'Kirishni ulash',unlink:'Kirishni uzish',password:'Telegram orqali kirishni ulashdan oldin parol belgilang. Google orqali kirishda ishlatgan emailingizni kiriting.',help:'Bu sozlama saytga kirish uchun. Mini-ilovaga kirish uchun chatni kod bilan ulang.',linked:'Telegram orqali kirish ulandi.',error:'Telegram orqali kirish tasdiqlanmadi. ULADIM sozlamalaridagi ulanishni tekshiring.'}
 };
 const telegramLoginCopy=()=>TELEGRAM_LOGIN_COPY[state.lang]||TELEGRAM_LOGIN_COPY.en;
 async function beginTelegram(credentials){
@@ -975,7 +975,7 @@ async function telegramLoginSettings(host){
  try{
   const [status,mfa]=await Promise.all([call('telegram-login'),call('mfa')]);
   if(!usable())return;
-  if(!status.has_password){cardNode.append(E('p',copy.password,'small'),button(t('family_recovery'),recover,'secondary'));return;}
+  if(!status.has_password){cardNode.append(E('p',copy.password,'small'),button(googlePasswordSetupCopy().title,()=>recover({google:true}),'secondary'));return;}
   if(telegramShell&&!status.linked){
    cardNode.append(button(miniCopy().telegramLink,()=>telegramShell.open('security',state.lang),'secondary'));return;
   }
@@ -3414,37 +3414,37 @@ const RECOVERY_COPY = globalThis.UladimI18n.copy("grp_30467a13cad2",{
  'uz-Cyrl': ['Паролни тиклаш','ULADIM учун ишлатадиган email манзилингизни киритинг.','Ҳисоб мавжуд бўлса, шу манзилга код юборилади.','Кодни юбориш','Паролни сақлаш','Киришга қайтиш']
 });
 
-const MINI_GOOGLE_PASSWORD_COPY={
+const GOOGLE_PASSWORD_SETUP_COPY={
  ru:{entry:'Входили через Google? Настроить пароль ULADIM',title:'Настроить пароль ULADIM',intro:'Укажите адрес почты, с которым вы уже входили в ULADIM через Google.',effects:'Сохранение пароля завершит сеансы на всех устройствах. Если чат Telegram был подключён, подключите его снова и разрешите нужные функции. Для входа с двухфакторной защитой потребуется код.',done:'Пароль сохранён. Войдите в ULADIM с новым паролем.'},
  en:{entry:'Used Google to sign in? Set an ULADIM password',title:'Set an ULADIM password',intro:'Enter the email address you already use to sign in to ULADIM with Google.',effects:'Saving your password signs you out on every device. If your Telegram chat was connected, connect it again and enable the features you need. If two-factor authentication is on, you will need a code to sign in.',done:'Password saved. Sign in to ULADIM with your new password.'},
  'uz-Latn':{entry:'Google orqali kirganmisiz? ULADIM parolini sozlang',title:'ULADIM parolini sozlash',intro:'ULADIMga Google orqali kirishda ishlatgan email manzilingizni kiriting.',effects:'Parol saqlangach, barcha qurilmalardagi seanslar tugaydi. Telegram chati oldin ulangan bo‘lsa, uni qayta ulang va kerakli funksiyalarni yoqing. Ikki bosqichli himoya yoqilgan bo‘lsa, kirish uchun kod kerak bo‘ladi.',done:'Parol saqlandi. ULADIMga yangi parol bilan kiring.'},
  'uz-Cyrl':{entry:'Google орқали кирганмисиз? ULADIM паролини созланг',title:'ULADIM паролини созлаш',intro:'ULADIMга Google орқали киришда ишлатган email манзилингизни киритинг.',effects:'Парол сақлангач, барча қурилмалардаги сеанслар тугайди. Telegram чати олдин уланган бўлса, уни қайта уланг ва керакли функцияларни ёқинг. Икки босқичли ҳимоя ёқилган бўлса, кириш учун код керак бўлади.',done:'Парол сақланди. ULADIMга янги парол билан киринг.'}
 };
-function miniGooglePasswordCopy(){return MINI_GOOGLE_PASSWORD_COPY[state.lang]||MINI_GOOGLE_PASSWORD_COPY.en;}
+function googlePasswordSetupCopy(){return GOOGLE_PASSWORD_SETUP_COPY[state.lang]||GOOGLE_PASSWORD_SETUP_COPY.en;}
 
 function recover({google=false}={}){
  const [defaultTitle,intro,sent,send,save,back]=RECOVERY_COPY[state.lang]||RECOVERY_COPY.en;
- const mini=google&&telegramShell?miniGooglePasswordCopy():null,title=mini?.title||defaultTitle;
+ const setup=google?googlePasswordSetupCopy():null,title=setup?.title||defaultTitle;
  const d=dialog(title,container=>{
   container.classList.add('registration-dialog','recovery-dialog');
   authDialogBrand(container);
-  container.append(E('p',mini?.intro||intro,'registration-intro'));
+  container.append(E('p',setup?.intro||intro,'registration-intro'));
   const backToLogin=()=>container.append(button(back,()=>container.close(),'recovery-back'));
   form(container,'',f=>({email:input(f,'email',t('family_email'),'email')}),async v=>{
    const email=v.email.value;
    await call('recovery',{email});
    replaceDialog(container,E('h2',title),E('p',sent,'registration-intro'));
    authDialogBrand(container);
-   if(mini)container.append(E('p',mini.effects,'registration-intro'));
+   if(setup)container.append(E('p',setup.effects,'registration-intro'));
    form(container,'',f=>({
     code:input(f,'code',t('family_code')),
     password:input(f,'new-password',t('family_new_password'),'password')
    }),async fields=>{
-    await call('reset',{email,code:mini?fields.code.value.trim():fields.code.value,password:fields.password.value});
+    await call('reset',{email,code:setup?fields.code.value.trim():fields.code.value,password:fields.password.value});
     d.close();
-    if(mini)clearIdentity();
-    login(mini?email:'');
-    toast(mini?.done||t('account_done'));
+    if(setup)clearIdentity();
+    login(setup?email:'');
+    toast(setup?.done||t('account_done'));
    },save);
    backToLogin();
   },send);

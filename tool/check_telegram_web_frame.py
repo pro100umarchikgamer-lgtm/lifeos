@@ -1,4 +1,4 @@
-"""Check real Chromium frame enforcement against the loopback Mini App."""
+"""Check browser enforcement and the two Telegram entry points against loopback WSGI."""
 import argparse
 import base64
 import hashlib
@@ -11,15 +11,19 @@ from pathlib import Path
 from types import SimpleNamespace
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlencode, urlsplit
+from uuid import uuid4
 
 from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
 from playwright.sync_api import expect, sync_playwright
 
+from backend.control import totp
+from backend.customer_mfa import CustomerMFA
 from backend.production import Application
 from backend.telegram_pilot import TelegramPilot
 from backend.telegram_worker import Poller
-from tool.check_web_platform import fixture, login
-from tool.web_browser_navigation import open_tab
+from backend.tests.test_google_identity import CLIENT, SyntheticGoogle
+from tool.check_web_platform import PASSWORD, fixture, login
+from tool.web_browser_navigation import open_settings, open_tab
 
 TELEGRAM_WEB = 'https://web.telegram.org'
 LOOKALIKE = 'https://web.telegram.org.invalid'
@@ -285,18 +289,233 @@ def check_linked_launch(browser, evidence_dir, *, native_only=False):
         site.close()
 
 
+
+def check_explicit_entry(browser, evidence_dir):
+    """Start with a real Google-created profile and pair bot and website separately."""
+    key = Ed25519PrivateKey.generate()
+    provider = SyntheticGoogle()
+    claims = {}
+    mail = {}
+    email = 'synthetic-telegram-entry@gmail.com'
+    services = {}
+
+    def configure(backend, settings):
+        settings = replace(
+            settings, registration_mode='open',
+            google_client_id=CLIENT, google_client_secret='synthetic-google-secret',
+            telegram_pilot_enabled=True, telegram_pilot_bot='uladim_fixture_bot',
+            telegram_pilot_bot_id=BOT_ID, telegram_pilot_audience='open', telegram_pilot_allowlist=(),
+            telegram_login_client_id='1234567890', telegram_login_client_secret='synthetic-telegram-secret',
+        )
+        services['pilot'] = TelegramPilot(backend, settings)
+        app = Application(backend, settings)
+        app.google.verifier = provider
+        app.web.telegram_login.verifier = SimpleNamespace(exchange=lambda *_: 'synthetic',
+                                                          verify=lambda *_: dict(claims))
+        backend._deliver = lambda db, address, code, purpose: mail.update({(address, purpose): code})
+        return app
+
+    with patch('backend.telegram_mini.TELEGRAM_PUBLIC_KEY', key.public_key()), \
+            patch('tool.check_web_platform.Application', side_effect=configure), \
+            fixture(https=True, threaded=True) as (origin, backend, *_):
+        now = int(backend.clock())
+        backend.clock = lambda: now
+        session_url = origin + '/account/api/session'
+
+        def provider_redirect(route, callback):
+            route.fulfill(content_type='text/html', body=(
+                f'<meta http-equiv="refresh" content="0;url={escape(callback, quote=True)}">'
+            ))
+
+        def telegram_oidc(route):
+            query = parse_qs(urlsplit(route.request.url).query)
+            claims.update(iss='https://oauth.telegram.org', aud='1234567890',
+                          sub='synthetic-telegram-entry', id=SENDER, email=email,
+                          nonce=query['nonce'][0], iat=now, exp=now + 120)
+            callback = origin + '/account/api/telegram-login/callback?' + urlencode({
+                'state': query['state'][0], 'code': 'synthetic-provider-code',
+            })
+            provider_redirect(route, callback)
+
+        def google_oidc(route):
+            query = parse_qs(urlsplit(route.request.url).query)
+            code = provider.sign(query['nonce'][0], sub='synthetic-google-entry', email=email)
+            callback = origin + '/account/api/google/callback?' + urlencode({
+                'state': query['state'][0], 'code': code,
+            })
+            provider_redirect(route, callback)
+
+        def chat_command(number, message):
+            return services['pilot'].process({'update_id': number, 'message': {
+                'message_id': number, 'date': now, 'text': message,
+                'chat': {'type': 'private', 'id': SENDER},
+                'from': {'id': SENDER, 'is_bot': False, 'language_code': 'ru'}}})
+
+        def account_counts():
+            with backend.connect() as db:
+                users = db.execute('SELECT COUNT(*) AS n FROM users').fetchone()['n']
+                identities = db.execute('SELECT COUNT(*) AS n FROM telegram_login_identities').fetchone()['n']
+                return users, identities
+
+        def new_context(**options):
+            return browser.new_context(ignore_https_errors=True, service_workers='block', locale='ru-RU',
+                                       viewport={'width': 390, 'height': 844}, **options)
+
+        def evidence(page, name):
+            if evidence_dir:
+                evidence_dir.mkdir(parents=True, exist_ok=True)
+                page.screenshot(path=evidence_dir / (name + '.png'), animations='disabled')
+
+        with new_context() as ordinary:
+            ordinary.route('https://accounts.google.com/o/oauth2/v2/auth?*', google_oidc)
+            ordinary.route('https://oauth.telegram.org/**', telegram_oidc)
+            site = ordinary.new_page()
+            site.goto(origin + '/app')
+            site.get_by_role('button', name='Продолжить с Google', exact=True).click()
+            expect(site.locator('.nav')).to_be_visible()
+            uid = site.request.get(session_url).json()['user_id']
+            with backend.connect() as db:
+                actor = dict(db.execute('SELECT * FROM users WHERE id=?', (uid,)).fetchone())
+                assert db.execute('SELECT has_password FROM account_credentials WHERE user_id=?',
+                                  (uid,)).fetchone()['has_password'] == 0
+            assert actor['email'] == email and actor['verified'] == 1
+            counts = account_counts()
+            assert counts[1] == 0
+            backend.family(actor, {'id': str(uuid4()), 'action': 'workspace.create',
+                                   'workspace_id': str(uuid4()), 'kind': 'personal', 'name': 'Тестовое пространство'})
+            site.reload()
+
+            open_tab(site, 'Профиль')
+            open_settings(site, 'notifications')
+            chat = site.locator('.telegram-settings')
+            with site.expect_response('**/account/api/telegram/invite') as issued:
+                chat.get_by_role('button', name='Создать ссылку', exact=True).click()
+            assert issued.value.ok
+            claim = parse_qs(urlsplit(issued.value.json()['link']).query)['start'][0]
+            reply = chat_command(1, '/start ' + claim)
+            assert reply.kind == 'code'
+            chat.locator('input[name=code]').fill(reply.code)
+            with site.expect_response('**/account/api/telegram/confirm') as confirmed:
+                chat.get_by_role('button', name='Подтвердить подключение', exact=True).click()
+            assert confirmed.value.json() == {'state': 'linked'}
+            sent = {}
+            Poller(SimpleNamespace(call=lambda name, body: sent.update({name: body})),
+                   services['pilot'], lambda: None)._send(chat_command(2, '/start uladim_open'))
+            home_url = sent['sendMessage']['reply_markup']['inline_keyboard'][0][0]['web_app']['url']
+
+            for launch in range(2):
+                with new_context(has_touch=True) as mobile:
+                    mobile.add_init_script('window.TelegramWebviewProxy = {postEvent() {}}')
+                    mini = mobile.new_page()
+                    requests = []
+                    mini.on('request', lambda request: requests.append(urlsplit(request.url).path))
+                    proof = urlencode({'tgWebAppData': signed_launch(key, now, SENDER)})
+                    with mini.expect_response('**/account/api/telegram-mini/session') as opened, \
+                            mini.expect_response('**/account/api/session') as principal:
+                        mini.goto(home_url + '#' + proof)
+                    assert opened.value.ok and principal.value.json()['user_id'] == uid
+                    expect(mini.get_by_role('heading', name='Сегодня', exact=True)).to_be_visible()
+                    expect(mini.locator('input[name=email], input[type=password]')).to_have_count(0)
+                    assert '/account/api/login' not in requests and not mobile.cookies(origin)
+                    if launch == 1:
+                        evidence(mini, 'paired-bot-second-launch')
+            assert account_counts() == counts
+
+            with new_context() as unlinked:
+                unlinked.route('https://oauth.telegram.org/**', telegram_oidc)
+                entry = unlinked.new_page()
+                entry.goto(origin + '/')
+                entry.get_by_role('link', name='Войти', exact=True).first.click()
+                entry.get_by_role('button', name='Войти через Telegram', exact=True).click()
+                expect(entry.get_by_text('Для этого Telegram-аккаунта вход ещё не подключён.', exact=False)).to_be_visible()
+                assert entry.request.get(session_url).status == 401 and account_counts() == counts
+
+            open_settings(site, 'security')
+            panel = site.locator('section.card').filter(has=site.get_by_role(
+                'heading', name='Вход через Telegram', exact=True))
+            expect(panel.get_by_text('Для подключения входа через Telegram сначала установите пароль.',
+                                     exact=False)).to_be_visible()
+            panel.get_by_role('button', name='Настроить пароль ULADIM', exact=True).click()
+            dialog = site.get_by_role('dialog', name='Настроить пароль ULADIM', exact=True)
+            expect(dialog).to_contain_text('с которым вы уже входили в ULADIM через Google')
+            dialog.locator('input[name=email]').fill(email)
+            dialog.get_by_role('button', name='Отправить код', exact=True).click()
+            expect(dialog).to_contain_text('Если чат Telegram был подключён, подключите его снова')
+            evidence(site, 'google-password-setup')
+            dialog.locator('input[name=code]').fill(mail[(email, 'recovery')])
+            dialog.locator('input[name=new-password]').fill(PASSWORD)
+            with site.expect_response('**/account/api/reset') as reset:
+                dialog.get_by_role('button', name='Сохранить пароль', exact=True).click()
+            assert reset.value.ok
+            expect(dialog).to_have_count(0)
+            expect(site.locator('input[name=email]')).to_have_value(email)
+            assert site.request.get(session_url).status == 401
+
+            mfa = CustomerMFA(backend)
+            enrollment = mfa.begin(actor, PASSWORD)
+            seed = enrollment['totp_secret']
+            mfa.enable(actor, PASSWORD, enrollment['enrollment'], totp(seed, now // 30))
+
+            now += 30
+            site.locator('input[name=password]').fill(PASSWORD)
+            site.get_by_role('button', name='Войти', exact=True).click()
+            expect(site.get_by_role('heading', name='Двухфакторная защита', exact=True)).to_be_visible()
+            site.locator('input[name=code]').fill(totp(seed, now // 30))
+            site.get_by_role('button', name='Войти', exact=True).click()
+            expect(site.locator('.nav')).to_be_visible()
+            open_tab(site, 'Профиль')
+            open_settings(site, 'security')
+            consent = panel.get_by_role('checkbox', name='Разрешить использовать этот Telegram-аккаунт для входа в ULADIM')
+            expect(consent).not_to_be_checked()
+            assert account_counts() == counts
+            consent.check()
+            now += 30
+            panel.locator('input[name=password]').fill(PASSWORD)
+            panel.locator('input[name=code]').fill(totp(seed, now // 30))
+            panel.get_by_role('button', name='Подключить вход', exact=True).click()
+            expect(panel.get_by_text('Вход через Telegram подключён.', exact=True)).to_be_visible()
+            assert account_counts() == (counts[0], 1)
+            assert site.request.get(session_url).json()['user_id'] == uid
+            # Initial password setup uses the existing recovery path, which revokes the chat link.
+            assert site.request.get(origin + '/account/api/telegram').json()['state'] == 'disconnected'
+
+            with new_context() as linked:
+                linked.route('https://oauth.telegram.org/**', telegram_oidc)
+                entry = linked.new_page()
+                entry.goto(origin + '/account')
+                entry.get_by_role('button', name='Войти через Telegram', exact=True).click()
+                expect(entry.get_by_role('heading', name='Двухфакторная защита', exact=True)).to_be_visible()
+                expect(entry.locator('input[name=email], input[type=password]')).to_have_count(0)
+                assert entry.request.get(session_url).status == 401
+                evidence(entry, 'linked-telegram-web-mfa')
+                now += 30
+                entry.locator('input[name=code]').fill(totp(seed, now // 30))
+                entry.get_by_role('button', name='Войти', exact=True).click()
+                expect(entry.get_by_role('heading', name='Сегодня', exact=True)).to_be_visible()
+                assert entry.request.get(session_url).json()['user_id'] == uid
+                assert account_counts() == (counts[0], 1)
+        print(f'TELEGRAM_ENTRY_UI_PASS {browser.browser_type.name} {browser.version} Google-created profile, '
+              'bot code, two cookieless starts, unlinked refusal, explicit web consent, passwordless sign-in with MFA',
+              flush=True)
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--evidence', type=Path)
     parser.add_argument('--linked-evidence-dir', type=Path)
-    parser.add_argument('--native-only', action='store_true')
+    selection = parser.add_mutually_exclusive_group()
+    selection.add_argument('--native-only', action='store_true')
+    selection.add_argument('--entry-only', action='store_true')
     parser.add_argument('--engine', choices=('chromium', 'webkit'), default='chromium')
     args = parser.parse_args()
-    if args.native_only:
+    if args.native_only or args.entry_only:
         with sync_playwright() as runtime:
             binary = os.environ.get('ULADIM_CHROMIUM') if args.engine == 'chromium' else None
             browser = getattr(runtime, args.engine).launch(**({'executable_path': binary} if binary else {}))
-            check_linked_launch(browser, args.linked_evidence_dir, native_only=True)
+            if args.entry_only:
+                check_explicit_entry(browser, args.linked_evidence_dir)
+            else:
+                check_linked_launch(browser, args.linked_evidence_dir, native_only=True)
             browser.close()
         return
     with patch('tool.check_web_platform.Application', side_effect=configured_app), \
@@ -355,6 +574,7 @@ def main():
                 expect(page.frame_locator('iframe').locator('#root')).to_have_count(0)
                 page.close()
         check_linked_launch(browser, args.linked_evidence_dir)
+        check_explicit_entry(browser, args.linked_evidence_dir)
         print(f'TELEGRAM_WEB_FRAME_PASS Chromium {browser.version} old link, typed chat/menu, first frame, paired launches, sign-out, unlink and frame policies')
         browser.close()
 

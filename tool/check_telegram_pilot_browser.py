@@ -935,8 +935,8 @@ def main():
             open_tab(page,'Профиль')
             open_settings(page,'security')
             expect(page.get_by_text('Для подключения входа через Telegram сначала установите пароль.',exact=False)).to_be_visible()
-            page.get_by_role('button',name='Забыли пароль?',exact=True).click()
-            expect(page.get_by_role('dialog').get_by_role('heading',name='Восстановление пароля')).to_be_visible()
+            page.get_by_role('button',name='Настроить пароль ULADIM',exact=True).click()
+            expect(page.get_by_role('dialog').get_by_role('heading',name='Настроить пароль ULADIM')).to_be_visible()
             expect(page.get_by_role('dialog').get_by_role('button',name='Отправить код')).to_be_visible()
 
         with fixture(https=True) as (public_origin, public_backend, public_actor, _), browser.new_context(
