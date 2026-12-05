@@ -92,13 +92,26 @@ function takeLoginDestination(provider){
 }
 function readWorkspaceRoute(){
  const query=new URLSearchParams(location.search),one=key=>query.getAll(key).length===1?query.get(key):null;
- const value=one('view'),tab=Object.hasOwn(WORKSPACE_ROUTES,value)?value:'today',section=one('section');
- return {tab,section:WORKSPACE_ROUTES[tab].includes(section)?section:'',space:ROUTE_UUID.test(one('selectedspace')||'')?one('selectedspace'):null};
+ const value=one('view'),tab=Object.hasOwn(WORKSPACE_ROUTES,value)?value:'today',requestedSection=one('section');
+ const section=validWorkspaceSection(tab,requestedSection)?requestedSection:'',space=one('selectedspace'),caseId=one('case');
+ return {tab,section,space:ROUTE_UUID.test(space||'')?space:null,
+  caseId:tab==='account'&&section==='recovery'&&ROUTE_UUID.test(caseId||'')?caseId:''};
 }
 function writeWorkspaceRoute(pushRoute=false){
- if(!state.session)return;const url=new URL(location.href),tab=Object.hasOwn(WORKSPACE_ROUTES,state.tab)?state.tab:'today',section=tab==='account'?state.settingsTab:tab==='money'?state.referenceSection:'';
+ if(!state.session)return;
+ const tab=Object.hasOwn(WORKSPACE_ROUTES,state.tab)?state.tab:'today',section=tab==='account'?state.settingsTab:tab==='money'?state.referenceSection:'';
+ const current=new URL(location.href),url=telegramShell?current:new URL(current.pathname,current.origin);
+ if(!telegramShell){
+  if(current.searchParams.get('design')==='legacy')url.searchParams.set('design','legacy');
+  if(tab==='money'&&section==='ledger'&&statementFallbackRequested())url.searchParams.set('statementFallback','1');
+  if(!pushRoute&&current.hash==='#content')url.hash='#content';
+ }
  url.searchParams.set('view',tab);url.searchParams.delete('section');if(validWorkspaceSection(tab,section))url.searchParams.set('section',section);
- if(['owner','staff'].includes(url.searchParams.get('setup'))&&!(tab==='account'&&['','profile'].includes(section||'')))url.searchParams.delete('setup');
+ const setup=staffSetupIntent();
+ if(setup){
+  if(tab==='account'&&['','profile'].includes(section||''))url.searchParams.set('setup',setup);
+  else url.searchParams.delete('setup');
+ }
  url.searchParams.delete('selectedspace');if(ROUTE_UUID.test(state.space||'')&&state.spaces.some(space=>space.id===state.space))url.searchParams.set('selectedspace',state.space);
  if(tab==='account'&&section==='recovery'&&ROUTE_UUID.test(state.recoveryCaseId||'')){url.searchParams.set('settings','recovery');url.searchParams.set('case',state.recoveryCaseId);}
  else{if(['security','deletion','recovery'].includes(url.searchParams.get('settings')))url.searchParams.delete('settings');url.searchParams.delete('case');state.recoveryCaseId='';}
@@ -775,6 +788,24 @@ function updateSyncStatus(){
  node.dataset.status=index===1?'error':index===3?'offline':'read';
 }
 function refresh(preferredSpace){const epoch=privateEpoch;const run=async()=>{if(epoch!==privateEpoch)return;state.busy=true;state.syncState='loading';updateSyncStatus();try{const result=await call('spaces');state.spaces=result.spaces;if(typeof preferredSpace==='string'&&state.spaces.some(s=>s.id===preferredSpace))state.space=preferredSpace;if(!state.spaces.some(s=>s.id===state.space))state.space=state.spaces[0]?.id||null;await readSpace();if(epoch===privateEpoch&&(!state.space||state.syncSpace===state.space)){state.lastRead=Date.now();state.syncState='read';}}catch(error){if(epoch===privateEpoch)state.syncState='error';throw error;}finally{if(epoch===privateEpoch){state.busy=false;updateSyncStatus();}}};const pending=refreshTail.then(run,run);refreshTail=pending.catch(()=>{});return pending;}
+let workspaceSelection=0;
+function selectWorkspace(workspace){
+ if(workspace===state.space||!state.spaces.some(space=>space.id===workspace))return false;
+ workspaceSelection++;state.generation++;
+ Object.assign(state,{space:workspace,lastRead:0,syncState:'loading',records:[],syncSpace:null,syncCursor:0,syncEpoch:'',roster:null});
+ return true;
+}
+async function refreshSelectedWorkspace(){
+ const selection=workspaceSelection,epoch=privateEpoch;
+ const isCurrent=()=>selection===workspaceSelection&&epoch===privateEpoch;
+ try{
+  await refresh();
+  if(!isCurrent())return;
+  const headingFocused=document.activeElement===root.querySelector('main h1');
+  render();if(headingFocused)focusWorkspaceHeading();
+ }
+ catch(error){if(isCurrent())report(error);}
+}
 async function loadAccountConfig(){
  const config=await call('config');state.googleEnabled=Boolean(config.google_enabled);state.telegramLoginEnabled=config.telegram_login_enabled===true;
  return config;
@@ -1053,18 +1084,26 @@ function openMiniHelp(topic,titleText,fallback,{importGuide=false,opener}={}){
  void load();
 }
 
+function focusWorkspaceHeading(){
+ const heading=root.querySelector('main h1');if(heading){heading.tabIndex=-1;heading.dataset.focusTarget='true';heading.focus({preventScroll:true});}
+}
 function referenceNavigate(tab,section='',{pushRoute=true}={}){
  if(tab!=='account'||section!=='recovery')state.recoveryCaseId='';
  state.referenceSection=section;state.tab=tab;
  state.settingsTab=tab==='account'?section:'';
  render({revealFinanceTab:tab==='money',pushRoute});window.scrollTo(0,0);
- const heading=root.querySelector('main h1');if(heading){heading.tabIndex=-1;heading.dataset.focusTarget='true';heading.focus({preventScroll:true});}
+ focusWorkspaceHeading();
 }
 window.addEventListener('popstate',()=>{
  if(telegramShell||!state.session||document.querySelector('dialog[open]'))return;
- const {tab,section}=readWorkspaceRoute();
+ const {tab,section,space,caseId}=readWorkspaceRoute();
  const currentSection=state.tab==='account'?state.settingsTab:state.tab==='money'?state.referenceSection:'';
- if(tab!==state.tab||section!==currentSection)referenceNavigate(tab,section,{pushRoute:false});
+ const workspaceChanged=selectWorkspace(space);
+ const caseChanged=caseId!==state.recoveryCaseId;
+ state.recoveryCaseId=caseId;
+ if(workspaceChanged||tab!==state.tab||section!==currentSection||caseChanged)referenceNavigate(tab,section,{pushRoute:false});
+ else writeWorkspaceRoute();
+ if(workspaceChanged)void refreshSelectedWorkspace();
 });
 function shell(){
  const previousMenu=root.querySelector('.nav-more');
@@ -1076,7 +1115,11 @@ function shell(){
   :E('a','ULADIM','brand');
  if(brand.tagName==='A')brand.href='/app';
  nav.append(brand);
- const spaces=select(E('div'),'workspace','',state.spaces.map(s=>[s.id,s.name]),state.space);spaces.setAttribute('aria-label',t('family_account'));spaces.classList.add('workspace');spaces.choiceField?.querySelector('button').setAttribute('aria-label',t('family_account'));spaces.title=currentSpace()?.name||t('family_account');spaces.addEventListener('change',async()=>{document.querySelectorAll('dialog').forEach(d=>d.close());state.generation++;state.lastRead=0;state.syncState='loading';state.space=spaces.value;state.records=[];state.syncSpace=null;state.syncCursor=0;state.syncEpoch='';state.roster=null;render();try{await refresh();render();}catch(e){report(e);}});
+ const spaces=select(E('div'),'workspace','',state.spaces.map(s=>[s.id,s.name]),state.space);spaces.setAttribute('aria-label',t('family_account'));spaces.classList.add('workspace');spaces.choiceField?.querySelector('button').setAttribute('aria-label',t('family_account'));spaces.title=currentSpace()?.name||t('family_account');
+ spaces.addEventListener('change',()=>{
+  if(!selectWorkspace(spaces.value))return;
+  document.querySelectorAll('dialog').forEach(d=>d.close());render();void refreshSelectedWorkspace();
+ });
  const workspaceCard=E('div',undefined,'reference-workspace');
  if(spaces.choiceField)spaces.choiceField.querySelector('button').title=spaces.title;
  append(workspaceCard,E('span',(currentSpace()?.name||'U').slice(0,1).toLocaleUpperCase(state.lang),'reference-avatar'),spaces.choiceField||spaces);nav.append(workspaceCard);
