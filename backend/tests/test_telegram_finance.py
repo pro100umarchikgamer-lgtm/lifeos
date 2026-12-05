@@ -154,6 +154,7 @@ class FinanceScenarios:
         choose_cash = self.callback(3, dict(payment.buttons)['Наличные'])
         accounts = self.pilot.process(choose_cash)
         self.assertEqual(set(dict(accounts.buttons)), {'Fixture cash wallet', 'Отменить'})
+        self.assertEqual(self.entries(), [])
         choose_wallet = self.callback(4, dict(accounts.buttons)['Fixture cash wallet'])
         preview = self.pilot.process(choose_wallet)
         self.assertIn('Расход · 350,00 RUB', preview.description)
@@ -172,6 +173,9 @@ class FinanceScenarios:
 
     def test_quick_auto_waits_when_bank_card_is_negated(self):
         self.assert_negated_card_needs_payment_and_confirmation('не банковской картой')
+
+    def test_quick_auto_waits_when_my_bank_card_is_negated(self):
+        self.assert_negated_card_needs_payment_and_confirmation('не моей банковской картой')
 
     def test_quick_auto_waits_when_credit_card_is_negated(self):
         self.assert_negated_card_needs_payment_and_confirmation('не кредитной картой')

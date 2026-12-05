@@ -62,7 +62,8 @@ _CASH_PAYMENT = (r'наличными|наличн(?:ые|ых)|наличк(?:�
                  r'naqd(?:ga|\s+pul(?:ga)?)?|нақд(?:га|\s+пул(?:га)?)?')
 _RU_CARD_KIND = r'(?:банковской|дебетовой|кредитной)'
 _EN_CARD = r'(?:(?:a|the|my|your)\s+)?(?:(?:debit|credit)\s+)?card'
-_CARD_PAYMENT = (rf'(?:{_RU_CARD_KIND}\s+)?(?:картой|картою|карточкой)|'
+_CARD_PAYMENT = (r'(?:(?:моей|твоей|своей|нашей|вашей|его|е[её]|их)\s+)?'
+                 rf'(?:{_RU_CARD_KIND}\s+)?(?:картой|картою|карточкой)|'
                  rf'(?:на|по|с)\s+(?:банковск(?:ую|ой)\s+)?карт(?:у|е|ы)|'
                  rf'(?:by|with|on|to|from|via)\s+{_EN_CARD}|'
                  r'karta(?:da|dan|ga|\s+(?:orqali|bilan))|kartam(?:ga|dan|da)|'
