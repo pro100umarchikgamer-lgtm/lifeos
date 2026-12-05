@@ -1,0 +1,354 @@
+{
+  "candidate": "cd6003d9b970654a25a3f8feb44860aa966c4e62",
+  "postgres": "17.12",
+  "release_rehearsals": {
+    "cd6003d": {
+      "status": "PASS",
+      "log_sha256": "a6f997849ccd37a5d3e13f24da128b5454bcae5b2af41d0a70ab514080b7de95",
+      "checks": [
+        {
+          "chat_access": 503,
+          "check": "candidate-before-migration",
+          "health_ready": 200,
+          "signed_launch": 503
+        },
+        {
+          "check": "baseline",
+          "checked_tables": 108,
+          "count": 32,
+          "cursor": 10,
+          "existing_data_sha256": "6a701ace798291733eb135e41b27b75c080560f3a66404a2c4017c0cd5821cca",
+          "links": 2,
+          "matched": null,
+          "new_rows": {},
+          "postgres": 170012,
+          "receipts": 3,
+          "records": 5,
+          "revision": "7f4c96dddfaab4d925acf1b991496f3c056c41b0",
+          "users": 2
+        },
+        {
+          "check": "restored-032",
+          "checked_tables": 108,
+          "count": 32,
+          "cursor": 10,
+          "existing_data_sha256": "6a701ace798291733eb135e41b27b75c080560f3a66404a2c4017c0cd5821cca",
+          "links": 2,
+          "matched": "baseline",
+          "new_rows": {},
+          "postgres": 170012,
+          "receipts": 3,
+          "records": 5,
+          "revision": "7f4c96dddfaab4d925acf1b991496f3c056c41b0",
+          "users": 2
+        },
+        {
+          "check": "interrupted-migration",
+          "checked_tables": 108,
+          "count": 32,
+          "cursor": 10,
+          "existing_data_sha256": "6a701ace798291733eb135e41b27b75c080560f3a66404a2c4017c0cd5821cca",
+          "links": 2,
+          "matched": "baseline",
+          "new_rows": {},
+          "postgres": 170012,
+          "receipts": 3,
+          "records": 5,
+          "revision": "7f4c96dddfaab4d925acf1b991496f3c056c41b0",
+          "users": 2
+        },
+        {
+          "check": "migrated",
+          "checked_tables": 108,
+          "count": 35,
+          "cursor": 10,
+          "existing_data_sha256": "6a701ace798291733eb135e41b27b75c080560f3a66404a2c4017c0cd5821cca",
+          "links": 2,
+          "matched": "baseline",
+          "new_rows": {
+            "family_billing_cutoff": 0,
+            "family_legacy_workspaces": 0,
+            "telegram_chat_access": 0,
+            "telegram_mini_launches": 0
+          },
+          "postgres": 170012,
+          "receipts": 3,
+          "records": 5,
+          "revision": "cd6003d9b970654a25a3f8feb44860aa966c4e62",
+          "users": 2
+        },
+        {
+          "check": "candidate-api-035",
+          "foreign_export": 403,
+          "original_pairing": true,
+          "replay": 409,
+          "signed_only": true
+        },
+        {
+          "check": "candidate-worker-replays",
+          "replies": 0,
+          "revision": "cd6003d9b970654a25a3f8feb44860aa966c4e62",
+          "updates": 2
+        },
+        {
+          "check": "after-repeat",
+          "checked_tables": 112,
+          "count": 35,
+          "cursor": 14,
+          "existing_data_sha256": "873d5086b411dd1a8796b71f1c774e55b063f79861f342b0efe0bb0bdf7bf48f",
+          "links": 2,
+          "matched": "before-repeat",
+          "new_rows": {
+            "family_billing_cutoff": 0,
+            "family_legacy_workspaces": 0,
+            "telegram_chat_access": 2,
+            "telegram_mini_launches": 2
+          },
+          "postgres": 170012,
+          "receipts": 14,
+          "records": 8,
+          "revision": "cd6003d9b970654a25a3f8feb44860aa966c4e62",
+          "users": 2
+        },
+        {
+          "check": "old-api-gates",
+          "mini_as_cookie": 401,
+          "mini_bearer": 401,
+          "ordinary_account": 200,
+          "removed_other_link": true,
+          "revision": "7f4c96dddfaab4d925acf1b991496f3c056c41b0"
+        },
+        {
+          "check": "old-api-gates",
+          "mini_as_cookie": 401,
+          "mini_bearer": 401,
+          "ordinary_account": 200,
+          "removed_other_link": false,
+          "revision": "2137ac13690d20ed546531733c263e3a30fe29ee"
+        },
+        {
+          "check": "rollback-kept-035",
+          "checked_tables": 108,
+          "count": 35,
+          "cursor": 18,
+          "existing_data_sha256": "b821de1513ded2c92d8552472a560d04215a79bce47d621336f3521183a926b5",
+          "links": 1,
+          "matched": null,
+          "new_rows": {
+            "family_billing_cutoff": 0,
+            "family_legacy_workspaces": 0,
+            "telegram_chat_access": 1,
+            "telegram_mini_launches": 2
+          },
+          "postgres": 170012,
+          "receipts": 17,
+          "records": 12,
+          "revision": "cd6003d9b970654a25a3f8feb44860aa966c4e62",
+          "users": 2
+        },
+        {
+          "check": "candidate-redeployed",
+          "preserved_grant": true,
+          "preserved_rollback_write": true,
+          "revoked_link_stays_revoked": true
+        },
+        {
+          "check": "worker-singleton",
+          "second_start": "rejected"
+        },
+        {
+          "check": "restore-boundary",
+          "confirmed_source_rows": true,
+          "ledger_fixture": "empty synthetic prefix",
+          "post_snapshot_writes_absent": true
+        }
+      ]
+    },
+    "10a306f": {
+      "status": "PASS",
+      "log_sha256": "0ba42c833ffbf5104e5e3114fd72499d14f9ed3d9978d72e16ec644e4f83269b",
+      "checks": [
+        {
+          "chat_access": 503,
+          "check": "candidate-before-migration",
+          "health_ready": 200,
+          "signed_launch": 503
+        },
+        {
+          "check": "baseline",
+          "checked_tables": 108,
+          "count": 32,
+          "cursor": 10,
+          "existing_data_sha256": "f242ad2eb09eb9deae46b5fc26ba75e13b73724986994d348ae9d31910d71e66",
+          "links": 2,
+          "matched": null,
+          "new_rows": {},
+          "postgres": 170012,
+          "receipts": 3,
+          "records": 5,
+          "revision": "7f4c96dddfaab4d925acf1b991496f3c056c41b0",
+          "users": 2
+        },
+        {
+          "check": "restored-032",
+          "checked_tables": 108,
+          "count": 32,
+          "cursor": 10,
+          "existing_data_sha256": "f242ad2eb09eb9deae46b5fc26ba75e13b73724986994d348ae9d31910d71e66",
+          "links": 2,
+          "matched": "baseline",
+          "new_rows": {},
+          "postgres": 170012,
+          "receipts": 3,
+          "records": 5,
+          "revision": "7f4c96dddfaab4d925acf1b991496f3c056c41b0",
+          "users": 2
+        },
+        {
+          "check": "interrupted-migration",
+          "checked_tables": 108,
+          "count": 32,
+          "cursor": 10,
+          "existing_data_sha256": "f242ad2eb09eb9deae46b5fc26ba75e13b73724986994d348ae9d31910d71e66",
+          "links": 2,
+          "matched": "baseline",
+          "new_rows": {},
+          "postgres": 170012,
+          "receipts": 3,
+          "records": 5,
+          "revision": "7f4c96dddfaab4d925acf1b991496f3c056c41b0",
+          "users": 2
+        },
+        {
+          "check": "migrated",
+          "checked_tables": 108,
+          "count": 35,
+          "cursor": 10,
+          "existing_data_sha256": "f242ad2eb09eb9deae46b5fc26ba75e13b73724986994d348ae9d31910d71e66",
+          "links": 2,
+          "matched": "baseline",
+          "new_rows": {
+            "family_billing_cutoff": 0,
+            "family_legacy_workspaces": 0,
+            "telegram_chat_access": 0,
+            "telegram_mini_launches": 0
+          },
+          "postgres": 170012,
+          "receipts": 3,
+          "records": 5,
+          "revision": "10a306fe262b26177b1c1b9fb8d978a22259defb",
+          "users": 2
+        },
+        {
+          "check": "candidate-api-035",
+          "foreign_export": 403,
+          "original_pairing": true,
+          "replay": 409,
+          "signed_only": true
+        },
+        {
+          "check": "candidate-worker-replays",
+          "replies": 0,
+          "revision": "10a306fe262b26177b1c1b9fb8d978a22259defb",
+          "updates": 2
+        },
+        {
+          "check": "after-repeat",
+          "checked_tables": 112,
+          "count": 35,
+          "cursor": 14,
+          "existing_data_sha256": "93159ce0cd24a9fb224e1d73b38ee0d51e47a460e708d729e72142c99ef0dd26",
+          "links": 2,
+          "matched": "before-repeat",
+          "new_rows": {
+            "family_billing_cutoff": 0,
+            "family_legacy_workspaces": 0,
+            "telegram_chat_access": 2,
+            "telegram_mini_launches": 2
+          },
+          "postgres": 170012,
+          "receipts": 14,
+          "records": 8,
+          "revision": "10a306fe262b26177b1c1b9fb8d978a22259defb",
+          "users": 2
+        },
+        {
+          "check": "old-api-gates",
+          "mini_as_cookie": 401,
+          "mini_bearer": 401,
+          "ordinary_account": 200,
+          "removed_other_link": true,
+          "revision": "7f4c96dddfaab4d925acf1b991496f3c056c41b0"
+        },
+        {
+          "check": "old-api-gates",
+          "mini_as_cookie": 401,
+          "mini_bearer": 401,
+          "ordinary_account": 200,
+          "removed_other_link": false,
+          "revision": "2137ac13690d20ed546531733c263e3a30fe29ee"
+        },
+        {
+          "check": "rollback-kept-035",
+          "checked_tables": 108,
+          "count": 35,
+          "cursor": 18,
+          "existing_data_sha256": "1c64bfef58f597ee0aa98e7dc528f2fd06d5fa5de0bd5f1d8cb1c9d97f533f82",
+          "links": 1,
+          "matched": null,
+          "new_rows": {
+            "family_billing_cutoff": 0,
+            "family_legacy_workspaces": 0,
+            "telegram_chat_access": 1,
+            "telegram_mini_launches": 2
+          },
+          "postgres": 170012,
+          "receipts": 17,
+          "records": 12,
+          "revision": "10a306fe262b26177b1c1b9fb8d978a22259defb",
+          "users": 2
+        },
+        {
+          "check": "candidate-redeployed",
+          "preserved_grant": true,
+          "preserved_rollback_write": true,
+          "revoked_link_stays_revoked": true
+        },
+        {
+          "check": "worker-singleton",
+          "second_start": "rejected"
+        },
+        {
+          "check": "restore-boundary",
+          "confirmed_source_rows": true,
+          "ledger_fixture": "empty synthetic prefix",
+          "post_snapshot_writes_absent": true
+        }
+      ]
+    }
+  },
+  "public_asset_bytes": {
+    "/assets/web.js": {
+      "bytes": 210601,
+      "sha256": "f40d1f03e2ec4be1bfd8ae82270535901063fbab4cfd031559d07200f20edd18"
+    },
+    "/assets/public-guide.json": {
+      "bytes": 48724,
+      "sha256": "d00792deda3ec977c55622d4f945a77ea31b829eb395c5329fa8f9322b90fdcb"
+    },
+    "/app/assets/app.js": {
+      "bytes": 362108,
+      "sha256": "6e0b0b48fa920d92fca12676e4cff779f0613c69f102ace03ba799ef1383266a"
+    },
+    "/app/assets/sw.js": {
+      "bytes": 6671,
+      "sha256": "5fe5ec564779c720299dc822ea729c1c39837455e0f3f33c7593170dcf688683"
+    },
+    "/app/sw.js": {
+      "bytes": 6671,
+      "sha256": "5fe5ec564779c720299dc822ea729c1c39837455e0f3f33c7593170dcf688683"
+    }
+  },
+  "fixture_scope": "synthetic loopback WSGI, PostgreSQL and Telegram transport",
+  "work_host_and_live_smoke": "pending"
+}
