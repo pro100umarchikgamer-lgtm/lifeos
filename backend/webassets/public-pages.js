@@ -81,7 +81,7 @@
     return Array.isArray(value) ? value : baseline;
   }
 
-  async function load(page, locale, signal, {publishedOnly = false} = {}) {
+  async function load(page, locale, signal) {
     const query = new URLSearchParams({page, lang: locale});
     const response = await root.fetch('/public-pages/document?' + query, {
       credentials: 'omit', cache: 'no-store', redirect: 'error', signal,
@@ -89,7 +89,6 @@
     if (!response.ok) return null;
     const result = await response.json();
     if (!record(result) || result.page !== page || result.locale !== locale || !Number.isSafeInteger(result.revision) || result.revision < 0) return null;
-    if (publishedOnly && result.revision === 0) return null;
     const {content} = result;
     if (!record(content) || !textFields(content.fields) || !record(content.regions)) return null;
     for (const blocks of Object.values(content.regions)) {

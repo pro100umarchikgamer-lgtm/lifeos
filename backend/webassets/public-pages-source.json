@@ -185,8 +185,8 @@
     },
     "/docs": {
       "label": {
-        "key": "literal_04afc09e60bd",
-        "fallback": "Возможности"
+        "key": "literal_53965ae5bf64",
+        "fallback": "Руководство"
       },
       "fields": {
         "title": {

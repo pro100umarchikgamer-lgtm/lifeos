@@ -126,6 +126,9 @@ def check_reconcile_and_urls(staff):
     expect(content.get_by_text('https://docs.example.test/validated-link', exact=True)).to_be_visible()
     expect(content.locator('a[href]')).to_have_count(0)
     choose_control_field(staff, 'Страница сайта', '/docs')
+    resources = editor.locator(':scope > details').filter(has=staff.locator('summary').filter(has_text='Ссылки по теме'))
+    resources.locator(':scope > summary').click()
+    resources.get_by_label('Адрес ссылки', exact=True).fill('#first-record')
     editor.get_by_role('button', name='Сохранить черновик', exact=True).click()
     expect(staff.get_by_role('status').filter(has_text='Черновик сохранён')).to_be_visible()
     editor.get_by_role('button', name='Предпросмотр черновика').click()
@@ -198,10 +201,141 @@ def check_control_language(staff):
     staff.locator('header .global-language select').select_option('de')
     expect(staff.get_by_role('heading', name='Öffentliche Seiten', exact=True)).to_be_visible()
     choose_control_field(staff, 'Seite der Website', '/docs')
-    expect(staff.get_by_role('button', name='Seite der Website', exact=True)).to_have_text('Funktionen · /docs')
+    expect(staff.get_by_role('button', name='Seite der Website', exact=True)).to_have_text('Anleitung · /docs')
     expect(staff.locator('.publishing-editor').get_by_label('Einleitung', exact=True)).to_be_visible()
-    staff.locator('.publishing-editor > details').nth(1).locator('summary').click()
-    expect(staff.get_by_role('button', name='Blocktyp', exact=True)).to_be_visible()
+    topic = staff.locator('.publishing-editor [data-guide-section="telegram"]')
+    topic.locator(':scope > summary').click()
+    topic.locator('details > summary').click()
+    expect(topic.get_by_role('button', name='Blocktyp', exact=True)).to_be_visible()
+
+
+def check_guide_editor(staff, guest, site, control, backend, actor, now):
+    editor = staff.locator('.publishing-editor')
+    article = staff.locator('.publishing-preview-content')
+    headings = {'telegram':'Telegram и Mini App', 'statement':'Импорт банковской выписки'}
+    names = {key: title + ' · проверка' for key, title in headings.items()}
+
+    def open_editor():
+        choose_control_section(staff, 'public-pages')
+        choose_control_field(staff, 'Страница сайта', '/docs')
+        choose_control_field(staff, 'Язык страницы', 'ru')
+        expect(editor.get_by_label('Заголовок', exact=True).first).to_have_value('Руководство по ULADIM')
+
+    def topic(id):
+        section = editor.locator(f'[data-guide-section="{id}"]')
+        summary = section.locator(':scope > summary')
+        if section.get_attribute('open') is None:
+            summary.click()
+        steps = section.locator(':scope > details')
+        if steps.get_attribute('open') is None:
+            steps.locator(':scope > summary').click()
+        return section, steps.get_by_label('Текст', exact=True).first
+
+    def change(revision):
+        for id, title in names.items():
+            section, step = topic(id)
+            section.get_by_label('Заголовок', exact=True).fill(title)
+            step.fill(f'{id} · {revision} · <strong>синтетический текст</strong>')
+        editor.get_by_role('button', name='Сохранить черновик', exact=True).click()
+        expect(staff.get_by_role('status').filter(has_text='Черновик сохранён')).to_be_visible()
+
+    def observe_guest(revision):
+        url = site + '/docs?lang=ru#statement'
+        if guest.url == url:
+            guest.reload()
+        else:
+            guest.goto(url)
+        for id, title in (names if revision else headings).items():
+            section = guest.locator('#' + id)
+            expect(section.get_by_role('heading', level=2).first).to_have_text(title)
+            if revision:
+                expect(section).to_contain_text(f'{id} · {revision} · <strong>синтетический текст</strong>')
+            else:
+                expect(section).not_to_contain_text('синтетический текст')
+        expect(guest.locator('.public-guide strong').filter(has_text='синтетический текст')).to_have_count(0)
+        assert guest.evaluate('document.documentElement.scrollWidth <= innerWidth')
+
+    def preview_and_publish(revision):
+        editor.get_by_role('button', name='Предпросмотр черновика', exact=True).click()
+        for id, title in names.items():
+            section = article.locator(f'[data-guide-section="{id}"]')
+            expect(section.get_by_role('heading', name=title, exact=True)).to_be_visible()
+            expect(section).to_contain_text(f'{id} · {revision} · <strong>синтетический текст</strong>')
+        expect(article.locator('strong').filter(has_text='синтетический текст')).to_have_count(0)
+        if revision == 'первая':
+            article.locator('[data-guide-section="telegram"]').screenshot(path=OUT/'guide-private-preview.png')
+        staff.get_by_label('Причина для журнала аудита', exact=True).fill('Публикация проверки руководства')
+        with staff.expect_response('**/control/api/pages/publish') as published:
+            staff.get_by_role('button', name='Опубликовать', exact=True).click()
+        assert published.value.status == 200
+        expect(staff.get_by_role('status').filter(has_text='Опубликовано')).to_be_visible()
+        return published.value.json()['published']['revision']
+
+    open_editor()
+    groups = editor.locator('[data-guide-section]')
+    expect(groups).to_have_count(15)
+    for group in groups.all():
+        summary = group.locator(':scope > summary')
+        assert summary.inner_text().strip()
+        summary.click()
+        expect(group.get_by_label('Заголовок', exact=True).first).to_be_editable()
+        summary.click()
+    staff.set_viewport_size({'width':390,'height':844})
+    assert staff.evaluate('document.documentElement.scrollWidth <= innerWidth')
+    staff.screenshot(path=OUT/'guide-editable-390.png', full_page=True)
+    staff.set_viewport_size({'width':1100,'height':900})
+    change('первая')
+    staff.get_by_role('button', name='Выйти', exact=True).click()
+    expect(staff.get_by_role('heading', name='ULADIM Control', exact=True)).to_be_visible()
+    now[0] += 61
+    mfa(staff, backend, actor)
+    open_editor()
+    for id in names:
+        _, step = topic(id)
+        expect(step).to_have_value(f'{id} · первая · <strong>синтетический текст</strong>')
+    observe_guest(None)
+    first = preview_and_publish('первая')
+    observe_guest('первая')
+
+    change('вторая')
+    observe_guest('первая')
+    preview_and_publish('вторая')
+    observe_guest('вторая')
+    editor.get_by_role('button', name='История версий', exact=True).click()
+    row = staff.locator('.publishing-history-row').filter(has=staff.get_by_role('heading', name=f'Редакция {first} · Опубликовано', exact=True))
+    row.get_by_role('button', name='Восстановить как черновик').click()
+    row.get_by_label('Причина для журнала аудита').fill('Вернуть первую проверенную редакцию')
+    row.get_by_role('button', name='Сохранить восстановленный черновик').click()
+    expect(staff.get_by_role('status').filter(has_text='Версия восстановлена в черновик')).to_be_visible()
+    observe_guest('вторая')
+    preview_and_publish('первая')
+    observe_guest('первая')
+    guest.screenshot(path=OUT/'guide-restored-statement-390.png')
+    guest.goto(site + '/docs?lang=en#telegram')
+    expect(guest.locator('#telegram h2')).to_have_text('Telegram and Mini App')
+
+    with backend.connect() as db:
+        staff_id = db.execute('SELECT id FROM staff WHERE user_id=?',(actor['id'],)).fetchone()['id']
+    with backend.transaction() as db:
+        db.execute('INSERT INTO staff_permission_restrictions VALUES(?,?)',(staff_id,'pages.edit'))
+    try:
+        staff.goto(control + '/')
+        expect(staff.get_by_role('heading', name='Обзор сервиса')).to_be_visible()
+        expect(staff.locator('select option[value="public-pages"]')).to_have_count(0)
+        statuses = staff.evaluate('''async () => {
+          const session = await (await fetch('/control/api/session')).json();
+          const get = await fetch('/control/api/pages/page?page=%2Fdocs&lang=ru');
+          const post = action => fetch('/control/api/pages/'+action,{method:'POST',
+            headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf},body:'{}'});
+          return [get.status, (await post('save')).status, (await post('publish')).status];
+        }''')
+        assert statuses == [403,403,403], statuses
+    finally:
+        with backend.transaction() as db:
+            db.execute('DELETE FROM staff_permission_restrictions WHERE staff_id=? AND permission=?',(staff_id,'pages.edit'))
+        staff.goto(control + '/')
+    expect(staff.get_by_role('heading',name='Обзор сервиса')).to_be_visible()
+    print('GUIDE_EDITOR_PASS 15 groups, real Control MFA re-entry, separate draft/preview/publish and history, isolated locale, effective role 403', flush=True)
 
 
 def main():
@@ -220,6 +354,9 @@ def main():
             page.on('pageerror', lambda err: errors.append(str(err)))
         admit_control(staff, site, control)
         mfa(staff, backend, actor)
+        check_guide_editor(staff, guest, site, control, backend, actor, now)
+        checks.append('all guide chapters editable, private draft survives new session, publish and restore, permission boundary')
+        now[0] += 61
         check_frozen_source(browser, site)
         checks.append('real public revision zero restores the frozen copy after live UI translations change')
         choose_control_section(staff, 'public-pages')

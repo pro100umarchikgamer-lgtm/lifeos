@@ -31,10 +31,46 @@ _PNG_SIGNATURE = b'\x89PNG\r\n\x1a\n'
 
 
 @lru_cache(maxsize=1)
+def _guide_source():
+    return json.loads((_ASSETS / 'public-guide.json').read_text(encoding='utf-8'))
+
+
+def _guide_content(locale):
+    source = _guide_source()
+    copy = source['copy'].get(locale, source['copy']['en'])
+    content = deepcopy(_frozen_baseline()[locale]['/docs'])
+    fields, regions = content['fields'], content['regions']
+    fields.update(title=copy['title'], lead=copy['lead'])
+    regions['resources'] = [block for block in regions['resources'] if block['id'] == 'faq']
+    for section in source['sections']:
+        heading, *steps = copy['topics'][section['id']]
+        fields.setdefault(section['fields'][0], heading)
+        if steps:
+            regions[section['regions'][0]] = [
+                {'id': f'step-{index}', 'kind': 'source', 'fields': {'body': body}}
+                for index, body in enumerate(steps, 1)]
+    return content
+
+
+def _guide_projection(content, locale):
+    # Older saved snapshots keep all their text and block choices. Only the
+    # sections missing from their schema receive the current shipped defaults.
+    defaults = _guide_content(locale)
+    for key in ('fields', 'regions'):
+        defaults[key].update(content[key])
+    return defaults
+
+
+@lru_cache(maxsize=1)
 def _catalog():
     catalog = json.loads((_ASSETS / 'public-pages-source.json').read_text(encoding='utf-8'))
     if set(catalog['pages']) != set(PUBLIC_PAGE_ROUTES):
         raise RuntimeError('Public page catalog does not match the public routes')
+    guide = _guide_content('en')
+    docs = catalog['pages']['/docs']
+    docs['fields'].update(guide['fields'])
+    for region, blocks in guide['regions'].items():
+        docs['regions'].setdefault(region, blocks)
     return catalog
 
 
@@ -75,6 +111,13 @@ def _source_metadata():
 
 def _source_document(page, locale):
     return {**_source_metadata(), 'content': deepcopy(_frozen_baseline()[locale][page])}
+
+
+def _live_source_document(page, locale):
+    if page == '/docs':
+        return {**_source_metadata(), 'source_generation': _guide_source()['generation'],
+                'content': _guide_content(locale)}
+    return _source_document(page, locale)
 
 
 def _scope(page, locale):
@@ -285,7 +328,10 @@ class PublicPages:
                     before = _revision(params['before'], 1, from_query=True) if 'before' in params else _MAX_REVISION
                     return self._history(db, page, locale, before)
                 revision = _revision(params['revision'], from_query=True)
-                return {'page': page, 'locale': locale, **self._document(db, page, locale, revision)}
+                document = self._document(db, page, locale, revision)
+                if page == '/docs' and action == 'pages/preview':
+                    document['content'] = _guide_projection(document['content'], locale)
+                return {'page': page, 'locale': locale, **document}
         if method != 'POST':
             raise Failure('not_found', 404)
         _query(query)
@@ -313,10 +359,16 @@ class PublicPages:
         state = self._read_state(db, page, locale)
         draft = state['draft_revision']
         published = state['published_revision']
-        return {'page': page, 'locale': locale, 'version': state['version'],
-                'baseline': _source_document(page, locale),
+        result = {'page': page, 'locale': locale, 'version': state['version'],
+                'baseline': _live_source_document(page, locale),
                 'draft': self._document(db, page, locale, draft) if draft is not None else None,
                 'published': self._document(db, page, locale, published) if published is not None else None}
+        if page == '/docs':
+            result['sections'] = _guide_source()['sections']
+            for key in ('draft', 'published'):
+                if result[key]:
+                    result[key]['content'] = _guide_projection(result[key]['content'], locale)
+        return result
 
     def _history(self, db, page, locale, before):
         rows = db.execute('SELECT ' + _REVISION_METADATA + ' FROM public_page_revisions '
@@ -360,7 +412,12 @@ class PublicPages:
                     from_revision = _revision(body['revision'])
                 source = self._document(db, page, locale, from_revision)
                 generation = source['source_generation']
-                encoded, media = _validate_content(page, source['content'])
+                content = source['content']
+                if page == '/docs':
+                    content = _guide_projection(content, locale)
+                encoded, media = _validate_content(page, content)
+            if page == '/docs':
+                generation = _guide_source()['generation']
             self._require_media(db, media)
             db.execute('INSERT INTO public_page_revisions '
                        '(page,locale,revision,kind,from_revision,source_generation,content,created_at,author_id) '
@@ -406,8 +463,11 @@ class PublicPages:
             row = db.execute('SELECT r.revision,r.content FROM public_page_states s JOIN public_page_revisions r '
                              'ON r.page=s.page AND r.locale=s.locale AND r.revision=s.published_revision '
                              'WHERE s.page=? AND s.locale=?', (page, locale)).fetchone()
+        content = json.loads(row['content']) if row else _live_source_document(page, locale)['content']
+        if row and page == '/docs':
+            content = _guide_projection(content, locale)
         return {'page': page, 'locale': locale, 'revision': row['revision'] if row else 0,
-                'content': json.loads(row['content']) if row else _source_document(page, locale)['content']}
+                'content': content}
 
     def public_media(self, media_id):
         return self._media(media_id, public=True)

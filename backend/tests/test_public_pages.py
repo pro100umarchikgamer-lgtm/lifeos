@@ -107,6 +107,70 @@ class PublicPageScenarios:
         self.assertTrue(all('content' not in item for item in history['revisions']))
         self.assertEqual(self.read('/revision', page='/', lang='en', revision=2)['content'], content)
 
+    def test_docs_schema_matches_all_localized_sections_and_keeps_stable_anchors(self):
+        titles = {'ru': 'Руководство по ULADIM', 'en': 'ULADIM guide',
+                  'uz-Latn': 'ULADIM qo‘llanmasi', 'uz-Cyrl': 'ULADIM қўлланмаси'}
+        for locale, title in titles.items():
+            with self.subTest(locale=locale):
+                state = self.read('/page', page='/docs', lang=locale)
+                baseline = state['baseline']['content']
+                self.assertEqual(baseline['fields']['title'], title)
+                self.assertEqual(self.pages.public_document('/docs', locale)['content'], baseline)
+                self.assertEqual([section['id'] for section in state['sections']], [
+                    'first-record', 'account', 'today', 'tasks', 'calendar', 'notes', 'finances', 'statement',
+                    'import', 'family', 'notifications', 'security', 'telegram', 'services', 'installation'])
+                content = deepcopy(baseline)
+                for section in state['sections']:
+                    self.assertTrue(baseline['fields'][section['fields'][0]])
+                    content['fields'][section['fields'][0]] += ' · fixture'
+                    for region in section['regions']:
+                        self.assertTrue(baseline['regions'][region])
+                restricted = StaffPrincipal(self.owner.id, self.owner.user_id, ('support',))
+                self.error('staff_forbidden', 403, self.write, '/save', actor=restricted, page='/docs', locale=locale,
+                           expected_version=0, content=content)
+                unsafe = deepcopy(content)
+                unsafe['regions']['guide.telegram.steps'].append(
+                    {'id':'unsafe-link', 'kind':'link', 'label':'Unsafe', 'href':'javascript:void 0'})
+                self.error('invalid_page_content', 400, self.write, '/save', page='/docs', locale=locale,
+                           expected_version=0, content=unsafe)
+                draft = self.write('/save', page='/docs', locale=locale, expected_version=0, content=content)
+                self.assertEqual(draft['draft']['content'], content)
+                self.assertEqual(self.pages.public_document('/docs', locale)['content'], baseline)
+                editor = StaffPrincipal(self.owner.id, self.owner.user_id, ('content_editor',))
+                self.error('staff_forbidden', 403, self.write, '/publish', actor=editor, page='/docs', locale=locale,
+                           expected_version=1, draft_revision=1, reason='Preview only')
+
+    def test_docs_accept_legacy_draft_and_restore_without_rewriting_history(self):
+        legacy = self.read('/revision', page='/docs', lang='ru', revision=0)['content']
+        publication = deepcopy(legacy)
+        publication['fields']['title'] = 'Историческое руководство'
+        publication['regions']['resources'] = []
+        draft = deepcopy(publication)
+        draft['fields']['import.title'] = 'Исторический черновик'
+        with self.backend.transaction() as db:
+            for revision, kind, from_revision, content in ((1,'published',0,publication), (2,'draft',1,draft)):
+                db.execute('INSERT INTO public_page_revisions '
+                           '(page,locale,revision,kind,from_revision,source_generation,content,created_at,author_id) '
+                           'VALUES(?,?,?,?,?,?,?,?,?)', ('/docs','ru',revision,kind,from_revision,'604a5c2',
+                           public_pages.canonical(content),1,self.owner.id))
+            db.execute('INSERT INTO public_page_states VALUES(?,?,?,?,?)', ('/docs','ru',2,2,1))
+        live = self.pages.public_document('/docs', 'ru')['content']
+        self.assertEqual(live['fields']['title'], 'Историческое руководство')
+        self.assertEqual(live['regions']['resources'], [])
+        self.assertTrue(live['regions']['guide.telegram.steps'])
+        self.assertNotEqual(live['fields']['import.title'], 'Исторический черновик')
+        self.assertEqual(self.read('/preview', page='/docs', lang='ru', revision=2)['content']['fields']['import.title'],
+                         'Исторический черновик')
+        new = self.write('/publish', page='/docs', locale='ru', expected_version=2, draft_revision=2,
+                         reason='Publish previous schema draft')
+        self.assertEqual(new['published']['content']['fields']['import.title'], 'Исторический черновик')
+        restored = self.write('/restore', page='/docs', locale='ru', expected_version=3, revision=1,
+                              reason='Recover the historical copy')
+        self.assertEqual(restored['draft']['content'], live)
+        self.assertEqual(restored['draft']['from_revision'], 1)
+        for revision, content in ((0,legacy), (1,publication), (2,draft)):
+            self.assertEqual(self.read('/revision', page='/docs', lang='ru', revision=revision)['content'], content)
+
     def test_source_revision_is_frozen_when_live_translation_changes(self):
         source = self.baseline()
         title_key = public_pages._catalog()['pages']['/']['fields']['title']['key']

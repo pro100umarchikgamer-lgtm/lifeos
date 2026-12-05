@@ -379,14 +379,33 @@ export function createControlPublishing({app, heading, api, uploadApk, getLangua
     fieldGroup.open = true;
     fieldGroup.append(element('summary', copy('fields')));
     form.append(fieldGroup);
-    for (const [id, value] of Object.entries(content.fields)) {
+    function editField(parent, id, label) {
+      const value = content.fields[id];
       const link = id.endsWith('.href');
-      const input = field(fieldGroup, fieldName(id), value, {type: value.length > 100 ? 'textarea' : 'text', required: link, max: link ? 1024 : 4096});
+      const input = field(parent, label, value, {type: value.length > 100 ? 'textarea' : 'text', required: link, max: link ? 1024 : 4096});
       input.addEventListener('input', () => {content.fields[id] = input.value; changed();});
       if (link) input.addEventListener('input', () => input.setCustomValidity(editor.safeLink(input.value) ? '' : copy('href')));
     }
+    const sections = state.sections || [];
+    const sectionFields = new Set(sections.flatMap(section => section.fields));
+    const sectionRegions = new Set(sections.flatMap(section => section.regions));
+    for (const id of Object.keys(content.fields)) {
+      if (!sectionFields.has(id)) editField(fieldGroup, id, fieldName(id));
+    }
     form.append(element('h2', copy('blocks')));
+    for (const section of sections) {
+      const group = element('details', undefined, 'publishing-group');
+      group.dataset.guideSection = section.id;
+      const title = section.fields[0];
+      group.append(element('summary', content.fields[title] || state.baseline.content.fields[title]));
+      for (const id of section.fields) editField(group, id, fieldName(id===title ? 'title' : 'body'));
+      for (const id of section.regions) {
+        blockEditor(group, fieldName(id.split('.').at(-1)), content.regions[id], state.baseline.content.regions[id], changed, feedback);
+      }
+      form.append(group);
+    }
     for (const [id, blocks] of Object.entries(content.regions)) {
+      if (sectionRegions.has(id)) continue;
       const section = id.replace(/\.prose\d*$/, '');
       const name = state.baseline.content.fields[section + '.title'] || fieldName(id);
       blockEditor(form, name, blocks, state.baseline.content.regions[id], changed, feedback);
@@ -596,7 +615,7 @@ export function createControlPublishing({app, heading, api, uploadApk, getLangua
       const preview = card(host, copy('preview'), 'publishing-preview');
       metadata(preview, [[copy('page'), result.page], [copy('language'), localeName(result.locale)], [copy('revision'), result.revision],
         [copy('live'), state.published?.revision === result.revision ? copy('published') : revisionKind(result.kind)]]);
-      previewDocument(preview, result.content, result.locale);
+      previewDocument(preview, result.content, result.locale, state.sections);
       if (state.draft?.revision === revision && !drafts.has(key) && permissions(session, 'pages.publish')) {
         changeForm(host, copy('publish'), async reason => {
           const updated = await api('pages/publish', {page: state.page, locale: state.locale, expected_version: state.version, draft_revision: revision, reason});
@@ -608,12 +627,23 @@ export function createControlPublishing({app, heading, api, uploadApk, getLangua
     }
   }
 
-  function previewDocument(parent, content, language) {
+  function previewDocument(parent, content, language, sections = []) {
     const preview = element('article', undefined, 'public-editorial-region publishing-preview-content');
     preview.lang = language;
-    for (const [key, value] of Object.entries(content.fields)) appendPreviewField(preview, key, value, 'h2');
+    const sectionFields = new Set(sections.flatMap(section => section.fields));
+    const sectionRegions = new Set(sections.flatMap(section => section.regions));
+    for (const [key, value] of Object.entries(content.fields)) {
+      if (!sectionFields.has(key)) appendPreviewField(preview, key, value, 'h2');
+    }
+    for (const spec of sections) {
+      const section = element('section', undefined, 'publishing-preview-region');
+      section.dataset.guideSection = spec.id;
+      spec.fields.forEach((key, index) => appendPreviewField(section, index===0 ? 'title' : 'body', content.fields[key], 'h3'));
+      for (const name of spec.regions) editor.renderRegion(section, content.regions[name], previewOptions());
+      preview.append(section);
+    }
     for (const [name, blocks] of Object.entries(content.regions)) {
-      if (!blocks.length) continue;
+      if (sectionRegions.has(name) || !blocks.length) continue;
       const section = element('section', undefined, 'publishing-preview-region');
       section.setAttribute('aria-label', fieldName(name));
       editor.renderRegion(section, blocks, previewOptions());

@@ -280,7 +280,7 @@ function currentEditorialRequest(request){
 }
 async function refreshPublicEditorial(request){
  try{
-  const content=await publicEditor().load(request.page,request.locale,request.controller.signal,{publishedOnly:request.page==='/docs'});
+  const content=await publicEditor().load(request.page,request.locale,request.controller.signal);
   if(!content||!currentEditorialRequest(request))return;
   await publicRender;
   if(!currentEditorialRequest(request))return;
@@ -1190,10 +1190,17 @@ window.addEventListener('pageshow',event=>{if(!event.persisted)return;app.replac
 // Public legal documents and help share the factual configuration below.
 function legalPage(path){publicExperience.legal(path);}
 
+let guideSource;
 async function renderPublicGuide(){
  const epoch=viewEpoch;
- const {guideCopy,guideTopics}=await import('/assets/public-guide.js');
+ guideSource??=fetch('/assets/public-guide.json',{credentials:'omit',cache:'no-store',redirect:'error'}).then(response=>{
+  if(!response.ok)throw new Error('Guide unavailable');
+  return response.json();
+ }).catch(()=>{guideSource=null;return null;});
+ const source=await guideSource;
  if(epoch!==viewEpoch||location.pathname!=='/docs')return;
+ if(!source){heading(tr('retry'));app.append(link('FAQ','/faq'));return;}
+ const {copy:guideCopy,sections}=source;
  const language=Object.hasOwn(guideCopy,authLanguage)?authLanguage:'en';
  const copy=guideCopy[language],previous=app.querySelector('.public-guide');
  const focusId=previous?.contains(document.activeElement)?document.activeElement.id:null;
@@ -1209,9 +1216,8 @@ async function renderPublicGuide(){
  const toc=el('nav',undefined,'guide-navigation');toc.setAttribute('aria-labelledby',contents.id);
  const faqLabel=globalThis.UladimI18n.text('literal_a3ca1c94161e',{},'Вопросы и ответы');
  add(guide,contents,toc);
- for(const [id,destination] of guideTopics){
+ for(const {id,fields,regions,destination} of sections){
   const [label,...steps]=copy.topics[id];
-  const jump=el('a',label);jump.href='#'+id;jump.id='guide-link-'+id;toc.append(jump);
   let section;
   if(id==='import')section=importGuide(guide);
   else if(id==='installation')section=installGuide(guide);
@@ -1220,15 +1226,19 @@ async function renderPublicGuide(){
     pageCopy('first-record.body',globalThis.UladimI18n.text('literal_bd5072b2079b',{},'Добавьте задачу, заметку или финансовый счёт в личном пространстве.')));
    guide.append(section);
   }else{
-   section=add(el('section'),el('h2',label));guide.append(section);
+   section=add(el('section'),el('h2',pageCopy(fields[0],label)||label));guide.append(section);
   }
+  const title=section.querySelector('h2');
+  const jump=el('a',fields[0].startsWith('guide.')?title.textContent:label);
+  jump.href='#'+id;jump.id='guide-link-'+id;toc.append(jump);
   section.id=id;section.tabIndex=-1;section.classList.add('public-guide-topic');
-  section.querySelector('h2').id='guide-heading-'+id;
-  section.setAttribute('aria-labelledby','guide-heading-'+id);
+  title.id='guide-heading-'+id;
+  section.setAttribute('aria-labelledby',title.id);
   if(steps.length){
    const list=el('ol',undefined,'public-guide-steps');
-   for(const step of steps)list.append(el('li',step));
-   section.querySelector('h2').after(list);
+   const baseline=steps.map((body,index)=>sourceBlock('step-'+(index+1),{body}));
+   editorialRegion(list,regions[0],baseline,({fields})=>el('li',fields.body),node=>add(el('li'),node));
+   if(list.childElementCount)title.after(list);
   }
   if(destination)section.append(link(id==='account'?copy.signIn:id==='installation'?copy.download:copy.open,destination,true));
   jump.addEventListener('click',()=>section.focus({preventScroll:true}));
