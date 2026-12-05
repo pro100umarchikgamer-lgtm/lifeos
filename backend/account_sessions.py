@@ -17,6 +17,8 @@ class AccountSessions:
         from .service import require
         row = db.execute('SELECT * FROM account_state WHERE user_id=?', (uid,)).fetchone()
         require(row is None or (not row['deleted_at'] and row['disabled_until'] <= int(self.clock())), 'account_unavailable', 403)
+        erasing=db.execute("SELECT 1 FROM deletion_jobs WHERE user_id=? AND state='erasing'",(uid,)).fetchone()
+        require(not erasing, 'account_unavailable', 403)
 
     def authenticate(self, token):
         from .service import require, token_hash
@@ -50,14 +52,19 @@ class AccountSessions:
                 'expires_in': ACCESS_SECONDS, 'refresh_expires_in': max(0, until - now), 'verified': bool(verified)}
 
     def _revoke_device(self, db, uid, did):
+        from .telegram_pilot import forget_in
+        forget_in(db, uid, did)
         now = max(1, int(self.clock()))
         db.execute('DELETE FROM sessions WHERE user_id=? AND hash IN (SELECT hash FROM session_devices WHERE device_id=?)', (uid, did))
         db.execute('UPDATE refresh_tokens SET revoked_at=? WHERE user_id=? AND device_id=?', (now, uid, did))
         db.execute('UPDATE devices SET revoked_at=? WHERE user_id=? AND id=?', (now, uid, did))
 
     def revoke_all_in(self, db, uid):
+        from .telegram_pilot import forget_in
+        forget_in(db, uid)
         now = max(1, int(self.clock()))
         db.execute('DELETE FROM oauth_challenges WHERE user_id=?', (uid,))
+        db.execute('DELETE FROM account_reauth_grants WHERE user_id=?', (uid,))
         db.execute('DELETE FROM login_challenges WHERE user_id=?', (uid,))
         db.execute('DELETE FROM sessions WHERE user_id=?', (uid,))
         db.execute('DELETE FROM control_sessions WHERE staff_id IN (SELECT id FROM staff WHERE user_id=?)', (uid,))
@@ -87,6 +94,7 @@ class AccountSessions:
 
     def reauthenticate(self, db, actor, password):
         from .service import require, token_hash
+        self._account_available(db, actor['id'])
         require(isinstance(password, str) and len(password) <= 256, 'invalid_credentials', 401)
         now = int(self.clock())
         key = token_hash('reauth:' + actor['id'])
@@ -102,6 +110,7 @@ class AccountSessions:
     def reserve_reauth(self, actor):
         from .service import require, token_hash
         with self.transaction() as db:
+            self._account_available(db, actor['id'])
             now, key = int(self.clock()), token_hash('reauth:' + actor['id'])
             row = db.execute('SELECT * FROM auth_limits WHERE key=?', (key,)).fetchone()
             require(row is None or row['until_at'] <= now or row['count'] < 10, 'rate_limited', 429)
@@ -119,7 +128,7 @@ class AccountSessions:
         from .service import identifier, require
         identifier(device_id)
         self.reserve_reauth(actor)
-        with self.transaction() as db:
+        with self.transaction(account_id=actor['id']) as db:
             self.reauthenticate(db, actor, password)
             require(db.execute('SELECT 1 FROM devices WHERE id=? AND user_id=?', (device_id, actor['id'])).fetchone() is not None, 'not_found', 404)
             self._revoke_device(db, actor['id'], device_id)
@@ -127,7 +136,7 @@ class AccountSessions:
 
     def revoke_all(self, actor, password):
         self.reserve_reauth(actor)
-        with self.transaction() as db:
+        with self.transaction(account_id=actor['id']) as db:
             self.reauthenticate(db, actor, password)
             self.revoke_all_in(db, actor['id'])
         return {'signed_out': True}
@@ -146,6 +155,3 @@ class AccountSessions:
         from .service import require
         row = db.execute('SELECT until_at FROM service_holds WHERE user_id=? AND service=?', (uid, service)).fetchone()
         require(not row or row['until_at'] <= int(self.clock()), 'service_restricted', 403)
-        if service=='family_write':
-            from .entitlements import resolve
-            require(resolve(db,uid,int(self.clock()))['features']['family_sync'],'service_restricted',403)

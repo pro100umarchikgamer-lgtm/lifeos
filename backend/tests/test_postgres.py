@@ -13,6 +13,7 @@ from cryptography.fernet import Fernet
 import test_family_backend as fixtures
 from test_account_sessions import SessionScenarios
 from test_control import ControlScenarios
+from test_transaction_categories import TransactionCategoryScenarios
 from backend.postgres import PostgresBackend
 from backend.mail import deliver_one
 from backend.production import Application
@@ -23,7 +24,7 @@ from backend.service import Backend,Failure
 DSN=os.environ.get('LIFEOS_TEST_DATABASE_URL','')
 
 @unittest.skipUnless(DSN,'Requires isolated lifeos_test PostgreSQL database')
-class PostgresTests(SessionScenarios,fixtures.FamilyBackendTests):
+class PostgresTests(TransactionCategoryScenarios,SessionScenarios,fixtures.FamilyBackendTests):
     def setUp(self):
         if urlsplit(DSN).path!='/lifeos_test':raise RuntimeError('Tests refuse a non-test database')
         self.schema='test_'+uuid.uuid4().hex
@@ -49,6 +50,18 @@ class PostgresTests(SessionScenarios,fixtures.FamilyBackendTests):
         return Settings.load({'DATABASE_URL':DSN,'EMAIL_QUEUE_KEY':Fernet.generate_key().decode(),
             'RATE_LIMIT_KEY':'synthetic-test-only-key-123456789012345','SMTP_HOST':'127.0.0.1',
             'SMTP_TLS':'none','EMAIL_FROM':'LifeOS <test@example.test>'})
+    def test_category_postgres_upgrade_preserves_legacy_transaction_and_is_repeatable(self):
+        operation = self.category_operation()
+        operation['data'].pop('category')
+        self.assertEqual(self.category_write(operation)['status'], 'accepted')
+        with self.backend.transaction() as db:
+            db.execute('ALTER TABLE transactions DROP COLUMN category')
+            db.execute("DELETE FROM schema_migrations WHERE version='012_transaction_categories.sql'")
+        for _ in range(2):
+            self.backend.migrate()
+            self.assertEqual(self.category_record(operation['record_id'])['data'], operation['data'])
+            with self.backend.connect() as db:
+                self.assertEqual(db.execute("SELECT COUNT(*) AS n FROM schema_migrations WHERE version='012_transaction_categories.sql'").fetchone()['n'], 1)
     def test_application_database_role_has_no_admin_privileges(self):
         with self.backend.connect() as db:
             row=db.execute('SELECT rolsuper,rolcreatedb,rolcreaterole FROM pg_roles WHERE rolname=current_user').fetchone()
@@ -127,6 +140,45 @@ class PostgresTests(SessionScenarios,fixtures.FamilyBackendTests):
         for i in range(240):last=request('/v1/me')
         self.assertEqual(last,429)
 
+    def test_browser_assets_have_a_bounded_budget_separate_from_api_and_login(self):
+        app = Application(self.backend, self.settings())
+        now = int(self.backend.clock())
+        self.backend.clock = lambda: now
+
+        def request(path, method='GET'):
+            response = []
+            env = {'REQUEST_METHOD': method, 'PATH_INFO': path, 'HTTP_HOST': 'getuladim.space',
+                   'REMOTE_ADDR': '172.30.30.2', 'HTTP_X_FORWARDED_PROTO': 'https',
+                   'HTTP_ORIGIN': 'https://getuladim.space', 'HTTP_X_FORWARDED_FOR': '198.51.100.77',
+                   'CONTENT_TYPE': 'application/json', 'CONTENT_LENGTH': '2', 'wsgi.input': io.BytesIO(b'{}')}
+            body = b''.join(app(env, lambda status, _headers: response.append(int(status.split()[0]))))
+            return response[0], body
+
+        shell = '/app/assets/telegram-shell.js'
+        status, content = request(shell)
+        self.assertEqual(status, 200)
+        self.assertIn(b'UladimTelegram', content)
+        # Simulate many cold tabs on one IP without reading hundreds of bundles.
+        with self.backend.transaction() as db:
+            db.execute('UPDATE http_limits SET count=1198')
+        self.assertEqual(request('/assets/design.css', 'HEAD'), (200, b''))
+        self.assertEqual(request('/app/assets/app.js')[0], 200)
+        self.assertEqual(request(shell)[0], 429)
+        self.assertEqual(request('/account/api/config')[0], 200)
+
+        # Only known read-only paths use the asset budget. This file-looking
+        # path and the POST to a real asset still consume ordinary API capacity.
+        self.assertEqual(request('/app/assets/unknown.js')[0], 404)
+        self.assertEqual(request(shell, 'POST')[0], 404)
+        with self.backend.transaction() as db:
+            self.assertEqual(db.execute('SELECT COUNT(*) FROM http_limits WHERE count=3').fetchone()[0], 1)
+            db.execute('UPDATE http_limits SET count=239 WHERE count=3')
+        self.assertEqual(request('/account/api/config')[0], 200)
+        self.assertEqual(request('/account/api/config')[0], 429)
+        for _ in range(30):
+            self.assertEqual(request('/account/api/telegram-mini/session', 'POST')[0], 400)
+        self.assertEqual(request('/account/api/telegram-mini/session', 'POST')[0], 429)
+
     def test_concurrent_http_clients_share_rate_counter_without_failures(self):
         app=Application(self.backend,self.settings());statuses=[]
         def request():
@@ -169,6 +221,7 @@ class PostgresControlWebTests(webfixtures.WebControlTests):
         self.owner=self.control.authenticate(self.staff_login['token'],'fixture')
         self.settings=PostgresTests.settings(self)
         self.app=Application(self.backend,self.settings)
+        self.setup_admission()
 
 from test_account_lifecycle import LifecycleScenarios
 
@@ -205,6 +258,17 @@ class PostgresCustomerMFATests(MFAScenarios, unittest.TestCase):
     def setUp(self):
         PostgresTests.setUp(self)
         self.setup_mfa()
+
+from test_auth_attempt_limits import AddressLimitScenarios
+
+@unittest.skipUnless(DSN,'Requires isolated lifeos_test PostgreSQL database')
+class PostgresAddressLimitTests(AddressLimitScenarios, unittest.TestCase):
+    drop_schema = PostgresTests.drop_schema
+    user = fixtures.FamilyBackendTests.user
+    op = fixtures.FamilyBackendTests.op
+    def setUp(self):
+        PostgresTests.setUp(self)
+        self.setup_limits()
 
 
 
@@ -292,11 +356,50 @@ class PostgresGoogleIdentityTests(GoogleIdentityScenarios, unittest.TestCase):
             'kind':'account','visibility':'private','audience':[],
             'data':{'name':'Retained account','currency':'KWD','opening_minor':123456789012345}}])
         with self.backend.transaction() as db:
-            for name in ('oauth_web_results','oauth_challenges','google_identities','account_credentials'):
+            # Rewind the dependent Telegram migration as well when simulating a
+            # schema from before the shared password-credentials table existed.
+            for name in ('telegram_login_identities','oauth_web_results','oauth_challenges','google_identities','account_credentials'):
                 db.execute('DROP TABLE '+name)
-            db.execute("DELETE FROM schema_migrations WHERE version='011_google_identity.sql'")
+            db.execute("DELETE FROM schema_migrations WHERE version IN ('011_google_identity.sql','029_telegram_login.sql')")
         self.backend.migrate()
         with self.backend.connect() as db:
             self.assertEqual(db.execute('SELECT id FROM users WHERE email=?',(actor['email'],)).fetchone()['id'],actor['id'])
             self.assertEqual(db.execute('SELECT opening_minor FROM accounts WHERE id=?',(rid,)).fetchone()['opening_minor'],123456789012345)
             self.assertEqual(db.execute("SELECT COUNT(*) AS n FROM schema_migrations WHERE version='011_google_identity.sql'").fetchone()['n'],1)
+            self.assertEqual(db.execute('SELECT COUNT(*) AS n FROM telegram_login_identities').fetchone()['n'],0)
+
+
+import test_control_admission as admissionfixtures
+import test_control_recovery as recoveryfixtures
+
+@unittest.skipUnless(DSN, 'Requires isolated lifeos_test PostgreSQL database')
+class PostgresControlAdmissionTests(admissionfixtures.ControlAdmissionTests):
+    drop_schema = PostgresEarlyAccessTests.drop_schema
+
+    def make_backend(self, path):
+        if urlsplit(DSN).path != '/lifeos_test': raise RuntimeError('Tests refuse a non-test database')
+        self.schema='admission_'+uuid.uuid4().hex
+        with psycopg.connect(DSN,autocommit=True) as db:
+            db.execute(sql.SQL('CREATE SCHEMA {}').format(sql.Identifier(self.schema)))
+        self.addCleanup(self.drop_schema)
+        backend=PostgresBackend(DSN,Fernet(Fernet.generate_key()),schema=self.schema,migrate=True,clock=lambda:self.now)
+        self.addCleanup(backend.close)
+        deliver=backend._deliver
+        def capture(db,email,code,purpose):
+            deliver(db,email,code,purpose);self.mail[email]=code
+        backend._deliver=capture
+        return backend
+
+@unittest.skipUnless(DSN, 'Requires isolated lifeos_test PostgreSQL database')
+class PostgresControlRecoveryTests(recoveryfixtures.ControlRecoveryTests):
+    def setUp(self):
+        self.fixture=PostgresControlWebTests(methodName='test_staff_cookie_is_not_a_customer_bearer_and_mfa_required')
+        self.fixture.setUp();self.addCleanup(self.fixture.doCleanups)
+
+
+import test_record_recovery as recordrecoveryfixtures
+
+@unittest.skipUnless(DSN, 'Requires isolated lifeos_test PostgreSQL database')
+class PostgresRecordRecoveryTests(recordrecoveryfixtures.RecordRecoveryTests):
+    def make_fixture(self):
+        return PostgresControlWebTests(methodName='test_staff_cookie_is_not_a_customer_bearer_and_mfa_required')

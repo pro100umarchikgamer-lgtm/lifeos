@@ -15,6 +15,7 @@ import uuid
 from .account_sessions import AccountSessions
 
 MAX_MINOR = 999999999999999
+TRANSACTION_CATEGORIES = frozenset({'food', 'transport', 'shopping', 'housing', 'health', 'leisure', 'education', 'transfers', 'other'})
 PERMISSIONS = {'view_budget', 'record_spending', 'edit_own', 'request_money', 'view_shared', 'create_tasks', 'complete_tasks'}
 TABLES = {'task':'tasks','note':'notes','account':'accounts','transaction':'transactions','transfer':'transfers','budget':'budgets','event':'events','shopping':'shopping','request':'requests'}
 FIELDS = {
@@ -53,10 +54,24 @@ def canonical(value): return json.dumps(value,sort_keys=True,separators=(',',':'
 def token_hash(value): return hashlib.sha256(value.encode()).hexdigest()
 
 def validate_password(password):
-    require(isinstance(password,str) and 7<=len(password)<=256,'password_length')
-    value=password.casefold().strip()
-    common={'password','password1','password123','qwerty1','qwerty123','letmein','welcome','welcome1','1234567','12345678','123456789','пароль123','uladim123','lifeos123','abcdefg','abcdefgh','qwertyuiop','iloveyou','welcome123','letmein1','admin123','test123','testing','123456a','sunshine','football','monkey123','dragon123','princess'}
-    require(len(value)>=7 and len(set(value))>=3 and not value.isdecimal() and value not in common,'password_weak')
+    """New secrets only: Unicode length, mixed characters or a long passphrase."""
+    require(isinstance(password,str) and 8<=len(password)<=256,'password_length')
+    value=password.lower().strip()
+    letters={char for char in value if char.isalpha()}
+    require(letters and (any(char.isdecimal() for char in value) or len(password.strip())>=16 and len(letters)>=3),'password_weak')
+    common={'password','password1','password123','qwerty','qwerty1','qwerty123','letmein','welcome','welcome1','1234567','12345678','123456789','пароль','пароль123','uladim','uladim123','lifeos','lifeos123','abcdefg','abcdefgh','qwertyuiop','iloveyou','welcome123','letmein1','admin','admin123','test','test123','testing','123456a','sunshine','football','monkey','monkey123','dragon','dragon123','princess','a1b2c3d4'}
+    plain=''.join(char for char in value if char.isalpha() or char.isdecimal())
+    stem=re.sub(r'\d+$','',plain)
+    def repeated(part):
+        return any(len(part)%width==0 and part==part[:width]*(len(part)//width) for width in range(1,len(part)//2+1))
+    def simple_run(part):
+        if len(part)<2:return False
+        steps={ord(b)-ord(a) for a,b in zip(part,part[1:])}
+        return len(set(part))==1 or steps in ({1},{-1}) or any(part in row or part in row[::-1] for row in ('qwertyuiop','asdfghjkl','zxcvbnm'))
+    runs=re.findall(r'[^\W\d_]+|\d+',plain)
+    require(len(set(value))>=3 and plain not in common and stem not in common
+            and not repeated(value) and not repeated(plain) and not (stem!=plain and repeated(stem))
+            and not all(simple_run(part) for part in runs),'password_weak')
 
 class ManagedConnection(sqlite3.Connection):
     def __exit__(self,*args):
@@ -66,18 +81,34 @@ class ManagedConnection(sqlite3.Connection):
 class Backend(AccountSessions):
     def __init__(self,path,deliver=None,clock=time.time):
         self.path,self.deliver,self.clock=str(path),deliver,clock
-        with self.connect() as db: db.executescript(Path(__file__).with_name('schema.sql').read_text())
+        with self.connect() as db:
+            db.executescript(Path(__file__).with_name('schema.sql').read_text())
+            # Existing development databases predate the optional category. A
+            # nullable additive column preserves all prior transaction values.
+            if 'category' not in {row['name'] for row in db.execute('PRAGMA table_info(transactions)')}:
+                db.execute("ALTER TABLE transactions ADD COLUMN category TEXT CHECK(category IS NULL OR category IN ('food','transport','shopping','housing','health','leisure','education','transfers','other'))")
+            if 'format_version' not in {row['name'] for row in db.execute('PRAGMA table_info(control_audit)')}:
+                db.execute('ALTER TABLE control_audit ADD COLUMN format_version BIGINT NOT NULL DEFAULT 1')
+            if 'telegram_calendar_lead_minutes' not in {row['name'] for row in db.execute('PRAGMA table_info(notification_channel_routes)')}:
+                db.execute('ALTER TABLE notification_channel_routes ADD COLUMN telegram_calendar_lead_minutes INTEGER '
+                           'CHECK (telegram_calendar_lead_minutes IN (0, 5, 15, 30, 60))')
         os.chmod(self.path,0o600)
     def connect(self):
         db=sqlite3.connect(self.path,timeout=10,factory=ManagedConnection);db.row_factory=sqlite3.Row
         db.execute('PRAGMA foreign_keys=ON');return db
     @contextlib.contextmanager
-    def transaction(self):
+    def transaction(self, account_id=None):
         db=self.connect()
         try:
             db.execute('BEGIN IMMEDIATE');yield db;db.commit()
         except Exception: db.rollback();raise
         finally: db.close()
+    def delivery_transaction(self, account_id):
+        return self.transaction(account_id=account_id)
+    def begin_delivery_snapshot(self, db):
+        db.execute('BEGIN IMMEDIATE')
+    def privacy_guard(self, account_id):
+        return contextlib.nullcontext()
     def _session(self,db,uid):
         token=secrets.token_urlsafe(32);db.execute('INSERT INTO sessions VALUES(?,?,?)',(token_hash(token),uid,int(self.clock())+86400));return token
     def _deliver(self,db,email,code,purpose):
@@ -86,10 +117,11 @@ class Backend(AccountSessions):
         require(isinstance(email,str) and re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email) and len(email)<=254)
         validate_password(password)
         require(self.deliver is not None,'verification_delivery_unconfigured',503)
-        uid=str(uuid.uuid4());salt=secrets.token_hex(16);now=int(self.clock())
+        uid=str(uuid.uuid4());salt=secrets.token_hex(16)
         encoded=hashlib.pbkdf2_hmac('sha256',password.encode(),bytes.fromhex(salt),600000).hex()
         verify=secrets.token_urlsafe(32)
         with self.transaction() as db:
+            now=int(self.clock())
             require(not db.execute('SELECT id FROM users WHERE email=?',(email.casefold(),)).fetchone(),'account_exists',409)
             db.execute('INSERT INTO users VALUES(?,?,?,?,0,?)',(uid,email.casefold(),encoded,salt,now))
             db.execute('INSERT INTO verification VALUES(?,?,?)',(token_hash(verify),uid,now+3600))
@@ -144,18 +176,26 @@ class Backend(AccountSessions):
             limit=db.execute('SELECT * FROM auth_limits WHERE key=?',(key,)).fetchone()
             require(limit is None or limit['until_at']<=now,'rate_limited',429)
             db.execute('INSERT INTO auth_limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=excluded.count,until_at=excluded.until_at',(key,now+60))
-            row=db.execute('SELECT id FROM users WHERE email=?',(email.casefold(),)).fetchone()
+            row=db.execute("SELECT u.id FROM users u LEFT JOIN account_state a ON a.user_id=u.id WHERE u.email=? AND COALESCE(a.deleted_at,0)=0 AND NOT EXISTS(SELECT 1 FROM deletion_jobs j WHERE j.user_id=u.id AND j.state='erasing')",(email.casefold(),)).fetchone()
             if row:
                 code=secrets.token_urlsafe(32);db.execute('DELETE FROM password_recovery WHERE user_id=?',(row['id'],))
                 db.execute('INSERT INTO password_recovery VALUES(?,?,?)',(token_hash(code),row['id'],now+900))
                 self._deliver(db,email.casefold(),code,'recovery')
         return {'recovery_requested':True}
     def reset_password(self,email,code,password):
-        require(isinstance(email,str) and isinstance(code,str) and len(code)==43)
+        require(isinstance(email,str) and len(email)<=254 and re.fullmatch(r'[^\s@]+@[^\s@]+\.[^\s@]+',email))
+        # Keep the address budget even when an invalid code rolls back its reset.
+        # Atomic UPSERT also covers parallel clients and unknown addresses equally.
+        now=int(self.clock());key=token_hash('password-reset:'+email.casefold())
+        with self.transaction() as db:
+            attempt=db.execute('INSERT INTO auth_limits VALUES(?,1,?) ON CONFLICT(key) DO UPDATE SET count=CASE WHEN auth_limits.until_at<=? THEN 1 ELSE auth_limits.count+1 END,until_at=CASE WHEN auth_limits.until_at<=? THEN excluded.until_at ELSE auth_limits.until_at END RETURNING count',(key,now+900,now,now)).fetchone()
+        require(attempt['count']<=10,'rate_limited',429)
+        require(isinstance(code,str) and len(code)==43)
         validate_password(password)
         with self.transaction() as db:
             row=db.execute('SELECT u.id FROM password_recovery r JOIN users u ON u.id=r.user_id WHERE r.hash=? AND u.email=? AND r.expires_at>?',(token_hash(code),email.casefold(),int(self.clock()))).fetchone()
             require(row is not None,'verification_invalid')
+            self._account_available(db,row['id'])
             salt=secrets.token_hex(16);encoded=hashlib.pbkdf2_hmac('sha256',password.encode(),bytes.fromhex(salt),600000).hex()
             db.execute('UPDATE users SET salt=?,password_hash=?,verified=1 WHERE id=?',(salt,encoded,row['id']))
             db.execute('INSERT INTO account_credentials VALUES(?,1) ON CONFLICT(user_id) DO UPDATE SET has_password=1', (row['id'],))
@@ -173,20 +213,24 @@ class Backend(AccountSessions):
             db.execute('UPDATE users SET salt=?,password_hash=? WHERE id=?',(salt,encoded,actor['id']))
             self.revoke_all_in(db,actor['id'])
         return {'signed_out':True}
-    def _workspace(self,db,actor,wid,parent=False):
+    def _workspace(self,db,actor,wid,parent=False,*,allow_exit=False):
         require(actor['verified']==1,'verify_email',403)
+        self._account_available(db,actor['id'])
         row=db.execute('SELECT w.*,m.role,m.profile_id,m.revision AS member_revision FROM workspaces w JOIN memberships m ON m.workspace_id=w.id WHERE w.id=? AND m.user_id=? AND m.active=1 AND w.dissolved=0',(wid,actor['id'])).fetchone()
         require(row is not None,'workspace_forbidden',403)
-        if row['kind']=='family':
-            from .entitlements import resolve
-            require(resolve(db,actor['id'],int(self.clock()))['features']['family_sync'],'service_restricted',403)
+        if row['kind']=='family' and not allow_exit:
+            from .entitlements import family_available
+            require(family_available(db, row['creator_id'], wid, int(self.clock())), 'service_restricted', 403)
         if parent: require(row['role'] in ('parent','owner'),'parent_required',403)
         return dict(row)
     def _audit(self,db,wid,actor,op,kind,rid=None):
         return db.execute('INSERT INTO changes(workspace_id,record_id,actor_id,operation_id,kind) VALUES(?,?,?,?,?)',(wid,rid,actor['id'],op,kind)).lastrowid
     def _revision(self,row,expected): require(type(expected) is int and row['revision']==expected,'revision_conflict',409)
     def _idempotent(self,db,actor,op):
-        identifier(op['id']);digest=token_hash(canonical(op));row=db.execute('SELECT * FROM operations WHERE user_id=? AND id=?',(actor['id'],op['id'])).fetchone()
+        identifier(op['id']);digest=token_hash(canonical(op))
+        pending=db.execute('SELECT operation_digest FROM record_erasure_intents WHERE user_id=? AND operation_id=?',(actor['id'],op['id'])).fetchone()
+        if pending:require(op.get('action')=='record.purge' and pending['operation_digest']==digest,'operation_conflict',409)
+        row=db.execute('SELECT * FROM operations WHERE user_id=? AND id=?',(actor['id'],op['id'])).fetchone()
         if row: require(row['digest']==digest,'operation_conflict',409);return json.loads(row['result'])
         return None
     def _remember(self,db,actor,op,result):
@@ -195,14 +239,19 @@ class Backend(AccountSessions):
         """Every family mutation is a UUID operation with audited revision checks."""
         require(actor['verified']==1,'verify_email',403);kind=op.get('action')
         with self.transaction() as db:
+            self._account_available(db,actor['id'])
             wid=identifier(op.get('workspace_id'))
-            space=None if kind=='workspace.create' else self._workspace(db,actor,wid,parent=kind not in ('workspace.leave',))
+            space=None if kind=='workspace.create' else self._workspace(db,actor,wid,parent=kind != 'workspace.leave',
+                allow_exit=kind in ('workspace.leave', 'workspace.dissolve'))
             if (space and space['kind']=='family') or (kind=='workspace.create' and op.get('kind')=='family'):
                 self.check_service(db,actor['id'],'family_write')
             prior=self._idempotent(db,actor,op)
             if prior:return prior
             if kind=='workspace.create':
                 require(op.get('kind') in ('personal','family'));text(op.get('name'),100)
+                if op['kind'] == 'family':
+                    from .entitlements import family_available
+                    require(family_available(db, actor['id'], None, int(self.clock())), 'service_restricted', 403)
                 db.execute('INSERT INTO workspaces(id,name,creator_id,kind) VALUES(?,?,?,?)',(wid,op['name'],actor['id'],op['kind']))
                 db.execute('INSERT INTO memberships(workspace_id,user_id,role) VALUES(?,?,?)',(wid,actor['id'],'parent' if op['kind']=='family' else 'owner'))
                 result={'workspace_id':wid,'revision':1}
@@ -251,12 +300,16 @@ class Backend(AccountSessions):
         require(actor['verified']==1,'verify_email',403);identifier(op.get('id'))
         code=op.get('invitation');require(isinstance(code,str) and len(code)==43)
         with self.transaction() as db:
+            self._account_available(db,actor['id'])
             prior=self._idempotent(db,actor,op)
             if prior:
                 self._workspace(db,actor,prior['workspace_id']);return prior
-            invite=db.execute('SELECT i.*,w.dissolved FROM invitations i JOIN workspaces w ON w.id=i.workspace_id WHERE i.hash=?',(token_hash(code),)).fetchone()
+            invite=db.execute('SELECT i.*,w.dissolved,w.creator_id FROM invitations i JOIN workspaces w ON w.id=i.workspace_id WHERE i.hash=?',(token_hash(code),)).fetchone()
             require(invite is not None and not invite['dissolved'] and invite['used_by'] is None and invite['expires_at']>int(self.clock()) and invite['email']==actor['email'],'invitation_invalid',403)
             require(db.execute("SELECT 1 FROM memberships WHERE workspace_id=? AND user_id=? AND active=1 AND role='parent'",(invite['workspace_id'],invite['issued_by'])).fetchone() is not None,'invitation_invalid',403)
+            from .entitlements import family_available
+            require(family_available(db, invite['creator_id'], invite['workspace_id'], int(self.clock())),
+                    'service_restricted', 403)
             current=db.execute('SELECT role FROM memberships WHERE workspace_id=? AND user_id=? AND active=1',(invite['workspace_id'],actor['id'])).fetchone()
             require(current is None,'already_member',409)
             if invite['role']=='parent':require(db.execute("SELECT COUNT(*) FROM memberships WHERE workspace_id=? AND role='parent' AND active=1",(invite['workspace_id'],)).fetchone()[0]<2,'parent_slots_full')
@@ -267,12 +320,34 @@ class Backend(AccountSessions):
     def spaces(self,actor):
         require(actor['verified']==1,'verify_email',403)
         with self.connect() as db:
-            rows=db.execute('SELECT w.*,m.role,m.profile_id,m.revision AS member_revision FROM workspaces w JOIN memberships m ON m.workspace_id=w.id WHERE m.user_id=? AND m.active=1 AND w.dissolved=0',(actor['id'],)).fetchall()
-            return [dict(r) for r in rows]
+            return self._spaces_in(db, actor['id'])
+
+    def _spaces_in(self, db, uid):
+        from .entitlements import accessible_spaces
+        rows = db.execute('SELECT w.*,m.role,m.profile_id,m.revision AS member_revision,g.workspace_id AS legacy_workspace '
+                          'FROM workspaces w JOIN memberships m ON m.workspace_id=w.id '
+                          'LEFT JOIN family_legacy_workspaces g ON g.workspace_id=w.id '
+                          'WHERE m.user_id=? AND m.active=1 AND w.dissolved=0', (uid,)).fetchall()
+        return [{key: row[key] for key in row.keys() if key != 'legacy_workspace'}
+                for row in accessible_spaces(db, rows, int(self.clock()))]
     def roster(self,actor,wid):
         with self.connect() as db:
             space=self._workspace(db,actor,wid)
-            members=[dict(r) for r in db.execute('SELECT user_id,role,profile_id,revision FROM memberships WHERE workspace_id=? AND active=1',(wid,))]
+            manages_family = space['kind'] == 'family' and space['role'] in ('parent', 'owner')
+            member_fields = 'm.user_id,m.role,m.profile_id,m.revision'
+            member_params = (wid,)
+            if manages_family:
+                # Use the intended recipient of an invitation this parent sent.
+                # The private display name and current login address stay private.
+                member_fields += """, CASE WHEN m.role IN ('adult','parent') THEN (
+                    SELECT i.email FROM invitations i
+                    WHERE i.workspace_id=m.workspace_id AND i.used_by=m.user_id AND i.issued_by=?
+                      AND i.role IN ('adult','parent')
+                    ORDER BY i.expires_at DESC,i.hash DESC LIMIT 1) END AS invitation_label"""
+                member_params = (actor['id'], wid)
+            members=[dict(r) for r in db.execute(
+                'SELECT '+member_fields+' FROM memberships m WHERE m.workspace_id=? AND m.active=1 ORDER BY m.user_id',
+                member_params)]
             profiles=[dict(r) for r in db.execute('SELECT * FROM profiles WHERE workspace_id=? AND archived=0',(wid,))]
             if space['role']=='child':profiles=[p for p in profiles if p['id']==space['profile_id']]
             for p in profiles:p['permissions']=json.loads(p['permissions'])
@@ -284,6 +359,11 @@ class Backend(AccountSessions):
         row=db.execute('SELECT permissions FROM profiles WHERE id=? AND workspace_id=? AND archived=0',(space['profile_id'],space['id'])).fetchone()
         require(row is not None,'profile_forbidden',403);return set(json.loads(row['permissions']))
     def _readable(self,db,actor,space,row):
+        if db.execute('SELECT 1 FROM erased_financial_stubs WHERE record_id=?', (row['id'],)).fetchone():
+            # A child may own an old transfer even after its audience changed.
+            # Expose only the generic structural shell needed by that history.
+            links = db.execute('SELECT r.* FROM transfers t JOIN records r ON r.id=t.id WHERE (r.deleted=0 OR r.owner_id=?) AND (t.from_id=? OR t.to_id=?)', (actor['id'], row['id'], row['id'])).fetchall()
+            if any(self._readable(db,actor,space,link) for link in links): return True
         if row['owner_id']==actor['id']:return True
         grant=db.execute('SELECT can_edit FROM grants WHERE record_id=? AND user_id=?',(row['id'],actor['id'])).fetchone()
         if row['visibility']=='private':return grant is not None
@@ -291,6 +371,9 @@ class Backend(AccountSessions):
         perms=self._permissions(db,space);audience=json.loads(row['audience']);own=space['profile_id'] in audience
         return ('view_shared' in perms and row['kind'] in ('task','event','shopping')) or own and ((row['kind'] in ('budget','account') and 'view_budget' in perms) or row['kind'] in ('transaction','request') or row['kind']=='task' and 'complete_tasks' in perms)
     def _editable(self,db,actor,space,row):
+        state=db.execute('SELECT deleted_at FROM account_state WHERE user_id=?',(row['owner_id'],)).fetchone()
+        if state and state['deleted_at']: return False
+        if db.execute('SELECT 1 FROM erased_financial_stubs WHERE record_id=?', (row['id'],)).fetchone(): return False
         if row['visibility']=='private':
             grant=db.execute('SELECT can_edit FROM grants WHERE record_id=? AND user_id=?',(row['id'],actor['id'])).fetchone()
             return row['owner_id']==actor['id'] or grant is not None and grant['can_edit']==1
@@ -300,15 +383,25 @@ class Backend(AccountSessions):
     def _data(self,db,row):
         if row['deleted']:
             result=dict(row);result['audience']=json.loads(result['audience']);result['data']={}
+            state=db.execute('SELECT deleted_at FROM account_state WHERE user_id=?',(row['owner_id'],)).fetchone()
+            if state and state['deleted_at']: result['privacy_erased']=True
+            if db.execute('SELECT 1 FROM erased_financial_stubs WHERE record_id=?', (row['id'],)).fetchone():
+                stub=db.execute('SELECT currency FROM accounts WHERE id=?', (row['id'],)).fetchone()
+                if stub:
+                    result['structural_reference']=True
+                    result['reference_currency']=stub['currency']
             if row['kind']=='task':result['progress']=[]
             return result
         result=dict(row);result['audience']=json.loads(result['audience']);data=dict(db.execute('SELECT * FROM '+TABLES[row['kind']]+' WHERE id=?',(row['id'],)).fetchone());data.pop('id')
         for key in JSON_FIELDS & data.keys(): data[key]=json.loads(data[key])
+        # Keep the legacy response shape for records without a selected category.
+        if row['kind']=='transaction' and data.get('category') is None:data.pop('category',None)
         result['data']=data
         if row['kind']=='task':result['progress']=[dict(p) for p in db.execute('SELECT profile_id,completed,approved FROM task_progress WHERE task_id=?',(row['id'],))]
         return result
     def _validate_data(self,db,wid,kind,data,audience,actor,space):
-        require(isinstance(data,dict) and set(data)==FIELDS[kind],'invalid_fields')
+        optional={'category'} if kind=='transaction' else set()
+        require(isinstance(data,dict) and FIELDS[kind]<=set(data)<=FIELDS[kind]|optional,'invalid_fields')
         for pid in audience: require(db.execute('SELECT id FROM profiles WHERE id=? AND workspace_id=? AND archived=0',(pid,wid)).fetchone() is not None,'invalid_participant')
         for key in ('name','title','body'):
             if key in data:text(data[key],20000 if key=='body' else 2000)
@@ -321,6 +414,9 @@ class Backend(AccountSessions):
             if data.get(key) is not None:civil(data[key])
         if 'label' in data:require(isinstance(data['label'],str) and len(data['label'])<=2000)
         if kind=='transaction':
+            if 'category' in data:
+                category=data['category']
+                require(category is None or isinstance(category,str) and category in TRANSACTION_CATEGORIES,'invalid_category')
             require(data['kind'] in ('income','expense'));aid=data['account_id']
             if aid is not None:self._reference(db,wid,aid,'account',currency=data['currency'],actor=actor,space=space)
         if kind=='transfer':
@@ -366,23 +462,32 @@ class Backend(AccountSessions):
             try: results.append(self._record_operation(actor,wid,op))
             except Failure as error: results.append({'id':op.get('id'),'status':'rejected','error':error.code})
         return {'results':results}
-    def _record_operation(self,actor,wid,op):
-        require(isinstance(op,dict));action=op.get('action');require(action in ('record.put','record.delete','record.grant','request.fulfill','task.complete','task.review'))
+    def _record_operation(self,actor,wid,op,*,connection=None):
+        require(isinstance(op,dict));action=op.get('action');require(action in ('record.restore','record.put','record.delete','record.grant','request.fulfill','task.complete','task.review'))
         identifier(op.get('id'))
         rid=identifier(op.get('record_id'))
-        with self.transaction() as db:
+        with (self.transaction() if connection is None else contextlib.nullcontext(connection)) as db:
             space=self._workspace(db,actor,wid)
             if space['kind']=='family':self.check_service(db,actor['id'],'family_write')
             row=db.execute('SELECT * FROM records WHERE id=?',(rid,)).fetchone()
+            if action=='record.restore':
+                require(row is not None and row['owner_id']==actor['id'],'not_found',404)
             if row:
                 require(row['workspace_id']==wid and self._readable(db,actor,space,row),'record_forbidden',403)
                 require(self._editable(db,actor,space,row),'record_forbidden',403)
+            from .record_erasure import block_in as block_erasure
+            block_erasure(db,rid)
             prior=self._idempotent(db,actor,op)
             if prior:return prior
             expected=op.get('revision');require(type(expected) is int and expected>=0)
             if (row['revision'] if row else 0)!=expected:
                 return {'id':op['id'],'status':'conflict','record_id':rid,'server':self._data(db,row) if row else None}
-            if action in ('task.complete','task.review'):
+            if action=='record.restore':
+                from .record_recovery import RecordRecovery
+                RecordRecovery(self).restore_in(db,actor,space,row,op)
+                seq=self._audit(db,wid,actor,op['id'],action,rid)
+                db.execute('UPDATE records SET revision=revision+1,seq=? WHERE id=?',(seq,rid))
+            elif action in ('task.complete','task.review'):
                 require(row is not None and row['kind']=='task' and not row['deleted'],'record_missing')
                 task=self._data(db,row)['data'];assignees=task['assignees'];pid=op.get('profile_id')
                 require(pid in assignees,'invalid_participant');require(type(op.get('completed')) is bool)

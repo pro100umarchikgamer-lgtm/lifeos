@@ -1,0 +1,78 @@
+# Merge after the existing runtime overrides. Start the worker explicitly.
+x-telegram-pilot: &telegram-pilot
+  TELEGRAM_PILOT_ENABLED: ${TELEGRAM_PILOT_ENABLED:-false}
+  TELEGRAM_PILOT_BOT: ${TELEGRAM_PILOT_BOT:-}
+  TELEGRAM_PILOT_BOT_ID: ${TELEGRAM_PILOT_BOT_ID:-}
+  TELEGRAM_PILOT_AUDIENCE: ${TELEGRAM_PILOT_AUDIENCE:-allowlist}
+  TELEGRAM_PILOT_ALLOWLIST: ${TELEGRAM_PILOT_ALLOWLIST:-}
+
+services:
+  api:
+    environment: *telegram-pilot
+
+  telegram-worker:
+    profiles: [telegram-pilot]
+    build:
+      context: .
+      dockerfile: backend/Dockerfile
+    command: [python, -m, backend.telegram_worker]
+    user: '10001:10001'
+    init: true
+    read_only: true
+    tmpfs: ['/tmp:size=32m,mode=1777']
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    restart: 'no'
+    mem_limit: 256m
+    ulimits:
+      core: 0
+    networks: [database, telegram-egress]
+    depends_on:
+      migrate: {condition: service_completed_successfully}
+    logging:
+      driver: json-file
+      options: {max-size: 10m, max-file: '3'}
+    environment:
+      <<: *telegram-pilot
+      DATABASE_URL: postgresql://${APP_DB_USER:-lifeos}:${APP_DB_PASSWORD:?Set APP_DB_PASSWORD}@db:5432/${POSTGRES_DB:-lifeos}
+      EMAIL_QUEUE_KEY: ${EMAIL_QUEUE_KEY:?Set EMAIL_QUEUE_KEY}
+      RATE_LIMIT_KEY: ${RATE_LIMIT_KEY:?Set RATE_LIMIT_KEY}
+      SMTP_HOST: ${SMTP_HOST:?Set SMTP_HOST}
+      EMAIL_FROM: ${EMAIL_FROM:?Set EMAIL_FROM}
+      SITE_ORIGIN: https://${ULADIM_SITE_DOMAIN:-getuladim.space}
+      CONTROL_ORIGIN: https://${ULADIM_CONTROL_DOMAIN:-control.getuladim.space}
+      TELEGRAM_PILOT_TOKEN_FILE: /run/uladim-telegram/bot-token
+      ACCOUNT_ERASURE_LEDGER: /run/uladim-telegram/account-ledger.jsonl
+      ACCOUNT_ERASURE_ACK_SOCKET: /run/uladim-telegram/account-ack/sync.sock
+      RECORD_ERASURE_LEDGER: /run/uladim-telegram/record-ledger.jsonl
+      RECORD_ERASURE_ACK_SOCKET: /run/uladim-telegram/record-ack/sync.sock
+      RECORD_ERASURE_REQUIRED: 'true'
+    volumes:
+      - type: bind
+        source: ${ULADIM_TELEGRAM_TOKEN_SOURCE:-/opt/uladim/telegram-pilot/bot-token}
+        target: /run/uladim-telegram/bot-token
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ULADIM_TELEGRAM_ACCOUNT_LEDGER_SOURCE:-/opt/uladim/telegram-pilot/account-ledger.jsonl}
+        target: /run/uladim-telegram/account-ledger.jsonl
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ULADIM_TELEGRAM_ACCOUNT_ACK_DIR:-/opt/uladim/telegram-pilot/account-ack}
+        target: /run/uladim-telegram/account-ack
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ULADIM_TELEGRAM_RECORD_LEDGER_SOURCE:-/opt/uladim/telegram-pilot/record-ledger.jsonl}
+        target: /run/uladim-telegram/record-ledger.jsonl
+        read_only: true
+        bind: {create_host_path: false}
+      - type: bind
+        source: ${ULADIM_TELEGRAM_RECORD_ACK_DIR:-/opt/uladim/telegram-pilot/record-ack}
+        target: /run/uladim-telegram/record-ack
+        read_only: true
+        bind: {create_host_path: false}
+
+networks:
+  telegram-egress: {}

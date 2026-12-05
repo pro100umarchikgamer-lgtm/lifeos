@@ -1,0 +1,251 @@
+/* Shared interaction and form treatment across the existing product. */
+body[data-design=clarity] {
+ -webkit-tap-highlight-color:transparent;
+}
+body[data-design=clarity] :is(button,a,input,select,textarea) {
+ transition:background-color var(--motion-fast) var(--motion-ease),border-color var(--motion-fast) var(--motion-ease),box-shadow var(--motion-fast) var(--motion-ease),color var(--motion-fast) var(--motion-ease),filter var(--motion-fast) var(--motion-ease),transform var(--motion-fast) var(--motion-ease);
+}
+body[data-design=clarity] .quick-capture :is(button:active,button:disabled) { filter:brightness(.88); }
+body[data-design=clarity] dialog::backdrop { background:#17132360;backdrop-filter:none!important;-webkit-backdrop-filter:none!important; }
+@media(prefers-reduced-motion:no-preference) {
+ body[data-design=clarity] :is(dialog[open],main.view-enter) { animation:uladim-reveal var(--motion-view) var(--motion-ease); }
+ body[data-design=clarity] dialog[open]::backdrop { animation:uladim-fade-in var(--motion-fast) var(--motion-ease); }
+ body[data-design=clarity] .editor-discard-choice:not([hidden]) { animation:uladim-reveal var(--motion-fast) var(--motion-ease); }
+}
+@keyframes uladim-fade-in { from{opacity:0}to{opacity:1} }
+body[data-design=clarity] :is(button,a,input,select,textarea):focus-visible {
+ outline:2px solid var(--ux-green);
+ outline-offset:3px;
+}
+body[data-design=clarity] :is(h1,h2,section)[tabindex="-1"]:focus,
+body[data-design=clarity] [data-focus-target]:focus { outline:none!important; }
+.header-tool-label { display:none; }
+body[data-design=clarity] :is(dialog,.settings-content) form { max-width:100%; }
+body[data-design=clarity] :is(dialog,.settings-content) :is(input,select,textarea) {
+ min-height:46px;border-radius:11px;
+}
+body[data-design=clarity] :is(dialog,.settings-content) :is(input,textarea)[aria-invalid=true] { border-color:var(--expense); }
+body[data-design=clarity] :is(dialog,.settings-content) label { font-size:13px;font-weight:550;line-height:1.5; }
+body[data-design=clarity] .field-error { color:var(--expense);font-size:12px;line-height:1.5;margin:6px 0 0; }
+body[data-design=clarity] :is(.record-options,.budget-options,.event-options) {
+ border:1px solid var(--ux-border);border-radius:11px;padding:0 14px;margin-top:18px;
+}
+body[data-design=clarity] :is(.record-options,.budget-options,.event-options)>summary {
+ font-size:13px;font-weight:500;color:var(--ux-muted);min-height:46px;
+}
+body[data-design=clarity] :is(.record-options,.budget-options,.event-options)[open] { padding-bottom:14px; }
+body[data-design=clarity] .settings-inline-panel {
+ padding:20px;border:1px solid var(--ux-border);border-radius:14px;background:var(--ux-soft);margin:8px 0 20px;box-shadow:none;
+}
+body[data-design=clarity] .settings-inline-panel h3 { font-size:16px;line-height:1.4;margin:0 0 12px; }
+body[data-design=clarity] .settings-inline-panel .inline-cancel { margin-top:8px;color:var(--ux-muted); }
+body[data-design=clarity][data-reference-layout=b12] #root .security-panel .settings-group>.settings-row { background:transparent;color:var(--ux-ink); }
+body[data-design=clarity][data-reference-layout=b12] #root .security-panel .settings-group>.settings-row:hover { background:var(--ux-soft); }
+body[data-design=clarity] .device-row { flex-wrap:wrap; }
+body[data-design=clarity] .device-row .device-revoke-inline { flex:1 0 100%;padding:12px 0 8px;min-width:0; }
+body[data-design=clarity] .device-revoke-inline form { max-width:440px; }
+body[data-design=clarity] .device-revoke-inline form button[type=submit] { width:auto; }
+body[data-design=clarity] .device-revoke-inline>button { margin-top:6px; }
+body[data-design=clarity] .signout-panel { max-width:580px;padding:28px;border-radius:18px; }
+body[data-design=clarity] .signout-panel h2 { font-size:23px;letter-spacing:-.03em; }
+body[data-design=clarity] .signout-panel p { font-size:14px;line-height:1.7; }
+body[data-design=clarity] .signout-panel .account-email { color:var(--ux-ink);margin:24px 0 16px;overflow-wrap:anywhere; }
+body[data-design=clarity] .signout-panel form button { min-width:180px; }
+body[data-design=clarity] .signout-panel>button { margin-top:12px; }
+body[data-design=clarity] .signout-success { font-size:14px;color:var(--income);margin:0 0 20px; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-sidebar-footer>.reference-signout {
+ display:flex;flex-direction:row;align-items:center;justify-content:flex-start;padding:8px 10px;min-height:44px;font-size:12px;color:var(--ux-muted);background:none;
+}
+body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-page .settings-content>.profile-summary {
+ padding:28px;border-radius:18px;border-color:var(--ux-border);box-shadow:0 4px 22px #18152404;
+}
+body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-page .profile-summary>h2 { font-size:17px;margin-bottom:24px; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-identity { display:grid;grid-template-columns:62px minmax(0,1fr);align-items:center;gap:10px 18px;padding-bottom:28px; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-identity>.reference-avatar { grid-column:1;grid-row:1 / span 2; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-identity>.profile-identity { grid-column:2;grid-row:1;width:100%;min-width:0; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-identity>.reference-avatar {
+ width:62px;height:62px;font-size:26px;background:var(--ux-soft);color:var(--ux-green);border-radius:20px;
+}
+body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-page .profile-identity dd.account-email { font-size:17px;line-height:1.5; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-page .profile-identity dt { font-size:12px; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-verified { grid-column:2;grid-row:2;justify-self:start;max-width:100%;font-size:12px;background:var(--ux-soft);padding:5px 10px;border-radius:20px; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-options>.reference-profile-extra { display:none; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-options>.reference-profile-option { font-size:14px;min-height:72px; }
+body[data-design=clarity][data-reference-layout=b12] #root .settings-content>.reference-profile-signout { border-radius:16px;padding:22px 26px; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-signout h2 { font-size:14px; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-signout p { font-size:12px; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-signout .profile-logout { min-height:42px;font-size:13px;padding:9px 14px;border-radius:10px; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-space-grid { grid-template-columns:repeat(auto-fit,minmax(min(100%,240px),1fr));gap:18px; }
+body[data-design=clarity][data-reference-layout=b12] #root button.reference-space-card { min-height:200px;border-radius:18px;padding:24px; }
+body[data-design=clarity][data-reference-layout=b12] #root button.reference-space-card[aria-pressed=true] { border-color:var(--ux-green);box-shadow:0 0 0 1px var(--ux-green);background:var(--ux-soft); }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-space-name { font-size:17px; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-space-kind { font-size:13px; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-space-member-count,
+body[data-design=clarity][data-reference-layout=b12] #root .reference-space-detail { font-size:12px; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-family-panel>.reference-family-roster { padding:24px;border-radius:18px; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-family-roster>h2 { font-size:17px; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-member-copy>strong { font-size:14px; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-member-copy>span { font-size:12px; }
+body[data-design=clarity][data-reference-layout=b12] #root .reference-member-role { font-size:12px;border:1px solid var(--ux-border);border-radius:20px;padding:4px 10px; }
+@media(max-width:999px) {
+ body[data-design=clarity][data-reference-layout=b12] #root .reference-sidebar-footer>.reference-signout { display:none; }
+}
+@media(max-width:759px) {
+ body[data-design=clarity][data-reference-layout=b12] #root .header-tools :is(.header-theme,.header-profile) { display:flex;flex-direction:column;gap:2px;width:auto;min-width:48px;min-height:46px;padding:3px 5px;border-radius:10px; }
+ body[data-design=clarity][data-reference-layout=b12] #root .header-tool-label { display:block;color:var(--ux-muted);font-size:10px;font-weight:500;line-height:1.2;white-space:nowrap;overflow-wrap:normal; }
+ body[data-design=clarity][data-reference-layout=b12] #root .header-tools .header-profile { min-width:56px;padding-inline:4px; }
+ body[data-design=clarity][data-reference-layout=b12] #root .header-profile>.reference-avatar { width:24px;height:24px;border-radius:9px;font-size:12px; }
+ body[data-design=clarity][data-reference-layout=b12] #root .header-theme>.ui-icon { width:22px;height:22px; }
+ body[data-design=clarity][data-reference-layout=b12] #root .reference-sidebar .reference-workspace { width:calc(100% - var(--header-controls-width,105px) - 38px); }
+ body[data-design=clarity] :is(dialog,.settings-content) :is(input,select,textarea) { font-size:16px; }
+ body[data-design=clarity] .signout-panel { padding:22px; }
+ body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-page .settings-content>.profile-summary { padding:22px; }
+ body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-identity { grid-template-columns:48px minmax(0,1fr);gap:10px 14px; }
+ body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-identity>.reference-avatar { width:48px;height:48px;border-radius:16px;font-size:22px; }
+ body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-verified { flex:initial;margin-inline-start:0; }
+ body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-page[data-settings-detail] :is(.settings-navigation,.settings-back) { display:none; }
+ body[data-design=clarity][data-reference-layout=b12] #root .reference-profile-options>.reference-profile-extra { display:flex; }
+ body[data-design=clarity][data-reference-layout=b12] #root .reference-space-grid { grid-template-columns:minmax(0,1fr); }
+ body[data-design=clarity][data-reference-layout=b12] #root .reference-member-role { max-width:35%;font-size:11px; }
+}
+@media(prefers-reduced-motion:reduce) {
+ body[data-design=clarity] *,body.product-site * { animation:none!important;transition:none!important;scroll-behavior:auto!important; }
+ body[data-design=clarity] :is(button,a):is(:hover,:active),body[data-design=clarity] dialog[open],body[data-design=clarity] .editor-discard-choice { transform:none!important; }
+ body[data-design=clarity] dialog::backdrop { animation:none!important;transition:none!important; }
+}
+
+/* Device notification settings use the same quiet, inline account layout. */
+body[data-design=clarity] .notification-panel { max-width:760px; }
+body[data-design=clarity] .notification-intro { max-width:54ch;color:var(--ux-muted);line-height:1.6; }
+body[data-design=clarity] .notification-status { margin-block:24px 18px;padding:14px 16px;border:1px solid var(--ux-border);border-radius:12px;background:var(--ux-soft);line-height:1.55;font-weight:550; }
+body[data-design=clarity] .notification-status[data-state=enabled] { color:var(--ux-green); }
+body[data-design=clarity] .notification-actions { display:flex;flex-wrap:wrap;align-items:center;gap:10px; }
+body[data-design=clarity] .notification-actions>button { min-height:44px; }
+body[data-design=clarity] .notification-feedback:empty,body[data-design=clarity] .notification-delivery:empty { display:none; }
+body[data-design=clarity] .notification-feedback { font-size:14px;line-height:1.6; }
+body[data-design=clarity] .notification-delivery { margin-block:24px;padding:18px;border:1px solid var(--ux-border);border-radius:12px; }
+body[data-design=clarity] .notification-delivery>h3 { margin:0 0 8px;font-size:14px; }
+body[data-design=clarity] .notification-delivery>p { margin:0;line-height:1.6;font-size:14px; }
+body[data-design=clarity] .notification-options { margin-block:24px 0;border-block-start:1px solid var(--ux-border);padding-block-start:18px; }
+body[data-design=clarity] .notification-options>summary { cursor:pointer;min-height:36px;font-size:14px;font-weight:550; }
+body[data-design=clarity] .notification-option-fields { display:grid;grid-template-columns:1fr 1fr;gap:16px;margin-block:14px; }
+body[data-design=clarity] .notification-option-fields>button { grid-column:1/-1;justify-self:start; }
+body[data-design=clarity] .notification-test-help { flex-basis:100%;margin:2px 0 8px; }
+body[data-design=clarity] .notification-privacy { padding-block-start:18px;margin-block-start:18px;border-block-start:1px solid var(--ux-border);line-height:1.7; }
+@media(max-width:459px) {
+ body[data-design=clarity] .notification-actions { align-items:stretch; }
+ body[data-design=clarity] .notification-actions>button { flex:1 1 100%; }
+ body[data-design=clarity] .notification-option-fields { grid-template-columns:minmax(0,1fr);gap:14px; }
+ body[data-design=clarity] .notification-status { padding:12px; }
+}
+
+/* Telegram provides visual insets only. The ordinary app owns its layout. */
+html[data-telegram-mini=true] {
+ --mini-top:max(env(safe-area-inset-top),var(--telegram-top,0px));
+ --mini-right:max(env(safe-area-inset-right),var(--telegram-right,0px));
+ --mini-bottom:max(env(safe-area-inset-bottom),var(--telegram-bottom,0px));
+ --mini-left:max(env(safe-area-inset-left),var(--telegram-left,0px));
+}
+html[data-telegram-mini=true] .telegram-browser-action {display:grid;justify-items:start;gap:6px;margin-block:8px}
+html[data-telegram-mini=true] .telegram-browser-action p {margin:0}
+html[data-telegram-mini=true] dialog[open] {
+ --mini-dialog-top:calc(var(--mini-top) + 8px);
+ --mini-dialog-bottom:calc(var(--mini-bottom) + 8px);
+ --mini-dialog-viewport:var(--telegram-visible-height,100dvh);
+ --mini-dialog-offset:var(--telegram-viewport-offset-top,0px);
+ inset-block-start:calc(var(--mini-dialog-offset) + var(--mini-dialog-top));
+ inset-block-end:calc(100% - var(--mini-dialog-offset) - var(--mini-dialog-viewport) + var(--mini-dialog-bottom));
+ max-height:min(90dvh,calc(var(--mini-dialog-viewport) - var(--mini-dialog-top) - var(--mini-dialog-bottom)));
+}
+html[data-telegram-mini=true] .login {margin-block-start:max(24px,var(--mini-top))}
+html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root {
+ padding-left:var(--mini-left);padding-right:var(--mini-right);
+}
+html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>header {
+ top:var(--mini-top);right:var(--mini-right);
+}
+html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>header::before {
+ content:"";position:absolute;inset:auto 0 100%;height:var(--mini-top);background:inherit;pointer-events:none;
+}
+html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>main:not(.login) {
+ margin-block-start:var(--mini-top);min-height:calc(100dvh - var(--mini-top));
+}
+@media(max-width:759px) {
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>header {
+  left:var(--mini-left);
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>main:not(.login) {
+  padding-block-end:calc(100px + var(--mini-bottom));
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>.reference-sidebar {
+  inset:auto var(--mini-right) 0 var(--mini-left);width:auto;
+  height:calc(76px + var(--mini-bottom));max-height:calc(76px + var(--mini-bottom));
+  padding-block-end:calc(5px + var(--mini-bottom));
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root .reference-sidebar .reference-workspace {
+  top:calc(4px + var(--mini-top));left:calc(14px + var(--mini-left));
+  width:calc(100% - var(--header-controls-width,105px) - 38px - var(--mini-left) - var(--mini-right));
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root .reference-sidebar .workspace-sync {
+  top:calc(55px + var(--mini-top));left:calc(16px + var(--mini-left));right:calc(16px + var(--mini-right));
+ }
+ html[data-telegram-keyboard=true] #root>.reference-sidebar {visibility:hidden}
+}
+@media(max-width:379px) {
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root .reference-workspace .reference-avatar {display:none}
+}
+@media(min-width:760px) {
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root {
+  --mini-sidebar-width:200px;--mini-sidebar-top-padding:24px;--mini-main-bottom-padding:40px;
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>header {
+  left:calc(var(--mini-sidebar-width) + var(--mini-left));
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>.reference-sidebar {
+  left:var(--mini-left);padding-block:calc(var(--mini-sidebar-top-padding) + var(--mini-top)) calc(12px + var(--mini-bottom));
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>main:not(.login) {
+  padding-block-end:calc(var(--mini-main-bottom-padding) + var(--mini-bottom));
+ }
+}
+@media(min-width:1100px) {
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root {
+  --mini-sidebar-width:248px;--mini-sidebar-top-padding:28px;--mini-main-bottom-padding:48px;
+ }
+}
+
+/* The host can expose only the compact part of a full-height WebView. */
+html[data-telegram-mini=true] {
+ --mini-hidden-bottom:max(0px,calc(100dvh - var(--telegram-visible-height,100dvh) - var(--telegram-viewport-offset-top,0px)));
+}
+@media(max-width:759px) {
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>.reference-sidebar {
+  bottom:var(--mini-hidden-bottom);
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>main:not(.login) {
+  padding-block-end:calc(100px + var(--mini-bottom) + var(--mini-hidden-bottom));
+ }
+}
+@media(min-width:760px) {
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>.reference-sidebar {
+  height:var(--telegram-visible-height,100dvh);max-height:var(--telegram-visible-height,100dvh);
+ }
+ html[data-telegram-mini=true] body[data-design=clarity][data-reference-layout=b12] #root>main:not(.login) {
+  padding-block-end:calc(var(--mini-main-bottom-padding) + var(--mini-bottom) + var(--mini-hidden-bottom));
+ }
+}
+html[data-telegram-mini=true] #root main.telegram-entry {
+ display:grid;place-items:center;box-sizing:border-box;width:100%;margin:0;
+ min-height:var(--telegram-visible-height,100dvh);background:var(--boot-page);color:var(--boot-ink);
+ padding:max(20px,var(--mini-top)) max(16px,var(--mini-right)) max(20px,var(--mini-bottom)) max(16px,var(--mini-left));
+}
+html[data-telegram-mini=true] #root .telegram-entry-panel {
+ display:grid;gap:16px;width:min(100%,27rem);padding:clamp(20px,5vw,36px);
+ background:var(--appearance-surface-color);border:1px solid color-mix(in srgb,var(--boot-ink) 15%,transparent);border-radius:16px;
+}
+html[data-telegram-mini=true] #root .telegram-entry-panel :is(h1,p) {margin:0;color:inherit;overflow-wrap:anywhere;line-height:1.55}
+html[data-telegram-mini=true] #root .telegram-entry-panel h1 {font-size:clamp(25px,6.2vw,32px);line-height:1.15}
+html[data-telegram-mini=true] #root .telegram-entry-panel :is(button,.button) {
+ display:flex;align-items:center;justify-content:center;min-height:48px;white-space:normal;text-align:center;
+ background:var(--appearance-accent-color);color:light-dark(#fff,#17151e);border:0;border-radius:10px;
+}
