@@ -74,6 +74,20 @@ _PAYMENT_HINT = _words(
     rf'без\s+(?:наличных|{_RU_CARD_MODIFIERS}(?:карты|карточки))|(?:not|no|without)\s+{_EN_CARD})|'
     rf'(?P<cash>{_CASH_PAYMENT})|(?P<card>{_CARD_PAYMENT})'
 )
+_PAYMENT_REVIEW_CUES = _words(
+    r'не|ни|нет|без|или|либо|вместо|но|(?<=,)\s*а|'
+    r'возможно|вероятно|наверное|кажется|похоже|может|неуверен\w*|'
+    r"no|not|without|neither|nor|instead|rather\s+than|or|but|maybe|perhaps|probably|possibly|"
+    r"unsure|uncertain|i\s+(?:think|guess)|[a-z]+n['’]t|"
+    r"emas|yo[ʻ‘’'ʼ]?q|yoki|yoxud|ammo|lekin|balki|ehtimol|shekilli|bilmayman|"
+    r'эмас|йўқ|йуқ|ёки|ёхуд|аммо|лекин|балки|эҳтимол|шекилли|билмайман'
+)
+_PAYMENT_REFERENCE = _words(
+    r'карт(?:а|у|е|ы|ой|ою|ами|ах)|карточк\w*|наличн\w*|наличк\w*|'
+    r'сч[её]т(?:а|у|ом|е|ов|ами|ах)?|кошел[её]к|кошельк\w*|'
+    r'cards?|cash|wallets?|accounts?|karta\w*|hisob\w*|hamyon\w*|naqd\w*|'
+    r'карта\w*|ҳисоб\w*|ҳамён\w*|нақд\w*'
+)
 
 
 def parse_payment_hint(text: str) -> Literal['cash', 'card', 'ambiguous'] | None:
@@ -84,6 +98,14 @@ def parse_payment_hint(text: str) -> Literal['cash', 'card', 'ambiguous'] | None
     if len(hints) > 1 or 'negative' in hints:
         return 'ambiguous'
     return 'cash' if 'cash' in hints else 'card'
+
+
+def payment_needs_review(text: str) -> bool:
+    """Detect qualified or unresolved payment wording independently of the selected hint."""
+    if '?' in text or _PAYMENT_REVIEW_CUES.search(text):
+        return True
+    remainder, matches = _PAYMENT_HINT.subn(' ', text)
+    return matches > 1 or bool(_PAYMENT_REFERENCE.search(remainder))
 
 
 _INCOME = _words(

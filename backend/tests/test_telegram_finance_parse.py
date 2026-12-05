@@ -1,7 +1,7 @@
 import unittest
 
 from backend.service import MAX_MINOR
-from backend.telegram_finance_parse import parse_finance_text, parse_payment_hint
+from backend.telegram_finance_parse import parse_finance_text, parse_payment_hint, payment_needs_review
 
 
 class TelegramFinanceParseTests(unittest.TestCase):
@@ -25,6 +25,18 @@ class TelegramFinanceParseTests(unittest.TestCase):
             for message in messages:
                 with self.subTest(message=message):
                     self.assertEqual(parse_payment_hint(message),expected)
+
+    def test_payment_review_covers_cues_and_unresolved_references(self):
+        for message in ('−350 RUB не своей, а чужой картой', '−350 EUR without my prepaid card',
+                        '−350 UZS kartam bilan emas', '−350 UZS картам билан эмас',
+                        '−350 RUB с резервного счёта', '−350 EUR by card, from my credit card',
+                        '−350 UZS karta orqali yoki hamyondan', '−350 UZS карта орқали?'):
+            with self.subTest(message=message):
+                self.assertTrue(payment_needs_review(message))
+        for message in ('кофе 300 ₽', '−350 RUB моей зарплатной картой', '−350 EUR by card',
+                        '−350 UZS карта орқали', 'coffee 300 EUR cardboard sleeve'):
+            with self.subTest(message=message):
+                self.assertFalse(payment_needs_review(message))
 
     def test_russian_captures(self):
         examples = (

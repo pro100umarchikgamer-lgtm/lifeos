@@ -105,6 +105,8 @@ class FinanceScenarios:
         self.assertIn((card,5000),[(r['data']['account_id'],r['data']['amount_minor']) for r in self.entries()])
         self.assertEqual(self.pilot.process(self.update(12,'−60 RUB моей зарплатной картой')).kind,'finance_saved')
         self.assertIn((card,6000),[(r['data']['account_id'],r['data']['amount_minor']) for r in self.entries()])
+        self.assertEqual(self.pilot.process(self.update(13,'кофе 300 ₽')).kind,'finance_saved')
+        self.assertIn((card,30000),[(r['data']['account_id'],r['data']['amount_minor']) for r in self.entries()])
 
     def test_quick_unresolved_payment_never_uses_default_account(self):
         card = self.put_account('Fixture card')
@@ -131,9 +133,9 @@ class FinanceScenarios:
                 self.assertEqual(self.pilot.process(self.update(number,text)).kind,'finance_format')
         self.assertEqual(self.entries(),[])
 
-    def assert_negated_card_needs_payment_and_confirmation(self, wording):
-        card = self.put_account('Fixture default card')
-        wallet = self.put_account('Fixture cash wallet')
+    def assert_payment_needs_choice_and_confirmation(self, wording, currency='RUB'):
+        card = self.put_account('Fixture default card', currency=currency)
+        wallet = self.put_account('Fixture cash wallet', currency=currency)
         self.link()
         self.pilot.finance.settings(self.authorized_actor(self.owner), {
             'enabled': True, 'mode': 'quick', 'automatic': True, 'default_account': card,
@@ -144,55 +146,84 @@ class FinanceScenarios:
             snapshot = self.request(self.owner, 'sync', query='workspace=' + self.personal)[1]['records']
             return next(record for record in snapshot if record['id'] == card)
 
+        self.assertEqual(self.pilot.process(self.update(2, f'−50 {currency} by card')).kind, 'finance_saved')
+        original, = self.entries()
+        self.assertEqual(original['data']['account_id'], card)
         before = default_account()
-        update = self.update(2, '−350 RUB ' + wording)
+        update = self.update(3, f'−350 {currency} {wording}')
         payment = self.pilot.process(update)
-        automatic_entries = self.entries()
+        automatic_entries = [entry for entry in self.entries() if entry['id'] != original['id']]
         observed = (payment.kind, len(automatic_entries),
                     sum(entry['data']['account_id'] == card for entry in automatic_entries))
         self.assertEqual(observed, ('finance_draft', 0, 0), 'Reply, operation count, default card writes')
         self.assertEqual(set(dict(payment.buttons)), {'Наличные', 'Карта', 'Отменить'})
 
-        choose_cash = self.callback(3, dict(payment.buttons)['Наличные'])
+        choose_cash = self.callback(4, dict(payment.buttons)['Наличные'])
         accounts = self.pilot.process(choose_cash)
         self.assertEqual(set(dict(accounts.buttons)), {'Fixture cash wallet', 'Отменить'})
-        self.assertEqual(self.entries(), [])
-        choose_wallet = self.callback(4, dict(accounts.buttons)['Fixture cash wallet'])
+        self.assertEqual(self.entries(), [original])
+        choose_wallet = self.callback(5, dict(accounts.buttons)['Fixture cash wallet'])
         preview = self.pilot.process(choose_wallet)
-        self.assertIn('Расход · 350,00 RUB', preview.description)
+        self.assertIn(f'Расход · 350,00 {currency}', preview.description)
         self.assertIn('Fixture cash wallet', preview.description)
-        self.assertEqual(self.entries(), [])
+        self.assertEqual(self.entries(), [original])
 
-        save = self.callback(5, dict(preview.buttons)['Сохранить'])
+        save = self.callback(6, dict(preview.buttons)['Сохранить'])
         self.assertEqual(self.pilot.process(save).kind, 'finance_saved')
         self.assertEqual(self.pilot.process(update).kind, 'finance_expired')
         self.assertEqual(self.pilot.process(save).kind, 'finance_saved')
-        entry, = self.entries()
+        entries = self.entries()
+        self.assertIn(original, entries)
+        entry, = (record for record in entries if record['id'] != original['id'])
         data = entry['data']
         self.assertEqual((data['kind'], data['currency'], data['amount_minor'], data['account_id']),
-                         ('expense', 'RUB', 35000, wallet))
+                         ('expense', currency, 35000, wallet))
         self.assertEqual(default_account(), before)
 
     def test_quick_auto_waits_when_bank_card_is_negated(self):
-        self.assert_negated_card_needs_payment_and_confirmation('не банковской картой')
+        self.assert_payment_needs_choice_and_confirmation('не банковской картой')
 
     def test_quick_auto_waits_when_my_bank_card_is_negated(self):
-        self.assert_negated_card_needs_payment_and_confirmation('не моей банковской картой')
+        self.assert_payment_needs_choice_and_confirmation('не моей банковской картой')
 
     def test_quick_auto_waits_when_my_payroll_card_is_negated(self):
-        self.assert_negated_card_needs_payment_and_confirmation('не моей зарплатной картой')
+        self.assert_payment_needs_choice_and_confirmation('не моей зарплатной картой')
 
     def test_quick_auto_waits_when_own_personal_card_is_negated(self):
-        self.assert_negated_card_needs_payment_and_confirmation('не своей личной картой')
+        self.assert_payment_needs_choice_and_confirmation('не своей личной картой')
 
     def test_quick_auto_waits_when_payment_from_my_card_is_negated(self):
-        self.assert_negated_card_needs_payment_and_confirmation('не с моей карты')
+        self.assert_payment_needs_choice_and_confirmation('не с моей карты')
 
     def test_quick_auto_waits_when_credit_card_is_negated(self):
-        self.assert_negated_card_needs_payment_and_confirmation('не кредитной картой')
+        self.assert_payment_needs_choice_and_confirmation('не кредитной картой')
 
     def test_quick_auto_waits_when_without_credit_card_is_explicit(self):
-        self.assert_negated_card_needs_payment_and_confirmation('without a credit card')
+        self.assert_payment_needs_choice_and_confirmation('without a credit card')
+
+    def test_quick_auto_waits_for_contrast_between_cards(self):
+        self.assert_payment_needs_choice_and_confirmation('не своей, а чужой картой')
+
+    def test_quick_auto_waits_when_prepaid_card_is_negated(self):
+        self.assert_payment_needs_choice_and_confirmation('without my prepaid card', 'EUR')
+
+    def test_quick_auto_waits_when_uzbek_latin_possessive_card_is_negated(self):
+        self.assert_payment_needs_choice_and_confirmation('kartam bilan emas', 'UZS')
+
+    def test_quick_auto_waits_when_uzbek_cyrillic_possessive_card_is_negated(self):
+        self.assert_payment_needs_choice_and_confirmation('картам билан эмас', 'UZS')
+
+    def test_quick_auto_waits_for_uncertain_russian_account(self):
+        self.assert_payment_needs_choice_and_confirmation('кажется, с резервного счёта')
+
+    def test_quick_auto_waits_for_uncertain_english_card(self):
+        self.assert_payment_needs_choice_and_confirmation('perhaps with a debit card', 'EUR')
+
+    def test_quick_auto_waits_for_uncertain_uzbek_latin_account(self):
+        self.assert_payment_needs_choice_and_confirmation('balki zaxira hisobidan', 'UZS')
+
+    def test_quick_auto_waits_for_uncertain_uzbek_cyrillic_account(self):
+        self.assert_payment_needs_choice_and_confirmation('эҳтимол захира ҳисобидан', 'UZS')
 
     def test_help_and_task_recovery_follow_current_finance_setting(self):
         account=self.put_account('Fixture wallet')

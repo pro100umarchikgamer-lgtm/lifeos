@@ -10,7 +10,8 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 from .service import Failure, TRANSACTION_CATEGORIES, canonical, minor, require
 from .telegram_finance_parse import (_AMOUNT, _CURRENCY, _PREFIX_SIGN, _THREE_DIGITS, _ZERO_DIGITS,
-                                     _connected_currencies, parse_finance_text, parse_payment_hint)
+                                     _connected_currencies, parse_finance_text, parse_payment_hint,
+                                     payment_needs_review)
 
 MODES = ('quick', 'detailed')
 PAYMENT_TYPES = ('cash', 'card')
@@ -147,13 +148,17 @@ class TelegramFinance:
             if not (direction := self._signed_direction(text)):
                 return 'finance_format'
             capture = replace(capture,direction=direction)
+        if quick and capture.direction == 'expense' and payment_needs_review(text):
+            hint, payment, account = 'ambiguous', None, None
+            if 'currency_from_default' in flags:
+                return 'finance_format'
         try:
             data = self._draft(capture, account, preferences, when)
         except (Failure, OverflowError, ValueError):
             return 'finance_format'
         draft_id = str(uuid.uuid5(NAMESPACE, 'draft:'+origin_key))
         if (capture.status == 'finance' and data['kind'] and capture.currency and data['account_id']
-                and quick and preferences['automatic'] and flags <= {'direction_inferred'}):
+                and quick and preferences['automatic'] and hint != 'ambiguous' and flags <= {'direction_inferred'}):
             return self.save(db, actor, workspace, accounts, draft_id, data)
         if not data['kind']:
             step = 'direction'
