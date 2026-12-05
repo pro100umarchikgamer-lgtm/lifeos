@@ -102,7 +102,8 @@ function writeWorkspaceRoute(pushRoute=false){
  const tab=Object.hasOwn(WORKSPACE_ROUTES,state.tab)?state.tab:'today',section=tab==='account'?state.settingsTab:tab==='money'?state.referenceSection:'';
  const current=new URL(location.href),url=telegramShell?current:new URL(current.pathname,current.origin);
  if(!telegramShell){
-  if(current.searchParams.get('design')==='legacy')url.searchParams.set('design','legacy');
+  const design=current.searchParams.get('design');
+  if(design==='clarity'||design==='legacy')url.searchParams.set('design',design);
   if(tab==='money'&&section==='ledger'&&statementFallbackRequested())url.searchParams.set('statementFallback','1');
   if(!pushRoute&&current.hash==='#content')url.hash='#content';
  }
