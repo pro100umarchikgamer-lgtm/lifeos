@@ -64,12 +64,12 @@ def control_fixture(*, configure=None):
             thread.join(5)
 
 
-def admit_control(page, origin, control):
+def admit_control(page, origin, control, *, email='web@example.test'):
     """Obtain browser admission before callers install any Control API mocks."""
     for path in ('/', '/assets/web.js', '/assets/web.css', '/assets/design.css',
                  '/control/api/session'):
         assert page.goto(control + path).status == 404, path
-    login(page, origin)
+    login(page, origin, email=email)
     # A signed-in owner still cannot skip the one-use browser handoff.
     assert page.goto(control + '/').status == 404
     page.goto(origin + '/app')

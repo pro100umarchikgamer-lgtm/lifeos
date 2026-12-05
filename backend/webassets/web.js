@@ -1,8 +1,9 @@
 'use strict';
 const app=document.querySelector('#app');
 const initialTitle=document.title;
+const landingPreview=JSON.parse(document.getElementById('landing-preview-data')?.content.textContent||'null');
 try{const appearance=JSON.parse(localStorage.getItem('uladim-interface')||'{}');document.body.dataset.theme=appearance.theme||'system';}catch{document.body.dataset.theme='system';}
-const staff=document.documentElement.dataset.surface==='control';
+const staff=document.documentElement.dataset.surface==='control'&&!landingPreview;
 if(staff){document.body.dataset.control='true';document.title='ULADIM Control';}
 const prefix=staff?'/control/api/':'/account/api/';
 let csrf='',viewEpoch=0;
@@ -10,9 +11,9 @@ let controlNavigation=null,controlSection='dashboard',lastPublicConfig={};
 let staffAccountRequest=0;
 let authPacks={},authLanguage='ru',googleEnabled=false,telegramEnabled=false;
 try{authLanguage=JSON.parse(localStorage.getItem('uladim-interface')||'{}').lang||'ru';}catch{}
-const languageQuery=staff?{language:authLanguage,invalid:false}:globalThis.UladimI18n.queryLanguage(location.search,authLanguage);
+const languageQuery=landingPreview?{language:landingPreview.locale,invalid:false}:staff?{language:authLanguage,invalid:false}:globalThis.UladimI18n.queryLanguage(location.search,authLanguage);
 authLanguage=languageQuery.language;
-if(!staff&&!languageQuery.invalid&&new URLSearchParams(location.search).has('lang'))try{const saved=JSON.parse(localStorage.getItem('uladim-interface')||'{}');saved.lang=authLanguage;localStorage.setItem('uladim-interface',JSON.stringify(saved));}catch{}
+if(!landingPreview&&!staff&&!languageQuery.invalid&&new URLSearchParams(location.search).has('lang'))try{const saved=JSON.parse(localStorage.getItem('uladim-interface')||'{}');saved.lang=authLanguage;localStorage.setItem('uladim-interface',JSON.stringify(saved));}catch{}
 const tr=k=>authPacks[authLanguage]?.strings[k]||authPacks.ru?.strings[k]||k;
 function globalLanguagePicker(){
  const header=document.querySelector('body > header');if(!header||header.querySelector('.global-language'))return;
@@ -20,6 +21,7 @@ function globalLanguagePicker(){
  for(const[key,pack]of Object.entries(authPacks)){const option=el('option',pack.name);option.value=key;select.append(option);}select.value=authLanguage;
  const languageCode=staff?null:el('span',authLanguage.split('-')[0].toUpperCase(),'global-language-code');
  if(languageCode){languageCode.setAttribute('aria-hidden','true');label.append(languageCode);select.title=authPacks[authLanguage]?.name||authLanguage;}
+ if(landingPreview)select.disabled=true;
  label.append(select);header.append(label);
  if(languageQuery.invalid){const warning=el('p',tr('language')+': '+tr('family_error_invalid_input'),'language-query-error');warning.setAttribute('role','alert');header.insertAdjacentElement('afterend',warning);}
  select.addEventListener('change',async()=>{
@@ -262,7 +264,7 @@ function startLink(config) {
 let liveEditorial=null,editorialRequest=null,publicRender=null,refreshEarlyEditorial=null;
 const publicContentRoutes=new Set(['/','/account','/delete-account','/docs','/download','/early-access','/faq','/plans','/privacy','/status','/support','/terms']);
 const publicEditor=()=>globalThis.UladimPublicPages;
-const editorialContent=()=>liveEditorial?.epoch===viewEpoch&&liveEditorial.page===location.pathname&&liveEditorial.locale===authLanguage?liveEditorial.content:null;
+const editorialContent=()=>landingPreview?.content??(liveEditorial?.epoch===viewEpoch&&liveEditorial.page===location.pathname&&liveEditorial.locale===authLanguage?liveEditorial.content:null);
 const pageCopy=(id,fallback)=>publicEditor()?.field(editorialContent(),id,fallback)??fallback;
 const sourceBlock=(id,fields)=>({id,kind:'source',fields});
 function editorialLink({fields},className){
@@ -272,7 +274,8 @@ function editorialLink({fields},className){
 }
 function editorialRegion(host,id,baseline,source,wrap){
  const blocks=publicEditor()?.region(editorialContent(),id,baseline)??baseline;
- if(publicEditor())publicEditor().renderRegion(host,blocks,{source,wrap});
+ if(publicEditor())publicEditor().renderRegion(host,blocks,{source,wrap,
+  mediaPath:landingPreview?id=>'/control/api/pages/media/'+id:undefined});
  else for(const block of baseline){const node=source(block);if(node)host.append(node);}
 }
 function currentEditorialRequest(request){
@@ -311,10 +314,11 @@ async function publicPage(config={}) {
  return publicRender;
 }
 async function renderPublicPage(config={}) {
+ if(landingPreview)config={entry:'guest',registration_open:landingPreview.registration_open};
  lastPublicConfig=config;
  publicExperience.configure(config.public_legal);
- const path=location.pathname;
- if(path==='/'||path==='/docs')document.title=authLanguage==='ru'?initialTitle:'ULADIM';
+ const path=landingPreview?'/':location.pathname;
+ if(!landingPreview&&(path==='/'||path==='/docs'))document.title=authLanguage==='ru'?initialTitle:'ULADIM';
  if(path==='/account') {
   if(document.body.dataset.telegramReturn==='true'){
    delete document.body.dataset.telegramReturn;
@@ -323,7 +327,7 @@ async function renderPublicPage(config={}) {
   try{await dashboard();}catch(e){if(e.code==='unauthorized'||e.code==='staff_unauthorized')login();else throw e;}
   return;
  }
- if(path==='/'){
+ if(path==='/'&&!landingPreview){
   const epoch=viewEpoch,language=authLanguage;
   const entry=await customerEntryStatus();
   if(epoch!==viewEpoch||language!==authLanguage)return;
@@ -333,7 +337,11 @@ async function renderPublicPage(config={}) {
  publicNavigation(path,config.entry);
  const language=document.querySelector('header .global-language');
  if(language)document.querySelector('body > footer').append(language);
- if(path==='/'){await landing(config);return;}
+ if(path==='/'){
+  await landing(config);
+  if(landingPreview)for(const anchor of document.querySelectorAll('a[href]:not([href^="#"])'))anchor.inert=true;
+  return;
+ }
  document.body.classList.add('focus-public');
  app.classList.add('product-content','focus-info');
  if(['/privacy','/terms'].includes(path)){publicExperience.legal(path);return;}
@@ -364,6 +372,12 @@ async function renderPublicPage(config={}) {
  try{authPacks=await (await fetch('/assets/locales.json',{cache:'no-store'})).json();}catch{}
  if(!authPacks[authLanguage])authLanguage='ru';
  await globalThis.UladimI18n.load(authPacks);globalThis.UladimI18n.setLanguage(authLanguage);window.UladimReferrals?.configureCopies(authPacks);globalLanguagePicker();
+ if(landingPreview){
+  // Load translations with Control credentials before switching to guest styling.
+  document.documentElement.dataset.surface='site';
+  document.title=authLanguage==='ru'?'Предпросмотр · ULADIM':'Preview · ULADIM';
+  await renderPublicPage();document.body.classList.remove('surface-loading');return;
+ }
  if(!staff&&['/privacy','/terms','/faq','/support','/delete-account','/download','/docs'].includes(location.pathname)){
   await publicPage({});document.body.classList.remove('surface-loading');
   if(location.pathname!=='/docs')fetch('/account/api/config',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(config=>{if(config?.public_legal)publicPage(config);}).catch(()=>{});
@@ -788,7 +802,7 @@ function demoList(items){
 function demoTaskCards(title,copy){
  if(!demoCompletedTasks){
   let saved;
-  try{saved=JSON.parse(localStorage.getItem(DEMO_TASKS_STORAGE));}catch{}
+  if(!landingPreview)try{saved=JSON.parse(localStorage.getItem(DEMO_TASKS_STORAGE));}catch{}
   demoCompletedTasks=Array.isArray(saved)
    ?new Set(DEMO_TASKS.map(([key])=>key).filter(key=>saved.includes(key)))
    :defaultDemoTasks();
@@ -806,7 +820,7 @@ function demoTaskCards(title,copy){
    if(input.checked)demoCompletedTasks.add(key);
    else demoCompletedTasks.delete(key);
    updateDemoCheck(indicator,input.checked);
-   try{localStorage.setItem(DEMO_TASKS_STORAGE,JSON.stringify([...demoCompletedTasks]));}catch{}
+   if(!landingPreview)try{localStorage.setItem(DEMO_TASKS_STORAGE,JSON.stringify([...demoCompletedTasks]));}catch{}
   });
   return {key,input,indicator};
  });
@@ -815,7 +829,7 @@ function demoTaskCards(title,copy){
  reset.type='button';
  reset.addEventListener('click',()=>{
   demoCompletedTasks=defaultDemoTasks();
-  try{localStorage.removeItem(DEMO_TASKS_STORAGE);}catch{}
+  if(!landingPreview)try{localStorage.removeItem(DEMO_TASKS_STORAGE);}catch{}
   for(const {key,input,indicator} of controls){
    input.checked=demoCompletedTasks.has(key);
    updateDemoCheck(indicator,input.checked);
@@ -1185,7 +1199,7 @@ async function staffApplications(state='pending',before=''){
 
 // Scrub private views before the browser stores a history snapshot.
 window.addEventListener('pagehide',()=>{viewEpoch++;csrf='';controlNavigation=null;stopControlPublishing();editorialRequest?.controller.abort();app.replaceChildren();});
-window.addEventListener('pageshow',event=>{if(!event.persisted)return;app.replaceChildren();if(staff)dashboard().catch(()=>login());else publicPage().catch(error=>{heading(globalThis.UladimI18n.text("literal_209cd070147d",{},"Не удалось загрузить"));notice(error.message);});});
+window.addEventListener('pageshow',event=>{if(!event.persisted)return;if(landingPreview){location.reload();return;}app.replaceChildren();if(staff)dashboard().catch(()=>login());else publicPage().catch(error=>{heading(globalThis.UladimI18n.text("literal_209cd070147d",{},"Не удалось загрузить"));notice(error.message);});});
 
 // Public legal documents and help share the factual configuration below.
 function legalPage(path){publicExperience.legal(path);}

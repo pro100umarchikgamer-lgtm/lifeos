@@ -94,6 +94,25 @@ class ControlPublishingWebTests(unittest.TestCase):
             db.execute('INSERT INTO staff_permission_restrictions VALUES(?,?)', (self.owner.id, 'pages.edit'))
         self.assertEqual(self.request('/control/api/pages', host='control.getuladim.space', cookie=self.owner_cookie)[0], 403)
 
+    def test_landing_layout_preview_is_private_and_scoped(self):
+        path = '/control/api/pages/preview/landing?page=%2F&lang=ru&revision=0'
+        staff = 'control.getuladim.space'
+        self.assertEqual(self.request(path)[0], 404)
+        self.assertEqual(self.request(path, host=staff)[0], 401)
+        status, headers, payload = self.request(path, host=staff, cookie=self.owner_cookie)
+        self.assertEqual(status, 200)
+        self.assertEqual(headers['Cache-Control'], 'no-store')
+        self.assertEqual(headers['Referrer-Policy'], 'no-referrer')
+        self.assertEqual(headers['X-Robots-Tag'], 'noindex, nofollow')
+        self.assertIn("frame-ancestors 'none'", headers['Content-Security-Policy'])
+        self.assertTrue(headers['Content-Type'].startswith('text/html'))
+        self.assertIn(b'<template id="landing-preview-data">', payload)
+        self.assertEqual(self.request(path.replace('page=%2F', 'page=%2Fdocs'), host=staff, cookie=self.owner_cookie)[0], 404)
+        self.assertEqual(self.request(path.replace('revision=0', 'revision=99'), host=staff, cookie=self.owner_cookie)[0], 404)
+        with self.backend.transaction() as db:
+            db.execute('INSERT INTO staff_permission_restrictions VALUES(?,?)', (self.owner.id, 'pages.edit'))
+        self.assertEqual(self.request(path, host=staff, cookie=self.owner_cookie)[0], 403)
+
 
 if __name__ == '__main__':
     unittest.main()

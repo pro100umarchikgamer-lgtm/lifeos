@@ -75,8 +75,8 @@ def fixture(https=False, *, wrap_application=None, threaded=False):
                 backend.close()
                 with psycopg.connect(dsn,autocommit=True) as db:db.execute(sql.SQL('DROP SCHEMA {} CASCADE').format(sql.Identifier(schema)))
 
-def login(page,origin):
-    page.goto(origin+'/app');page.get_by_label('Электронная почта',exact=True).fill('web@example.test')
+def login(page,origin,*,email='web@example.test'):
+    page.goto(origin+'/app');page.get_by_label('Электронная почта',exact=True).fill(email)
     page.locator('input[name=password]').fill(PASSWORD);page.get_by_role('button',name='Войти',exact=True).click()
     expect(page.get_by_role('heading',name='Сегодня',exact=True)).to_be_visible()
 

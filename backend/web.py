@@ -117,6 +117,26 @@ class Web:
     def handles(self, env):
         return env.get('HTTP_HOST', '') in (urlsplit(self.site).netloc, urlsplit(self.staff).netloc)
 
+    def landing_platform_links(self, page):
+        if self.settings.telegram_pilot_ready():
+            return page.replace('<body class="surface-loading">',
+                                f'<body class="surface-loading" data-telegram-bot="{escape(self.settings.telegram_pilot_bot)}">', 1)
+        return page
+
+    def landing_preview(self, actor, query, headers):
+        require(query.get('page') == ['/'], 'not_found', 404)
+        revision = self.pages().handle(actor, 'pages/preview', 'GET', {}, query)
+        payload = {'locale': revision['locale'], 'content': revision['content'],
+                   'registration_open': self.settings.registration_mode == 'open'}
+        page = (ASSETS / 'index.html').read_text().replace('__SURFACE__', 'control')
+        page = self.landing_platform_links(page)
+        # A template keeps authored strings as data. The landing renderer treats
+        # them as plain text and resolves media through the authenticated route.
+        data = '<template id="landing-preview-data">' + escape(json.dumps(payload)) + '</template>'
+        page = page.replace('</body>', data + '</body>', 1)
+        headers[0] = ('Content-Type', 'text/html; charset=utf-8')
+        return page.encode(), headers
+
     def csrf(self, token):
         return hmac.new(self.settings.rate_limit_key.encode(), ('csrf:' + token).encode(), hashlib.sha256).hexdigest()
 
@@ -242,9 +262,8 @@ class Web:
                     # authorized by telegram_complete before login can proceed.
                     page = page.replace('<body class="surface-loading">',
                                         '<body class="surface-loading" data-telegram-return="true">', 1)
-                if path == '/' and self.settings.telegram_pilot_ready():
-                    page = page.replace('<body class="surface-loading">',
-                                        f'<body class="surface-loading" data-telegram-bot="{escape(self.settings.telegram_pilot_bot)}">', 1)
+                if path == '/':
+                    page = self.landing_platform_links(page)
                 metadata = PUBLIC_PAGE_METADATA.get(path)
                 if metadata:
                     title, description = metadata
@@ -407,6 +426,8 @@ class Web:
             action in ('layout-order', 'recovery/purge-preview', 'recovery/purge', 'telegram/alert-test')
             or action == 'pages' or action.startswith('pages/')
             or action == 'android-releases' or action.startswith('android-releases/')))
+        if staff and method == 'GET' and action == 'pages/preview/landing':
+            return self.landing_preview(actor, query, headers)
         if staff and method == 'GET' and action.startswith('pages/media/'):
             require(not env.get('QUERY_STRING'), 'not_found', 404)
             raw, mime = self.pages().preview_media(actor, action[len('pages/media/'):])

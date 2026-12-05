@@ -65,6 +65,7 @@ const labels = {
   edit: [null, 'К редактированию', 'Back to editor'],
   preview: [null, 'Предпросмотр материалов', 'Content preview'],
   previewDraft: [null, 'Предпросмотр черновика', 'Preview draft'],
+  landingPreview: [null, 'Открыть предпросмотр главной в новой вкладке', 'Open homepage preview in a new tab'],
   empty: [null, 'В этом разделе пока ничего нет.', 'This section is empty.'],
   restore: [null, 'Восстановить как черновик', 'Restore as draft'],
   restoredRevision: [null, 'Восстановленный черновик', 'Restored draft'],
@@ -615,7 +616,15 @@ export function createControlPublishing({app, heading, api, uploadApk, getLangua
       const preview = card(host, copy('preview'), 'publishing-preview');
       metadata(preview, [[copy('page'), result.page], [copy('language'), localeName(result.locale)], [copy('revision'), result.revision],
         [copy('live'), state.published?.revision === result.revision ? copy('published') : revisionKind(result.kind)]]);
-      previewDocument(preview, result.content, result.locale, state.sections);
+      if(result.page === '/') {
+        const destination = element('a', copy('landingPreview'), 'button secondary');
+        destination.href = '/control/api/pages/preview/landing?' + scope(result.page, result.locale, {revision: result.revision});
+        destination.target = '_blank';
+        destination.rel = 'noopener noreferrer';
+        preview.append(destination);
+      } else {
+        previewDocument(preview, result.content, result.locale, state.sections);
+      }
       if (state.draft?.revision === revision && !drafts.has(key) && permissions(session, 'pages.publish')) {
         changeForm(host, copy('publish'), async reason => {
           const updated = await api('pages/publish', {page: state.page, locale: state.locale, expected_version: state.version, draft_revision: revision, reason});

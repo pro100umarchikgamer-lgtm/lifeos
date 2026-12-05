@@ -6,11 +6,12 @@ import os
 from pathlib import Path
 from dataclasses import replace
 import shutil
+from uuid import uuid4
 
 from PIL import Image
 from playwright.sync_api import expect, sync_playwright
 
-from backend.control import totp
+from backend.control import Control, StaffPrincipal, totp
 from backend.android_releases import AndroidReleases
 from backend.apk_verifier import ApkVerifier
 from backend.native_download import CERTIFICATE, NativeDownload
@@ -209,6 +210,148 @@ def check_control_language(staff):
     expect(topic.get_by_role('button', name='Blocktyp', exact=True)).to_be_visible()
 
 
+def enroll_publishing_roles(backend, owner, now):
+    mail = {}
+    deliver = backend._deliver
+    backend._deliver = lambda db, email, code, purpose: mail.update({email: code})
+    members = []
+    control = Control(backend)
+    try:
+        for role in ('content_editor', 'content_publisher'):
+            email = f'{role}@example.test'
+            token = backend.register(email, PASSWORD)['token']
+            backend.verify(backend.authenticate(token), mail[email])
+            actor = backend.authenticate(token)
+            backend.family(actor, {'id':str(uuid4()), 'action':'workspace.create',
+                                   'workspace_id':str(uuid4()), 'kind':'personal', 'name':'Личное пространство'})
+            invitation = control.invite_staff(owner, email, [role], 'Synthetic publishing acceptance')
+            setup = control.prepare_enrollment(actor, invitation['invitation'], PASSWORD)
+            control.finish_enrollment(actor, setup['enrollment'], totp(setup['totp_secret'], now[0] // 30))
+            members.append(actor)
+    finally:
+        backend._deliver = deliver
+    now[0] += 61
+    return members
+
+
+def landing_geometry(page):
+    return page.locator('.product-hero').evaluate('''hero => {
+        const title=hero.querySelector('h1'), button=hero.querySelector('.hero-actions a.button');
+        const typography = element => {
+            const style=getComputedStyle(element);
+            return [style.fontFamily, style.fontWeight, style.fontSize, style.lineHeight, style.letterSpacing];
+        };
+        const range=document.createRange();range.selectNodeContents(title);
+        return {lang:document.documentElement.lang, title:title.textContent, button:button.textContent,
+                href:button.getAttribute('href'), titleFont:typography(title), buttonFont:typography(button),
+                titleRect:title.getBoundingClientRect().toJSON(), buttonRect:button.getBoundingClientRect().toJSON(),
+                lineTops:[...new Set(Array.from(range.getClientRects(), rect=>rect.top))],
+                overflow:document.documentElement.scrollWidth>innerWidth};
+    }''')
+
+
+def check_landing_preview(browser, staff, guest, site, control, backend, actor, now):
+    title = 'Планы, задачи и домашние дела на каждый день в одном приложении'
+    literal = '</template><script>window.previewProbe=true</script>'
+    staff_id = staff.evaluate("fetch('/control/api/session').then(r=>r.json()).then(session=>session.staff_id)")
+    members = enroll_publishing_roles(backend, StaffPrincipal(staff_id, actor['id'], ('owner',)), now)
+    layout = {'width':390, 'height':844}
+    contexts = [browser.new_context(viewport=layout, color_scheme='light', reduced_motion='reduce') for _ in members]
+    editor, publisher = [context.new_page() for context in contexts]
+    guest.emulate_media(color_scheme='light', reduced_motion='reduce')
+
+    def open_editor(page):
+        choose_control_section(page, 'public-pages')
+        choose_control_field(page, 'Страница сайта', '/')
+        choose_control_field(page, 'Язык страницы', 'ru')
+
+    def publish(page, reason):
+        page.get_by_label('Причина для журнала аудита', exact=True).fill(reason)
+        page.get_by_role('button', name='Опубликовать', exact=True).click()
+        expect(page.get_by_role('status').filter(has_text='Опубликовано')).to_be_visible()
+
+    def published_revision():
+        return guest.evaluate("fetch('/public-pages/document?page=%2F&lang=ru').then(r=>r.json()).then(document=>document.revision)")
+
+    try:
+        for page, member, role in zip((editor, publisher), members, ('content_editor', 'content_publisher')):
+            admit_control(page, site, control, email=member['email'])
+            mfa(page, backend, member)
+            assert page.evaluate("fetch('/control/api/session').then(r=>r.json()).then(session=>session.roles)") == [role]
+
+        guest.goto(site+'/?lang=ru')
+        public_title=guest.locator('.product-hero h1')
+        expect(public_title).to_be_visible()
+        old_title=public_title.text_content()
+        open_editor(editor)
+        editor.locator('.publishing-editor').get_by_label('Заголовок', exact=True).first.fill(title)
+        editor.locator('.publishing-editor').get_by_label('Введение', exact=True).fill(literal)
+        editor.get_by_role('button', name='Сохранить черновик', exact=True).click()
+        expect(editor.get_by_role('status').filter(has_text='Черновик сохранён')).to_be_visible()
+        editor.get_by_role('button', name='Предпросмотр черновика', exact=True).click()
+        preview_link=editor.get_by_role('link', name='Открыть предпросмотр главной в новой вкладке', exact=True)
+        expect(editor.get_by_role('button', name='Опубликовать', exact=True)).to_have_count(0)
+        path=preview_link.get_attribute('href')
+        assert path.endswith('revision=1'), path
+        assert guest.goto(control+path).status == 404
+        assert guest.goto(site+path).status == 404
+        guest.goto(site+'/?lang=ru')
+        assert published_revision() == 0
+        expect(public_title).to_have_text(old_title)
+        denied=editor.evaluate('''async () => {
+            const session=await fetch('/control/api/session').then(r=>r.json());
+            const response=await fetch('/control/api/pages/publish',{method:'POST',
+                headers:{'Content-Type':'application/json','X-CSRF-Token':session.csrf},
+                body:JSON.stringify({page:'/',locale:'ru',expected_version:1,draft_revision:1,reason:'Synthetic forbidden publish'})});
+            return response.status;
+        }''')
+        assert denied == 403
+
+        with editor.context.expect_page() as opened:
+            preview_link.click()
+        preview=opened.value
+        expect(preview.locator('.product-hero h1')).to_contain_text(title)
+        expect(preview.locator('.hero-description')).to_have_text(literal)
+        expect(preview.locator('.hero-actions a')).to_have_attribute('inert','')
+        assert not preview.evaluate('Boolean(window.previewProbe)')
+        assert preview.evaluate('window.opener === null')
+
+        open_editor(publisher)
+        publisher.get_by_role('button', name='Предпросмотр черновика', exact=True).click()
+        publish(publisher, 'Publish synthetic homepage')
+        assert published_revision() == 2
+        guest.reload()
+        expect(public_title).to_contain_text(title)
+        expect(guest.locator('.hero-description')).to_have_text(literal)
+
+        for width in (320,390):
+            sizes={'width':width, 'height':844}
+            preview.set_viewport_size(sizes)
+            guest.set_viewport_size(sizes)
+            private, live=landing_geometry(preview), landing_geometry(guest)
+            assert private == live, (width, private, live)
+            assert len(private['lineTops']) > 1 and not private['overflow'] and private['href'] == '/app', private
+            preview.screenshot(path=OUT/f'landing-preview-{width}.png', animations='disabled')
+            guest.screenshot(path=OUT/f'landing-published-{width}.png', animations='disabled')
+            print(json.dumps({'landing_preview':width, 'geometry':private}, ensure_ascii=False), flush=True)
+        assert not guest.evaluate('Boolean(window.previewProbe)')
+
+        publisher.get_by_role('button', name='История версий', exact=True).click()
+        baseline=publisher.locator('.publishing-history-row').filter(has_text='Редакция 0')
+        baseline.get_by_role('button', name='Восстановить как черновик').click()
+        baseline.get_by_label('Причина для журнала аудита').fill('Restore previous homepage')
+        baseline.get_by_role('button', name='Сохранить восстановленный черновик').click()
+        expect(publisher.get_by_role('status').filter(has_text='Версия восстановлена в черновик')).to_be_visible()
+        publisher.get_by_role('button', name='Предпросмотр черновика', exact=True).click()
+        publish(publisher, 'Publish the restored homepage')
+        guest.reload()
+        expect(public_title).to_have_text(old_title)
+    finally:
+        for context in contexts:
+            context.close()
+    print('LANDING_PREVIEW_PASS editor save and preview, publish 403, publisher publish and restore, guest isolation, layout parity 320/390', flush=True)
+
+
 def check_guide_editor(staff, guest, site, control, backend, actor, now):
     editor = staff.locator('.publishing-editor')
     article = staff.locator('.publishing-preview-content')
@@ -354,6 +497,9 @@ def main():
             page.on('pageerror', lambda err: errors.append(str(err)))
         admit_control(staff, site, control)
         mfa(staff, backend, actor)
+        check_landing_preview(browser, staff, guest, site, control, backend, actor, now)
+        checks.append('real preview and published landing layout match for editor and publisher, including rollback')
+        now[0] += 61
         check_guide_editor(staff, guest, site, control, backend, actor, now)
         checks.append('all guide chapters editable, private draft survives new session, publish and restore, permission boundary')
         now[0] += 61
