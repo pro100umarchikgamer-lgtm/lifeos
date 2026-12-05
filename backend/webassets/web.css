@@ -535,7 +535,14 @@ body.product-site #app.help-center>.help-lead{font-size:18px;line-height:1.7;max
 .help-center :is(.help-support-grid,.help-download-grid){display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:24px;margin:32px 0 44px}
 .help-center :is(.help-support-grid,.help-download-grid)>.help-prose{padding:28px;border:1px solid var(--line);border-radius:18px;background:var(--card);margin:0;display:flex;flex-direction:column;align-items:flex-start}
 .help-center :is(.help-support-grid,.help-download-grid) .button{margin-top:auto}.help-center .help-download-grid .help-download-meta{font-size:12px;margin-block:0 20px}
-.help-center .help-digest{display:block;font-size:13px;line-height:1.7;overflow-wrap:anywhere;padding:14px 18px;background:var(--ux-soft,var(--card));border-radius:8px;margin:14px 0 20px}
+.public-guide{margin-top:32px}
+.public-guide .guide-navigation{justify-content:flex-start}
+.public-guide-topic{padding-block:26px;border-top:1px solid var(--line);scroll-margin-top:24px}
+.public-guide-topic:focus-visible{outline:none}
+.public-guide-topic:focus-visible>h2{outline:2px solid var(--accent);outline-offset:4px}
+.public-guide-steps{max-width:76ch;padding-inline-start:24px;line-height:1.65;overflow-wrap:anywhere}
+.public-guide-steps li+li{margin-top:12px}
+.guide-resources{justify-content:flex-start;margin-block-start:20px}
 .help-center .help-steps{list-style:none;counter-reset:help-step;padding:0;margin:32px 0;max-width:780px}
 .help-center .help-steps>li{counter-increment:help-step;position:relative;padding:0 0 24px 58px;min-height:70px}
 .help-center .help-steps>li::before{content:counter(help-step,decimal-leading-zero);position:absolute;left:0;top:0;font-variant-numeric:tabular-nums;font-size:13px;color:var(--accent);font-weight:700;border:1px solid var(--line);border-radius:50%;width:36px;height:36px;display:grid;place-items:center;background:var(--card)}

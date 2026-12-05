@@ -31,6 +31,7 @@ APP_ASSETS = frozenset({
 # Files served on both the public site and the admitted Control surface.
 SHARED_WEB_ASSETS = {
     '/assets/public-pages.js': 'public-pages.js',
+    '/assets/public-guide.js': 'public-guide.js',
     '/assets/control-publishing.css': 'control-publishing.css',
     '/assets/locales.json': 'app/locales.json',
     '/assets/web.js': 'web.js',

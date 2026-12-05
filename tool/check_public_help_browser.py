@@ -4,11 +4,98 @@ import json, os
 from pathlib import Path
 from urllib.request import urlopen
 from playwright.sync_api import sync_playwright, expect
-from tool.check_web_platform import fixture
+from tool.check_web_platform import fixture, login
+from tool.web_browser_navigation import open_settings, open_tab
 
 OUT=Path(os.environ.get('ULADIM_PUBLIC_HELP_EVIDENCE','web_evidence/public-help'))
 PAGES={'/faq':'.help-question','/privacy':'.help-document','/terms':'.help-document','/delete-account':'.help-steps','/support':'.help-support-grid','/download':'.help-download-grid','/plans':'.help-plans'}
 ANCHORS=('today','tasks','calendar','notes','finances','account','security','notifications','recovery','family','import','support','privacy','deletion','plans','installation','delete-staff-account')
+GUIDE_ANCHORS=('first-record','account','today','tasks','calendar','notes','finances','statement',
+               'import','family','notifications','security','telegram','services','installation')
+
+
+def check_public_guide(browser, origin):
+    context = browser.new_context(viewport={'width': 1024, 'height': 850}, reduced_motion='reduce',
+                                  ignore_https_errors=True)
+    page = context.new_page()
+    errors = []
+    page.on('pageerror', lambda error: errors.append(str(error)))
+    try:
+        login(page, origin)
+        open_tab(page, 'Профиль')
+        open_settings(page, 'profile')
+        page.locator('.settings-content').get_by_role('button', name='Выйти', exact=True).click()
+        page.locator('.signout-panel button[type=submit]').click()
+        expect(page.get_by_role('heading', name='Войти', exact=True)).to_be_visible()
+        assert page.request.get(origin + '/account/api/session').status == 401
+        page.goto(origin + '/')
+        expect(page.locator('body.surface-loading')).to_have_count(0)
+        guide_link = page.locator('header a[href="/docs"]')
+        expect(guide_link).to_be_visible()
+        expect(guide_link).to_have_text('Руководство')
+        guide_link.focus()
+        expect(guide_link).to_be_focused()
+        page.keyboard.press('Enter')
+        expect(page.get_by_role('heading', level=1)).to_have_text('Руководство по ULADIM')
+        assert page.url == origin + '/docs'
+        page.screenshot(path=OUT / 'guide-ru-desktop.png', animations='disabled')
+
+        # A visitor can read every topic even while the account service is unavailable.
+        page.route('**/account/api/config', lambda route: route.fulfill(status=503))
+        titles = {'ru': 'Руководство по ULADIM', 'en': 'ULADIM guide',
+                  'uz-Latn': 'ULADIM qo‘llanmasi', 'uz-Cyrl': 'ULADIM қўлланмаси'}
+        for language, title in titles.items():
+            page.set_viewport_size({'width': 320, 'height': 820})
+            page.goto(origin + '/docs?lang=' + language)
+            expect(page.locator('html')).to_have_attribute('lang', language)
+            expect(page.get_by_role('heading', level=1)).to_have_text(title)
+            toc = page.locator('.public-guide .guide-navigation')
+            assert tuple(toc.locator('a').evaluate_all('links => links.map(link => link.hash.slice(1))')) == GUIDE_ANCHORS
+            for width in (320, 390, 820, 1440):
+                page.set_viewport_size({'width': width, 'height': 850})
+                assert page.evaluate('document.documentElement.scrollWidth <= innerWidth'), (language, width)
+            page.set_viewport_size({'width': 390, 'height': 844})
+            for anchor in GUIDE_ANCHORS:
+                item = toc.locator(f'a[href="#{anchor}"]')
+                item.focus()
+                page.keyboard.press('Enter')
+                target = page.locator(f'main #{anchor}')
+                expect(target).to_be_focused()
+                expect(target.get_by_role('heading', level=2).first).to_be_in_viewport()
+                assert page.url.endswith('#' + anchor), page.url
+                assert item.bounding_box()['height'] >= 44, (language, anchor)
+                if anchor == 'telegram':
+                    for command in ('/task','/tasks','/note','/notes','/calendar','/balance','/transactions','/disconnect'):
+                        expect(target).to_contain_text(command)
+                    page.screenshot(path=OUT / f'guide-{language}-phone-telegram.png', animations='disabled')
+            expect(page.locator('#statement')).to_contain_text('XLSX')
+            expect(page.locator('#import')).to_contain_text('Google Keep')
+            assert page.locator('#statement').locator('#import').count() == 0
+            assert page.locator('#account a[href="/account"]').count() == 1
+            assert page.locator('#installation a[href="/download"]').count() == 1
+        page.goto(origin + '/docs?lang=ru#import')
+        expect(page.get_by_role('heading', name='Перенос данных в ULADIM')).to_be_in_viewport()
+        editorial = []
+        page.route('**/public-pages/document?*', lambda route: editorial.append(route))
+        with page.expect_request('**/public-pages/document?*'):
+            page.reload()
+        telegram = page.locator('#guide-link-telegram')
+        telegram.focus()
+        page.keyboard.press('Enter')
+        expect(page.locator('#telegram')).to_be_focused()
+        editorial.pop().fulfill(json={'page': '/docs', 'locale': 'ru', 'revision': 1,
+                                      'content': {'fields': {'title': 'Руководство ULADIM · тест'}, 'regions': {}}})
+        expect(page.get_by_role('heading', level=1)).to_have_text('Руководство ULADIM · тест')
+        expect(page.locator('#telegram')).to_be_focused()
+        assert page.url.endswith('#telegram')
+        page.unroute('**/public-pages/document?*')
+        page.locator('#installation a[href="/download"]').click()
+        expect(page.locator('#android')).to_have_attribute('data-release-state', 'unavailable')
+        expect(page.locator('a[data-release-download]')).to_have_count(0)
+        assert not errors, errors
+    finally:
+        context.close()
+    print('PUBLIC_GUIDE_PASS logout, landing keyboard path, 15 anchors x 4 locales, widths 320/390/820/1440, account outage, editorial focus and both import paths', flush=True)
 
 
 def visit_help(page, origin, path, selector, errors):
@@ -99,6 +186,7 @@ def main():
     parser = argparse.ArgumentParser()
     parser.add_argument('--engine', default='chromium', choices=('chromium', 'webkit'))
     parser.add_argument('--faq-refresh-only', action='store_true')
+    parser.add_argument('--guide-only', action='store_true')
     args = parser.parse_args()
     OUT.mkdir(parents=True,exist_ok=True)
     results=[]
@@ -110,6 +198,12 @@ def main():
                 if os.environ.get('ULADIM_CHROMIUM'):
                     options['executable_path'] = os.environ['ULADIM_CHROMIUM']
             browser = getattr(playwright, args.engine).launch(**options)
+            if not args.faq_refresh_only:
+                with fixture(https=True) as (guide_origin, *_):
+                    check_public_guide(browser, guide_origin)
+                if args.guide_only:
+                    browser.close()
+                    return
             check_faq_refresh(browser, origin)
             if args.faq_refresh_only:
                 browser.close()

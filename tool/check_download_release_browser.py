@@ -1,154 +1,249 @@
-"""Bounded download-manifest acceptance using only local synthetic responses."""
-import json, os
+"""Exercise the public download with local signed fixture bytes and synthetic release metadata."""
+import argparse
+import hashlib
+import json
+import os
 from pathlib import Path
-from playwright.sync_api import sync_playwright, expect, Error
+
+from playwright.sync_api import Error, expect, sync_playwright
 from tool.check_web_platform import fixture
 
-OUT=Path(os.environ.get('ULADIM_DOWNLOAD_EVIDENCE','web_evidence/download-release'))
-CERT='5fa37e4abf1ec90d5787bd0d7dc4cf0b3f49022172f9d25e91f4d8a76702a96e'
-FALLBACK_SOURCE='84b0bdf2c6d54132691d22323553496f6b3b1d43'
-FALLBACK_SHA='66d123cef79f85b7b2665bdcad0e6309db4a694e9a5076ed871450154c762872'
-SOURCE='a'*40
-NEXT={'source':SOURCE,'version_code':400001,'version_name':'0.4.0-test','bytes':81234567,
-      'apk_url':'https://github.com/pro100umarchikgamer-lgtm/lifeos/releases/download/uladim-native-'+SOURCE[:12]+'/ULADIM.apk',
-      'apk_sha256':'b'*64,'certificate_sha256':CERT}
+OUT = Path(os.environ.get('ULADIM_DOWNLOAD_EVIDENCE', 'web_evidence/download-release'))
+CERT = '5fa37e4abf1ec90d5787bd0d7dc4cf0b3f49022172f9d25e91f4d8a76702a96e'
+SOURCE = 'a' * 40
+APK = Path('tool/testdata/android-releases/first.apk').read_bytes()
+DIGEST = hashlib.sha256(APK).hexdigest()
+LEGACY_PATH = f'/download/android/{SOURCE}/ULADIM.apk'
+MANAGED_PATH = f'/download/android/sha256/{DIGEST}/ULADIM.apk'
+LEGACY = {'source': SOURCE, 'version_code': 400002, 'version_name': '1.2.3', 'bytes': len(APK),
+          'apk_url': f'https://github.com/pro100umarchikgamer-lgtm/lifeos/releases/download/uladim-native-{SOURCE[:12]}/ULADIM.apk',
+          'apk_sha256': DIGEST, 'certificate_sha256': CERT}
+MANAGED = {key: value for key, value in LEGACY.items() if key != 'source'}
+MANAGED.update(origin='control', apk_url=MANAGED_PATH)
 
-def snapshot(page):
-    return page.locator('.help-android-release').evaluate('''card=>({source:card.dataset.source,build:Number(card.dataset.versionCode),bytes:Number(card.dataset.apkBytes),sha:card.dataset.apkSha256,cert:card.dataset.certificateSha256,meta:card.querySelector('.help-download-meta').textContent,url:card.querySelector('[data-release-download]').href,release:card.querySelector('[data-release-notes]').href,digest:card.querySelector('.help-digest').textContent})''')
 
-def assert_fallback(page):
-    value=snapshot(page)
-    assert value['source']==FALLBACK_SOURCE and value['build']==312001 and value['bytes']==77458893 and value['sha']==FALLBACK_SHA and value['digest']==FALLBACK_SHA,value
-    assert value['cert']==CERT and 'Версия 0.3.1' in value['meta'] and '77,5 МБ' in value['meta'],value
-    assert value['url'].endswith('/uladim-native-84b0bdf2c6d5/ULADIM.apk') and value['release'].endswith('/uladim-native-84b0bdf2c6d5'),value
+def response_headers(manifest):
+    headers = {'Content-Length': str(manifest['bytes']), 'Content-Type': 'application/vnd.android.package-archive',
+               'Content-Disposition': 'attachment; filename="ULADIM-400002.apk"',
+               'ETag': f'"sha256-{manifest["apk_sha256"]}"', 'X-ULADIM-Version-Code': str(manifest['version_code']),
+               'X-ULADIM-APK-SHA256': manifest['apk_sha256'], 'X-ULADIM-Certificate-SHA256': CERT}
+    if 'source' in manifest:
+        headers['X-ULADIM-Source'] = manifest['source']
+    else:
+        headers['X-ULADIM-Origin'] = 'control'
+    return headers
+
+
+def serve_fixture_download(app, downloads, state):
+    def serve(environ, start_response):
+        if environ['PATH_INFO'] == '/download/release.json' and state.get('redirect'):
+            start_response('302 Found', [('Location', '/download/redirect-probe'), ('Content-Length', '0')])
+            return []
+        manifests = {LEGACY_PATH: LEGACY, MANAGED_PATH: MANAGED}
+        manifest = manifests.get(environ['PATH_INFO'])
+        if manifest and environ['REQUEST_METHOD'] == 'GET':
+            downloads.append(environ['PATH_INFO'])
+            start_response('200 OK', list(response_headers(manifest).items()))
+            return [APK]
+        return app(environ, start_response)
+    return serve
+
+
+def assert_card(page, state, unavailable='APK для Android сейчас недоступен'):
+    card = page.locator('#android')
+    expect(card).to_have_attribute('data-release-state', state, timeout=10000)
+    expect(card.locator('form,input,button,summary,code')).to_have_count(0)
+    assert 'SHA-256' not in page.locator('main').inner_text()
+    download = card.locator('[data-release-download]')
+    expect(download).to_have_count(1 if state == 'available' else 0)
+    if state == 'unavailable':
+        expect(card).to_contain_text(unavailable)
+        expect(page.locator('.help-download-grid a.button[href="/app"]')).to_be_visible()
+    return card, download
+
 
 def main():
-    OUT.mkdir(parents=True,exist_ok=True)
-    results=[]
-    with fixture() as (origin,backend,*_):
-        clock=[int(backend.clock())]
-        backend.clock=lambda:clock[0]
-        def next_case():clock[0]+=61
-        with sync_playwright() as playwright:
-            browser=playwright.chromium.launch(**({'executable_path':os.environ['ULADIM_CHROMIUM']} if os.environ.get('ULADIM_CHROMIUM') else {}),headless=True,args=['--no-sandbox'])
-            context=browser.new_context(viewport={'width':390,'height':844})
-            page=context.new_page();errors=[];external=[];page.on('pageerror',lambda error:errors.append(str(error)))
-            page.on('request',lambda request:external.append(request.url) if not request.url.startswith(origin+'/') else None)
-            # Capture fetch arguments and every observed rendered tuple. A valid
-            # response may only replace the old tuple with the complete new one.
-            page.add_init_script('''window.releaseFetches=[];window.releaseSnapshots=[];
-              const originalFetch=window.fetch;window.fetch=function(url,options){if(url==='/download/release.json')window.releaseFetches.push({url,method:options.method,credentials:options.credentials,cache:options.cache,redirect:options.redirect});return originalFetch.apply(this,arguments);};
-              new MutationObserver(()=>{const card=document.querySelector('.help-android-release');if(card)window.releaseSnapshots.push({build:Number(card.dataset.versionCode),bytes:Number(card.dataset.apkBytes),sha:card.querySelector('.help-digest').textContent,url:card.querySelector('[data-release-download]').href});}).observe(document,{childList:true,subtree:true});''')
-            state={'body':json.dumps(NEXT),'status':200,'content_type':'application/json'}
-            def reply(route):
-                if state.get('abort'):route.abort('failed')
-                else:route.fulfill(status=state['status'],content_type=state['content_type'],body=state['body'],headers=state.get('headers',{}))
-            page.route('**/download/release.json',reply)
-            page.goto(origin+'/download')
-            expect(page.locator('.help-android-release')).to_have_attribute('data-version-code','400001')
-            value=snapshot(page)
-            assert value['source']==SOURCE and value['bytes']==NEXT['bytes'] and value['sha']==NEXT['apk_sha256'] and value['digest']==NEXT['apk_sha256'] and value['cert']==CERT,value
-            assert value['url']==NEXT['apk_url'] and value['release'].endswith('/uladim-native-'+SOURCE[:12]) and '0.4.0-test' in value['meta'] and '81,2 МБ' in value['meta'],value
-            for item in page.evaluate('window.releaseSnapshots'):
-                assert (item['build'],item['bytes'],item['sha']) in [(312001,77458893,FALLBACK_SHA),(400001,NEXT['bytes'],NEXT['apk_sha256'])],item
-            assert page.evaluate('window.releaseFetches')==[{'url':'/download/release.json','method':'GET','credentials':'omit','cache':'no-store','redirect':'error'}]
-            page.screenshot(path=str(OUT/'download-next-phone.png'),full_page=True)
-            results.append({'valid':'all immutable fields replaced together','fetch':'same-origin GET, omit credentials, no-store, redirect error'})
-            # First-party delivery must prove the exact accepted manifest tuple;
-            # a cache entry for another binary must never replace the link.
-            native_headers={'Content-Length':str(NEXT['bytes']),
-                'Content-Type':'application/vnd.android.package-archive',
-                'ETag':'"sha256-'+NEXT['apk_sha256']+'"',
-                'X-ULADIM-Source':SOURCE,'X-ULADIM-Version-Code':str(NEXT['version_code']),
-                'X-ULADIM-APK-SHA256':NEXT['apk_sha256'],
-                'X-ULADIM-Certificate-SHA256':CERT}
-            page.route('**/download/android/**/ULADIM.apk',lambda route:route.fulfill(status=200,headers=native_headers,body=''))
-            page.goto(origin+'/download')
-            expect(page.locator('[data-release-download]')).to_have_attribute('data-delivery','same-origin')
-            value=snapshot(page)
-            assert value['url']==origin+'/download/android/'+SOURCE+'/ULADIM.apk',value
-            assert page.locator('[data-release-download]').get_attribute('download')
-            results.append({'same_origin':'exact HEAD source/version/bytes/SHA/cert accepted without redirect'})
-            native_headers['X-ULADIM-APK-SHA256']='c'*64
-            page.goto(origin+'/download')
-            expect(page.locator('.help-android-release')).to_have_attribute('data-version-code','400001')
-            assert snapshot(page)['url']==NEXT['apk_url']
-            results.append({'wrong_cache_digest':'verified external release remains available; mismatched cache rejected'})
-            next_case()
-            managed_path='/download/android/sha256/'+NEXT['apk_sha256']+'/ULADIM.apk'
-            managed={key:value for key,value in NEXT.items() if key!='source'}
-            managed.update(origin='control',apk_url=managed_path)
-            state['body']=json.dumps(managed)
-            native_headers.pop('X-ULADIM-Source')
-            native_headers.update({'X-ULADIM-Origin':'control','X-ULADIM-APK-SHA256':NEXT['apk_sha256'],
-                                   'Content-Disposition':'attachment; filename="ULADIM-400001.apk"'})
-            page.goto(origin+'/download')
-            expect(page.locator('[data-release-download]')).to_have_attribute('data-delivery','same-origin')
-            assert snapshot(page)['url']==origin+managed_path
-            native_headers['X-ULADIM-Origin']='wrong'
-            next_case()
-            page.goto(origin+'/download');page.wait_for_selector('.help-android-release')
-            page.wait_for_load_state('networkidle')
-            assert_fallback(page)
-            results.append({'control_manifest':'managed digest URL requires every bound HEAD field'})
-            page.unroute('**/download/android/**/ULADIM.apk')
-            # Missing cosmetic versionName never reuses the old version or size.
-            for name in (None,''):
-                state['body']=json.dumps({**NEXT,'version_name':name})
-                page.goto(origin+'/download');expect(page.locator('.help-android-release')).to_have_attribute('data-version-code','400001')
-                value=snapshot(page);assert value['meta'].startswith('Android · сборка 400001') and '0.3.1' not in value['meta'] and value['bytes']==NEXT['bytes'],value
-            results.append({'missing_name':'explicit Android/build display, verified new bytes and links'})
-            state['body']=json.dumps({**NEXT,'version_name':'<img src=x onerror=window.injected=true>'})
-            page.goto(origin+'/download');expect(page.locator('.help-android-release')).to_have_attribute('data-version-code','400001')
-            assert '<img src=x' in snapshot(page)['meta'] and page.locator('.help-android-release img').count()==0 and page.evaluate('typeof window.injected')=='undefined'
-            results.append({'text_safety':'manifest version renders only as plain text'})
-            invalid=[
-                ('external_url',{'apk_url':'https://example.test/ULADIM.apk'}),
-                ('github_other_repo',{'apk_url':NEXT['apk_url'].replace('/lifeos/','/other/')}),
-                ('github_query',{'apk_url':NEXT['apk_url']+'?download=1'}),
-                ('github_source_mismatch',{'source':'c'*40}),
-                ('source_not_full',{'source':SOURCE[:12]}),
-                ('wrong_certificate',{'certificate_sha256':'0'*64}),
-                ('malformed_digest',{'apk_sha256':'not-a-digest'}),
-                ('old_version',{'version_code':312000}),
-                ('fractional_bytes',{'bytes':123.5}),
-                ('zero_bytes',{'bytes':0}),
-                ('invalid_name_type',{'version_name':12}),
-                ('unexpected_key',{'extra':'ignored?'}),
-            ]
-            for label,change in invalid:
-                next_case()
-                state['body']=json.dumps({**NEXT,**change})
-                page.goto(origin+'/download');page.wait_for_selector('.help-android-release')
-                page.wait_for_function('()=>window.releaseFetches.length===1');page.wait_for_timeout(40)
-                assert_fallback(page);results.append({'invalid':label,'fallback':312001})
-            for label,change in [('service_503',{'status':503}),('malformed_json',{'body':'{'}),('wrong_content_type',{'content_type':'text/html'}),('offline',{'abort':True}),('redirect',{'status':302,'headers':{'Location':'https://example.test/release.json'}})]:
-                next_case()
-                state.update(body=json.dumps(NEXT),status=200,content_type='application/json',abort=False,headers={});state.update(change)
-                page.goto(origin+'/download');page.wait_for_selector('.help-android-release');page.wait_for_timeout(40);assert_fallback(page);results.append({'unavailable':label,'fallback':312001})
-            # A delayed response may not overwrite a new public route.
-            next_case()
-            page.unroute('**/download/release.json');pending=[]
-            page.route('**/download/release.json',lambda route:pending.append(route))
-            page.goto(origin+'/download');page.wait_for_function('()=>window.releaseFetches.length===1')
-            page.evaluate("history.pushState({},'', '/faq'); publicPage({});")
-            expect(page.locator('.help-question')).to_have_count(22)
-            pending.pop().fulfill(status=200,content_type='application/json',body=json.dumps(NEXT))
-            page.wait_for_timeout(60);assert page.locator('.help-android-release').count()==0
-            expect(page.locator('h1')).to_have_text('Найдём ответ');results.append({'late_response':'cannot overwrite navigated FAQ'})
-            # The time limit aborts a stalled manifest while the fallback remains
-            # usable throughout; no metadata is applied after the deadline.
-            page.goto(origin+'/download');page.wait_for_function('()=>window.releaseFetches.length===1')
-            page.wait_for_timeout(8300);assert_fallback(page)
-            for route in pending:
-                try:route.abort()
-                except Error:pass
-            pending.clear();page.unroute('**/download/release.json');results.append({'timeout_ms':8000,'fallback':312001})
-            page.route('**/account/api/config',lambda route:route.fulfill(status=503,body='unavailable'))
-            page.goto(origin+'/privacy');expect(page.locator('.help-document')).to_be_visible();assert page.evaluate('window.releaseFetches.length')==0
-            assert not errors,errors;assert not external,external;results.append({'external_requests':external});results.append({'config_outage':'public privacy loads; no manifest request outside download','page_errors':errors})
-            browser.close()
-    (OUT/'browser-results.json').write_text(json.dumps(results,ensure_ascii=False,indent=2))
-    print(json.dumps(results,ensure_ascii=False))
+    parser = argparse.ArgumentParser()
+    parser.add_argument('--engine', choices=('chromium', 'webkit'), default='chromium')
+    args = parser.parse_args()
+    OUT.mkdir(parents=True, exist_ok=True)
+    checks, downloads, state = [], [], {}
+    with fixture(wrap_application=lambda app: serve_fixture_download(app, downloads, state)) as (origin, backend, *_), sync_playwright() as playwright:
+        now = int(backend.clock())
+        backend.clock = lambda: now
+        options = {}
+        if args.engine == 'chromium':
+            options['args'] = ['--no-sandbox']
+            if os.environ.get('ULADIM_CHROMIUM'):
+                options['executable_path'] = os.environ['ULADIM_CHROMIUM']
+        browser = getattr(playwright, args.engine).launch(**options)
+        context = browser.new_context(viewport={'width': 390, 'height': 844})
+        page = context.new_page()
+        errors, unexpected_requests, apk_requests = [], [], []
+        phase = 'baseline'
+        page.on('pageerror', lambda error: errors.append((phase, str(error))))
+        page.on('request', lambda request: unexpected_requests.append(request.url)
+                if not request.url.startswith(origin + '/') or request.url.endswith('/download/redirect-probe') else None)
 
-if __name__=='__main__':main()
+        def visit(language='ru'):
+            nonlocal now
+            now += 61
+            page.goto(origin + '/download?lang=' + language)
+
+        visit()
+        assert_card(page, 'unavailable')
+        page.screenshot(path=OUT / 'download-unavailable-390.png', animations='disabled')
+        checks.append('actual WSGI with absent APK returns unavailable')
+        page.set_viewport_size({'width': 320, 'height': 820})
+        for language, unavailable in [('en','The Android APK is currently unavailable'),
+                                      ('uz-Latn','Android APK hozir mavjud emas'),
+                                      ('uz-Cyrl','Android APK ҳозир мавжуд эмас')]:
+            visit(language)
+            assert_card(page, 'unavailable', unavailable)
+            assert page.evaluate('document.documentElement.scrollWidth <= innerWidth')
+        page.set_viewport_size({'width': 390, 'height': 844})
+        checks.append('localized unavailable state and browser link in RU, EN and both Uzbek scripts')
+
+        state.update(manifest=LEGACY, headers=response_headers(LEGACY))
+
+        def manifest_reply(route):
+            if state.get('redirect'):
+                route.continue_()
+                return
+            if state.get('offline'):
+                route.abort('failed')
+                return
+            route.fulfill(status=state.get('status', 200), headers=state.get('response_headers', {}),
+                          content_type=state.get('content_type', 'application/json'),
+                          body=state.get('body', json.dumps(state['manifest'])))
+
+        def apk_reply(route):
+            request = route.request
+            if request.method == 'HEAD':
+                apk_requests.append(request.url)
+                route.fulfill(status=state.get('apk_status', 200), headers=state['headers'], body=b'')
+            else:
+                route.continue_()
+
+        # A regular download uses the real signed test APK as bytes. Only the
+        # transport tuple simulating the production server uses the production pin.
+        page.route('**/download/release.json', manifest_reply)
+        page.route('**/download/android/**/ULADIM.apk', apk_reply)
+        page.add_init_script('''window.releaseFetches=[];window.releaseSnapshots=[];
+          const originalFetch=window.fetch;
+          window.fetch=function(url,options){
+            if(url.startsWith('/download/'))window.releaseFetches.push([url,options.method,options.credentials,options.cache,options.redirect]);
+            return originalFetch.apply(this,arguments);
+          };
+          new MutationObserver(()=>{
+            const card=document.querySelector('#android');
+            if(card)window.releaseSnapshots.push([card.dataset.releaseState,card.dataset.versionCode || null,
+                card.dataset.apkSha256 || null,card.querySelector('[data-release-download]')?.pathname || null]);
+          }).observe(document,{childList:true,subtree:true});''')
+        for manifest, path in ((LEGACY, LEGACY_PATH), (MANAGED, MANAGED_PATH)):
+            state.update(manifest=manifest, headers=response_headers(manifest))
+            apk_requests.clear()
+            downloads.clear()
+            visit()
+            card, download = assert_card(page, 'available')
+            expect(download).to_have_text('Скачать APK для Android')
+            expect(download).to_have_attribute('href', path)
+            expect(card).to_have_attribute('data-version-code', '400002')
+            expect(card).to_have_attribute('data-apk-sha256', DIGEST)
+            expect(card).to_have_attribute('data-apk-bytes', str(len(APK)))
+            expect(card).to_have_attribute('data-certificate-sha256', CERT)
+            expect(card.locator('.help-download-meta')).to_contain_text('1.2.3')
+            assert page.evaluate('window.releaseFetches') == [
+                ['/download/release.json','GET','omit','no-store','error'], [path,'HEAD','omit','no-store','error']]
+            for observed in page.evaluate('window.releaseSnapshots'):
+                assert observed in [['checking',None,None,None], ['available','400002',DIGEST,path]], observed
+            download.focus()
+            with page.expect_download() as downloaded:
+                page.keyboard.press('Enter')
+            file = downloaded.value
+            assert file.suggested_filename == 'ULADIM-400002.apk'
+            assert Path(file.path()).read_bytes() == APK
+            assert apk_requests == [origin + path] and downloads == [path], (apk_requests, downloads)
+            checks.append('signed fixture download via ' + ('managed' if 'origin' in manifest else 'legacy') + ' route')
+        page.screenshot(path=OUT / 'download-available-390.png', animations='disabled')
+
+        for name in (None, '', '<img src=x onerror=window.injected=true>'):
+            state.update(manifest={**MANAGED, 'version_name': name})
+            visit()
+            card, _ = assert_card(page, 'available')
+            if name:
+                expect(card.locator('.help-download-meta')).to_contain_text(name)
+            else:
+                expect(card.locator('.help-download-meta')).to_contain_text('Android · 400002')
+            expect(card.locator('img')).to_have_count(0)
+        checks.append('optional version name renders as plain text')
+
+        invalid = [
+            {'apk_url':'https://example.test/ULADIM.apk'}, {'apk_url':LEGACY['apk_url'].replace('/lifeos/', '/other/')},
+            {'apk_url':LEGACY['apk_url'] + '?download=1'}, {'source':'c'*40}, {'source':SOURCE[:12]},
+            {'certificate_sha256':'0'*64}, {'apk_sha256':'not-a-digest'}, {'version_code':312000},
+            {'bytes':123.5}, {'bytes':0}, {'version_name':12}, {'extra':'unknown'},
+        ]
+        for change in invalid:
+            state.update(manifest={**LEGACY, **change})
+            visit()
+            assert_card(page, 'unavailable')
+            assert page.evaluate('window.releaseFetches.length') == 1, change
+        checks.append(f'{len(invalid)} invalid manifests have no download')
+
+        for manifest, key, wrong in ((LEGACY,'X-ULADIM-APK-SHA256','c'*64), (LEGACY,'Content-Length','1'),
+                                     (MANAGED,'X-ULADIM-Origin','wrong'), (MANAGED,'Content-Disposition','wrong'),
+                                     (MANAGED,'X-ULADIM-Certificate-SHA256','c'*64)):
+            state.update(manifest=manifest, headers={**response_headers(manifest), key:wrong})
+            visit()
+            assert_card(page, 'unavailable')
+        state.update(headers=response_headers(MANAGED), apk_status=404)
+        visit()
+        assert_card(page, 'unavailable')
+        checks.append('wrong file tuple or missing current file has no fallback')
+
+        for failure in ({'status':503}, {'body':'{'}, {'content_type':'text/html'}, {'offline':True},
+                        {'redirect':True}):
+            state.clear()
+            state.update(manifest=LEGACY, **failure)
+            phase = next(iter(failure))
+            visit()
+            assert_card(page, 'unavailable')
+        phase = 'late response or timeout'
+        checks.append('unavailable, malformed, offline and redirected manifests have no fallback')
+
+        pending = []
+        state.clear()
+        state.update(manifest=LEGACY, headers=response_headers(LEGACY))
+        page.unroute('**/download/release.json')
+        page.route('**/download/release.json', lambda route: pending.append(route))
+        visit()
+        assert_card(page, 'checking')
+        page.wait_for_function('()=>window.releaseFetches.length===1')
+        page.evaluate("history.pushState({},'', '/faq'); publicPage({});")
+        expect(page.get_by_role('heading', level=1)).to_have_text('Найдём ответ')
+        pending.pop().fulfill(json=LEGACY)
+        expect(page.locator('#android')).to_have_count(0)
+        checks.append('late release cannot overwrite FAQ')
+        visit()
+        assert_card(page, 'checking')
+        assert_card(page, 'unavailable')
+        try:
+            pending.pop().abort()
+        except Error:
+            pass  # The browser may already have canceled the route on timeout.
+        checks.append('8-second timeout ends checking without download')
+        # WebKit can report the browser's expected redirect rejection as a
+        # page error. The rejected fetch must never reach the redirect target.
+        redirect_diagnostics = [error for error in errors if args.engine == 'webkit' and error[0] == 'redirect'
+                                and error[1].endswith('/download/release.json due to access control checks.')]
+        unexpected_errors = [error for error in errors if error not in redirect_diagnostics]
+        assert not unexpected_errors and not unexpected_requests, (unexpected_errors, unexpected_requests)
+        if redirect_diagnostics:
+            checks.append('WebKit reported the expected access-control rejection for redirect:error')
+        browser.close()
+    print(json.dumps({'engine':args.engine,'checks':checks,'fixture_sha256':DIGEST},ensure_ascii=False))
+
+
+if __name__ == '__main__':
+    main()

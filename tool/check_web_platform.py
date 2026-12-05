@@ -18,7 +18,7 @@ from tool.web_test_tls import enable_test_tls
 OUT=Path('web_evidence/platform')
 PASSWORD='synthetic-web-platform-password'
 @contextmanager
-def fixture(https=False):
+def fixture(https=False, *, wrap_application=None):
     with tempfile.TemporaryDirectory() as folder:
         mail={}
         dsn=os.environ.get('ULADIM_WEB_TEST_DATABASE_URL','')
@@ -57,7 +57,8 @@ def fixture(https=False):
         server=make_server('127.0.0.1',0,lambda e,s:[],handler_class=Quiet)
         if https: enable_test_tls(server,folder)
         origin=('https' if https else 'http')+'://localhost:'+str(server.server_port)
-        server.set_app(Application(backend,replace(settings,site_origin=origin,control_origin='http://control.localhost:'+str(server.server_port),require_https=False)))
+        app=Application(backend,replace(settings,site_origin=origin,control_origin='http://control.localhost:'+str(server.server_port),require_https=False))
+        server.set_app(wrap_application(app) if wrap_application else app)
         thread=threading.Thread(target=server.serve_forever,daemon=True);thread.start()
         try:yield origin,backend,actor,wid
         finally:

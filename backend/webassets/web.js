@@ -280,7 +280,7 @@ function currentEditorialRequest(request){
 }
 async function refreshPublicEditorial(request){
  try{
-  const content=await publicEditor().load(request.page,request.locale,request.controller.signal);
+  const content=await publicEditor().load(request.page,request.locale,request.controller.signal,{publishedOnly:request.page==='/docs'});
   if(!content||!currentEditorialRequest(request))return;
   await publicRender;
   if(!currentEditorialRequest(request))return;
@@ -339,20 +339,7 @@ async function renderPublicPage(config={}) {
  if(['/privacy','/terms'].includes(path)){publicExperience.legal(path);return;}
  if(path==='/early-access'){await earlyAccess();return;}
  if(path==='/docs') {
-  heading(pageCopy("title",globalThis.UladimI18n.text("literal_70918141d80e",{},"Порядок в ваших делах")),pageCopy("lead",globalThis.UladimI18n.text("literal_646a7b3c6654",{},"Записывайте задачи и идеи, планируйте события и ведите финансы в одном аккаунте. Для общих дел можно создать семейное пространство.")));
-  const links=el('nav',undefined,'guide-navigation');links.setAttribute('aria-label',globalThis.UladimI18n.text("literal_140ed324f282",{},"Разделы руководства"));
-  editorialRegion(links,'resources',[
-  sourceBlock("first-record",{label:globalThis.UladimI18n.text("literal_b5b75c376dc8",{},"Начало работы"),href:"#first-record"}),
-  sourceBlock("installation",{label:globalThis.UladimI18n.text("literal_a95642d636d1",{},"Установка"),href:"#installation"}),
-  sourceBlock("import",{label:globalThis.UladimI18n.text("literal_c39c1b4d5d52",{},"Импорт данных"),href:"#import"}),
-  sourceBlock("faq",{label:globalThis.UladimI18n.text("literal_a3ca1c94161e",{},"Вопросы и ответы"),href:"/faq"})
- ],editorialLink);
-  const first=panel(pageCopy("first-record.title",globalThis.UladimI18n.text("literal_6da878c95d8d",{},"Начните с одной записи")),pageCopy("first-record.body",globalThis.UladimI18n.text("literal_bd5072b2079b",{},"Добавьте задачу, заметку или финансовый счёт в личном пространстве. Если хотите планировать вместе с близкими, создайте семейное пространство и пригласите их.")));
-  first.id='first-record';
-  add(app,startLink(config),links,first);
-  app.append(homeScenarios());
-  installGuide(app);
-  importGuide(app);
+  await renderPublicGuide();
   return;
  }
  if(path==='/faq'){publicExperience.faq();return;}
@@ -377,9 +364,9 @@ async function renderPublicPage(config={}) {
  try{authPacks=await (await fetch('/assets/locales.json',{cache:'no-store'})).json();}catch{}
  if(!authPacks[authLanguage])authLanguage='ru';
  await globalThis.UladimI18n.load(authPacks);globalThis.UladimI18n.setLanguage(authLanguage);window.UladimReferrals?.configureCopies(authPacks);globalLanguagePicker();
- if(!staff&&['/privacy','/terms','/faq','/support','/delete-account','/download'].includes(location.pathname)){
+ if(!staff&&['/privacy','/terms','/faq','/support','/delete-account','/download','/docs'].includes(location.pathname)){
   await publicPage({});document.body.classList.remove('surface-loading');
-  fetch('/account/api/config',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(config=>{if(config?.public_legal)publicPage(config);}).catch(()=>{});
+  if(location.pathname!=='/docs')fetch('/account/api/config',{credentials:'same-origin',cache:'no-store'}).then(r=>r.ok?r.json():null).then(config=>{if(config?.public_legal)publicPage(config);}).catch(()=>{});
   return;
  }
  if(!staff&&location.pathname==='/'&&isInstalledLaunch()){location.replace('/app');return;}
@@ -1024,7 +1011,7 @@ async function landing(config) {
  app.append(overview,homeScenarios());
  const learn=el('nav',undefined,'welcome-resources');learn.setAttribute('aria-label',globalThis.UladimI18n.text("literal_6ed487146e23",{},"Узнать больше"));
  editorialRegion(learn,'resources',[
-  sourceBlock("docs",{label:globalThis.UladimI18n.text("literal_04afc09e60bd",{},"Возможности"),href:"/docs"}),
+  sourceBlock("docs",{label:globalThis.UladimI18n.text("literal_53965ae5bf64",{},"Руководство"),href:"/docs"}),
   sourceBlock("download",{label:globalThis.UladimI18n.text("literal_5db38a3be3e8",{},"Как установить"),href:"/download"}),
   sourceBlock("plans",{label:globalThis.UladimI18n.text("literal_b2fbb44bb3e3",{},"Тарифы"),href:"/plans"}),
   sourceBlock("faq",{label:globalThis.UladimI18n.text("literal_a3ca1c94161e",{},"Вопросы и ответы"),href:"/faq"}),
@@ -1203,6 +1190,62 @@ window.addEventListener('pageshow',event=>{if(!event.persisted)return;app.replac
 // Public legal documents and help share the factual configuration below.
 function legalPage(path){publicExperience.legal(path);}
 
+async function renderPublicGuide(){
+ const epoch=viewEpoch;
+ const {guideCopy,guideTopics}=await import('/assets/public-guide.js');
+ if(epoch!==viewEpoch||location.pathname!=='/docs')return;
+ const language=Object.hasOwn(guideCopy,authLanguage)?authLanguage:'en';
+ const copy=guideCopy[language],previous=app.querySelector('.public-guide');
+ const focusId=previous?.contains(document.activeElement)?document.activeElement.id:null;
+ const scroll=window.scrollY;
+ const title=pageCopy('title',copy.title);
+ heading(title,pageCopy('lead',copy.lead));
+ document.title=title+' · ULADIM';
+ app.querySelector('h1').lang=language;
+ app.querySelector('h1 + p').lang=language;
+
+ const guide=el('article',undefined,'public-guide');guide.lang=language;
+ const contents=el('h2',copy.contents);contents.id='guide-contents';
+ const toc=el('nav',undefined,'guide-navigation');toc.setAttribute('aria-labelledby',contents.id);
+ const faqLabel=globalThis.UladimI18n.text('literal_a3ca1c94161e',{},'Вопросы и ответы');
+ add(guide,contents,toc);
+ for(const [id,destination] of guideTopics){
+  const [label,...steps]=copy.topics[id];
+  const jump=el('a',label);jump.href='#'+id;jump.id='guide-link-'+id;toc.append(jump);
+  let section;
+  if(id==='import')section=importGuide(guide);
+  else if(id==='installation')section=installGuide(guide);
+  else if(id==='first-record'){
+   section=panel(pageCopy('first-record.title',globalThis.UladimI18n.text('literal_6da878c95d8d',{},'Начните с одной записи')),
+    pageCopy('first-record.body',globalThis.UladimI18n.text('literal_bd5072b2079b',{},'Добавьте задачу, заметку или финансовый счёт в личном пространстве.')));
+   guide.append(section);
+  }else{
+   section=add(el('section'),el('h2',label));guide.append(section);
+  }
+  section.id=id;section.tabIndex=-1;section.classList.add('public-guide-topic');
+  section.querySelector('h2').id='guide-heading-'+id;
+  section.setAttribute('aria-labelledby','guide-heading-'+id);
+  if(steps.length){
+   const list=el('ol',undefined,'public-guide-steps');
+   for(const step of steps)list.append(el('li',step));
+   section.querySelector('h2').after(list);
+  }
+  if(destination)section.append(link(id==='account'?copy.signIn:id==='installation'?copy.download:copy.open,destination,true));
+  jump.addEventListener('click',()=>section.focus({preventScroll:true}));
+ }
+ const resources=el('nav',undefined,'guide-resources');
+ resources.setAttribute('aria-label',globalThis.UladimI18n.text('literal_e49558f3eb38',{},'По теме'));
+ editorialRegion(resources,'resources',[sourceBlock('faq',{label:faqLabel,href:'/faq'})],editorialLink);
+ guide.append(resources);app.append(guide);
+ if(previous){
+  if(focusId)document.getElementById(focusId)?.focus({preventScroll:true});
+  window.scrollTo(0,scroll);
+ }else if(location.hash){
+  const section=document.getElementById(location.hash.slice(1));
+  if(guide.contains(section))section.scrollIntoView();
+ }
+}
+
 function importGuide(host){
  const guide=el('section',undefined,'import-guide');
  guide.id='import';
@@ -1222,7 +1265,7 @@ function importGuide(host){
  ],({fields})=>panel(fields.title,fields.body));
  guide.append(link(globalThis.UladimI18n.text("literal_17cc8a5ee310",{},"Открыть ULADIM"),'/app'),link(globalThis.UladimI18n.text("literal_654eda15d607",{},"Вопросы об импорте"),'/faq#import',true));
  host.append(guide);
- if(location.hash==='#import')requestAnimationFrame(()=>guide.scrollIntoView());
+ return guide;
 }
 
 function importFaq(host){
@@ -1259,11 +1302,12 @@ function focusLoginStory(create,lang){
  return aside;
 }
 
-const PUBLIC_RELEASE_FACTS=Object.freeze({
- android:{source:'84b0bdf2c6d54132691d22323553496f6b3b1d43',certificateSha256:'5fa37e4abf1ec90d5787bd0d7dc4cf0b3f49022172f9d25e91f4d8a76702a96e',version:'0.3.1',build:312001,minAndroid:'Android 7.0',bytes:77458893,
-  url:'https://github.com/pro100umarchikgamer-lgtm/lifeos/releases/download/uladim-native-84b0bdf2c6d5/ULADIM.apk',
-  sha256:'66d123cef79f85b7b2665bdcad0e6309db4a694e9a5076ed871450154c762872',
-  release:'https://github.com/pro100umarchikgamer-lgtm/lifeos/releases/tag/uladim-native-84b0bdf2c6d5'}
+const ANDROID_RELEASE_CERTIFICATE='5fa37e4abf1ec90d5787bd0d7dc4cf0b3f49022172f9d25e91f4d8a76702a96e';
+const ANDROID_RELEASE_STATUS=globalThis.UladimI18n.copy('public_android_release_status',{
+ ru:{checking:'Проверяем доступность APK…',unavailable:'APK для Android сейчас недоступен. Вы можете открыть ULADIM в браузере.'},
+ en:{checking:'Checking Android download availability…',unavailable:'The Android APK is currently unavailable. You can use ULADIM in your browser.'},
+ 'uz-Latn':{checking:'Android APK mavjudligini tekshiryapmiz…',unavailable:'Android APK hozir mavjud emas. ULADIMni brauzerda ochishingiz mumkin.'},
+ 'uz-Cyrl':{checking:'Android APK мавжудлигини текширяпмиз…',unavailable:'Android APK ҳозир мавжуд эмас. ULADIMни браузерда очишингиз мумкин.'}
 });
 const publicExperience=(()=>{
  const factOverrides=Object.create(null);
@@ -1449,8 +1493,7 @@ const publicExperience=(()=>{
   sourceBlock("support",{label:globalThis.UladimI18n.text("literal_f0012086d52e",{},"Поддержка"),href:"/support"})
  ]);openHash();
  }
- // The optional edge manifest is published only after the signed APK is
- // verified. Validate the whole immutable tuple before replacing any content.
+ // Publish a link only when the current manifest and the served file agree.
  let downloadVerification=null;
  function validatedAndroidRelease(value){
   const managed=value?.origin==='control';
@@ -1461,42 +1504,43 @@ const publicExperience=(()=>{
   if(!Number.isSafeInteger(value.bytes)||value.bytes<1||value.bytes>(managed?512*1024*1024:2147483647))return null;
   const name=value.version_name;
   if(name!==null&&(typeof name!=='string'||name.length>80||/[\u0000-\u001f\u007f]/.test(name)||name.trim()!==name))return null;
-  if(typeof value.apk_sha256!=='string'||!/^[a-f0-9]{64}$/.test(value.apk_sha256)||value.certificate_sha256!==PUBLIC_RELEASE_FACTS.android.certificateSha256)return null;
+  if(typeof value.apk_sha256!=='string'||!/^[a-f0-9]{64}$/.test(value.apk_sha256)||value.certificate_sha256!==ANDROID_RELEASE_CERTIFICATE)return null;
   const metadata={certificateSha256:value.certificate_sha256,version:name||null,build:value.version_code,bytes:value.bytes,sha256:value.apk_sha256};
   if(managed){
    const url='/download/android/sha256/'+value.apk_sha256+'/ULADIM.apk';
-   return value.apk_url===url?Object.freeze({...metadata,origin:'control',url,release:'/faq#installation'}):null;
+   return value.apk_url===url?Object.freeze({...metadata,origin:'control',url}):null;
   }
-  const release='https://github.com/pro100umarchikgamer-lgtm/lifeos/releases/tag/uladim-native-'+value.source.slice(0,12);
   const url='https://github.com/pro100umarchikgamer-lgtm/lifeos/releases/download/uladim-native-'+value.source.slice(0,12)+'/ULADIM.apk';
-  return value.apk_url===url?Object.freeze({...metadata,source:value.source,url,release,minAndroid:PUBLIC_RELEASE_FACTS.android.minAndroid}):null;
+  return value.apk_url===url?Object.freeze({...metadata,source:value.source,url:'/download/android/'+value.source+'/ULADIM.apk'}):null;
  }
  async function sameOriginAndroidRelease(android,signal){
   const managed=android.origin==='control';
-  const fallback=managed?null:android;
-  const url=managed?android.url:'/download/android/'+android.source+'/ULADIM.apk';
   try{
-   const response=await fetch(url,{method:'HEAD',credentials:'omit',cache:'no-store',redirect:'error',signal});
+   const response=await fetch(android.url,{method:'HEAD',credentials:'omit',cache:'no-store',redirect:'error',signal});
    const h=response.headers;
-   if(response.status!==200||(h.get('Content-Type')||'').split(';')[0].trim().toLowerCase()!=='application/vnd.android.package-archive'||h.get('Content-Length')!==String(android.bytes)||h.get('ETag')!=='"sha256-'+android.sha256+'"'||h.get('X-ULADIM-Version-Code')!==String(android.build)||h.get('X-ULADIM-APK-SHA256')!==android.sha256||h.get('X-ULADIM-Certificate-SHA256')!==android.certificateSha256)return fallback;
+   if(response.status!==200||(h.get('Content-Type')||'').split(';')[0].trim().toLowerCase()!=='application/vnd.android.package-archive'||h.get('Content-Length')!==String(android.bytes)||h.get('ETag')!=='"sha256-'+android.sha256+'"'||h.get('X-ULADIM-Version-Code')!==String(android.build)||h.get('X-ULADIM-APK-SHA256')!==android.sha256||h.get('X-ULADIM-Certificate-SHA256')!==android.certificateSha256)return null;
    if(managed){
     if(h.get('X-ULADIM-Origin')!=='control'||h.has('X-ULADIM-Source')||h.get('Content-Disposition')!==`attachment; filename="ULADIM-${android.build}.apk"`)return null;
-   }else if(h.get('X-ULADIM-Source')!==android.source)return fallback;
-   return Object.freeze({...android,url,sameOrigin:true});
-  }catch{return fallback;}
+   }else if(h.get('X-ULADIM-Source')!==android.source)return null;
+   return android;
+  }catch{return null;}
  }
- function androidReleaseCard(android){
-  const card=block(globalThis.UladimI18n.text("literal_f3233bf59e09",{},"Приложение для Android"),globalThis.UladimI18n.text("literal_4412e7cf1974",{},"Доступная сборка для прямой установки. Скачивайте APK только по официальной ссылке ниже."));card.id='android';card.classList.add('help-android-release');
+ function androidReleaseCard(android,state){
+  const card=block(globalThis.UladimI18n.text('literal_f3233bf59e09',{},'Приложение для Android'));
+  card.id='android';card.classList.add('help-android-release');card.dataset.releaseState=state;
+  if(!android){
+   card.append(node('p',ANDROID_RELEASE_STATUS[authLanguage][state]));
+   return card;
+  }
   if(android.source)card.dataset.source=android.source;
   if(android.origin)card.dataset.origin=android.origin;
   card.dataset.versionCode=String(android.build);card.dataset.apkBytes=String(android.bytes);card.dataset.apkSha256=android.sha256;card.dataset.certificateSha256=android.certificateSha256;
   const title=android.version?globalThis.UladimI18n.text("literal_83c21cec4c45",{},"Версия ")+android.version:'Android';
-  const download=link(globalThis.UladimI18n.text("literal_df5db67a6789",{},"Скачать APK для Android"),android.url);download.dataset.releaseDownload='';if(android.sameOrigin){download.download='ULADIM.apk';download.dataset.delivery='same-origin';}
-  const notes=inline(android.sameOrigin?globalThis.UladimI18n.text("literal_60c68404b7b0",{},"Как установить приложение?"):globalThis.UladimI18n.text("literal_0436a8c80cfb",{},"Сведения об этой сборке"),android.sameOrigin?'/faq':android.release);notes.dataset.releaseNotes='';
-  const size=(android.bytes/1000000).toLocaleString(authLanguage,{maximumFractionDigits:1});
-  const meta=android.origin==='control'?`${title} · ${android.build} · ${new Intl.NumberFormat(authLanguage,{style:'unit',unit:'megabyte',maximumFractionDigits:1}).format(android.bytes/1000000)}`:globalThis.UladimI18n.text("template_1639ae3b8823",{"arg0":title,"arg1":android.build,"arg2":size,"arg3":android.minAndroid},"{arg0} · сборка {arg1} · {arg2} МБ · {arg3} и новее");
-  card.append(node('p',meta,'help-download-meta'),download,notes);
-  const hash=node('details',undefined,'help-question');hash.append(node('summary',globalThis.UladimI18n.text("literal_89bd120c1894",{},"Как проверить скачанный файл?")));const body=node('div',undefined,'help-answer');body.append(node('p',globalThis.UladimI18n.text("literal_2e92fb309bd3",{},"Для доступной сборки контрольная сумма SHA-256:")),node('code',android.sha256,'help-digest'),node('p',globalThis.UladimI18n.text("literal_66354fdb6aae",{},"Контрольная сумма помогает убедиться, что файл совпадает с опубликованным. Если значения отличаются, не устанавливайте файл и сообщите в поддержку.")));hash.append(body);card.append(hash);
+  const download=link(globalThis.UladimI18n.text('literal_df5db67a6789',{},'Скачать APK для Android'),android.url);
+  download.dataset.releaseDownload='';download.download=`ULADIM-${android.build}.apk`;
+  const [unit,divisor]=android.bytes>=1000000?['megabyte',1000000]:android.bytes>=1000?['kilobyte',1000]:['byte',1];
+  const size=new Intl.NumberFormat(authLanguage,{style:'unit',unit,maximumFractionDigits:1}).format(android.bytes/divisor);
+  card.append(node('p',`${title} · ${android.build} · ${size}`,'help-download-meta'),download);
   return card;
  }
  async function verifyAndroidRelease(controller){
@@ -1507,32 +1551,35 @@ const publicExperience=(()=>{
    const text=await response.text();if(text.length>4096)return;
    const verified=validatedAndroidRelease(JSON.parse(text));if(!verified)return;
    return await sameOriginAndroidRelease(verified,controller.signal);
-  }catch{/* Keep the complete verified fallback for unavailable or invalid metadata. */}
+  }catch{return null;}
   finally{clearTimeout(timer);}
  }
  async function refreshAndroidRelease(card){
   if(downloadVerification?.epoch!==viewEpoch){
    downloadVerification?.controller.abort();
    const controller=new AbortController();
-   const result={controller,epoch:viewEpoch,android:null};
-   result.promise=verifyAndroidRelease(controller).then(android=>{result.android=controller.signal.aborted?null:android;return result.android;});
+   const result={controller,epoch:viewEpoch,android:null,state:'checking'};
+   result.promise=verifyAndroidRelease(controller).then(android=>{
+    result.android=controller.signal.aborted?null:android;
+    result.state=result.android?'available':'unavailable';
+   });
    downloadVerification=result;
   }
   const verification=downloadVerification;
-  const android=await verification.promise;
-  if(!android||verification.controller.signal.aborted||verification.epoch!==viewEpoch||location.pathname!=='/download'||!card.isConnected||!app.contains(card))return;
-  // One subtree replacement publishes version, size, URLs and digest together.
-  card.replaceWith(androidReleaseCard(android));
+  await verification.promise;
+  if(verification.epoch!==viewEpoch||location.pathname!=='/download'||!app.contains(card))return;
+  card.replaceWith(androidReleaseCard(verification.android,verification.state));
  }
  function download(){
   const instructionsWereOpen=app.querySelector('#installation .install-affordance-guide')?.open;
+  const downloadHadFocus=app.querySelector('[data-release-download]')===document.activeElement;
   intro(pageCopy("kicker",globalThis.UladimI18n.text("literal_32f2e663143a",{},"ULADIM НА ВАШИХ УСТРОЙСТВАХ")),pageCopy("title",globalThis.UladimI18n.text("literal_ce402064b0c3",{},"Ближе к вашему дню")),pageCopy("lead",globalThis.UladimI18n.text("literal_8ef098988ba7",{},"В браузере на телефоне и компьютере. Отдельное приложение — для Android.")));
   const grid=node('div',undefined,'help-download-grid'),web=block(pageCopy("browser.title",globalThis.UladimI18n.text("literal_5a07ca917db2",{},"Открыть в браузере")),pageCopy("browser.body",globalThis.UladimI18n.text("literal_57936cce6e13",{},"На iPhone, iPad, Android, Windows, macOS и Linux. Можно пользоваться во вкладке или добавить значок на домашний экран.")));
   const installationLink=inline(globalThis.UladimI18n.text("literal_e1b2f32fe7ae",{},"Добавить на домашний экран"),'#installation');
   web.append(link(globalThis.UladimI18n.text("literal_17cc8a5ee310",{},"Открыть ULADIM"),'/app'),installationLink);
-  grid.append(web);
-  const accepted=downloadVerification?.epoch===viewEpoch?downloadVerification.android:null;
-  const card=androidReleaseCard(accepted||PUBLIC_RELEASE_FACTS.android);grid.append(card);app.append(grid);
+  const verification=downloadVerification?.epoch===viewEpoch?downloadVerification:null;
+  const card=androidReleaseCard(verification?.android,verification?.state||'checking');grid.append(card,web);app.append(grid);
+  if(downloadHadFocus)card.querySelector('[data-release-download]')?.focus({preventScroll:true});
   editorialRegion(app,'guidance',[
   sourceBlock("update",{title:globalThis.UladimI18n.text("literal_01761fcb1308",{},"Обновление без потери записей"),body:globalThis.UladimI18n.text("literal_64ad3309d540",{},"Установите новую официальную версию поверх уже установленной. Не удаляйте приложение и не очищайте его данные ради обновления. Если Android предлагает удалить прежнюю версию, остановитесь и обратитесь в поддержку."),note:globalThis.UladimI18n.text("literal_6012bd3aa9eb",{},"Перед обновлением важных локальных данных сделайте собственную резервную копию. Установка APK может потребовать временно разрешить установку из выбранного браузера или файлового приложения; после установки разрешение можно отключить.")})
  ],({fields})=>block(fields.title,fields.body,fields.note));
@@ -1544,7 +1591,7 @@ const publicExperience=(()=>{
   sourceBlock("installation",{label:globalThis.UladimI18n.text("literal_32072150adca",{},"Помощь с установкой"),href:"/faq#installation"}),
   sourceBlock("support",{label:globalThis.UladimI18n.text("literal_f0012086d52e",{},"Поддержка"),href:"/support"})
  ]);openHash();
-  if(!accepted)refreshAndroidRelease(card);
+  if(!verification||verification.state==='checking')refreshAndroidRelease(card);
  }
  return {configure,legal,faq,support,deletion,download};
 })();

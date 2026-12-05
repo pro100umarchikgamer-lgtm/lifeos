@@ -19,6 +19,7 @@ ASSETS = {
     '/app/sw.js': 'backend/webassets/app/sw.js',
     '/assets/design.css': 'backend/webassets/design.css',
     '/assets/public-pages.js': 'backend/webassets/public-pages.js',
+    '/assets/public-guide.js': 'backend/webassets/public-guide.js',
     '/assets/web.js': 'backend/webassets/web.js',
 }
 
