@@ -1,0 +1,194 @@
+{
+  "candidate": "cd6003d9b970654a25a3f8feb44860aa966c4e62",
+  "old_api": "7f4c96dddfaab4d925acf1b991496f3c056c41b0",
+  "old_worker": "2137ac13690d20ed546531733c263e3a30fe29ee",
+  "base_schema": "032",
+  "candidate_schema": "035",
+  "expected_working_dirs": {
+    "db": "/etc/uladim",
+    "api": "/opt/uladim/releases/c0a7f33",
+    "mail": "/opt/uladim/releases/c0a7f33",
+    "telegram-worker": "/opt/uladim/releases/c0a7f33"
+  },
+  "expected_db_mount": "lifeos_pgdata",
+  "runtime_working_dirs_supplied_by_work": [
+    "db",
+    "api",
+    "telegram-worker"
+  ],
+  "runtime_working_dir_mail_and_compose_hashes": "pending Work preflight",
+  "shared_lock": "/run/lock/uladim-release.lock",
+  "results": {
+    "orchestration": {
+      "status": "PASS",
+      "log_sha256": "2cc00eda5367ec7c176e1d8a3d88fb4077b1cfad1faada966608935583ec3c41",
+      "result": "Ran 22 tests in 7.097s",
+      "mixed_topology_with_real_compose_parser": true
+    },
+    "postgres_rehearsal": {
+      "status": "PASS",
+      "log_sha256": "414f78eb4a3acfe720b0edd6752c4e0f65c8a3784b5ccfa1fe2ab081a6ca18b3",
+      "result": "REHEARSAL_PASS",
+      "checks": [
+        {
+          "check": "baseline",
+          "checked_tables": 108,
+          "count": 32,
+          "cursor": 10,
+          "existing_data_sha256": "9636c7bd9c4d2fe387794386af42394ad277e92398d919e4d753bffb044d7f6e",
+          "links": 2,
+          "matched": null,
+          "new_rows": {},
+          "postgres": 170012,
+          "receipts": 3,
+          "records": 5,
+          "revision": "7f4c96dddfaab4d925acf1b991496f3c056c41b0",
+          "users": 2
+        },
+        {
+          "check": "restored-032",
+          "checked_tables": 108,
+          "count": 32,
+          "cursor": 10,
+          "existing_data_sha256": "9636c7bd9c4d2fe387794386af42394ad277e92398d919e4d753bffb044d7f6e",
+          "links": 2,
+          "matched": "baseline",
+          "new_rows": {},
+          "postgres": 170012,
+          "receipts": 3,
+          "records": 5,
+          "revision": "7f4c96dddfaab4d925acf1b991496f3c056c41b0",
+          "users": 2
+        },
+        {
+          "check": "interrupted-migration",
+          "checked_tables": 108,
+          "count": 32,
+          "cursor": 10,
+          "existing_data_sha256": "9636c7bd9c4d2fe387794386af42394ad277e92398d919e4d753bffb044d7f6e",
+          "links": 2,
+          "matched": "baseline",
+          "new_rows": {},
+          "postgres": 170012,
+          "receipts": 3,
+          "records": 5,
+          "revision": "7f4c96dddfaab4d925acf1b991496f3c056c41b0",
+          "users": 2
+        },
+        {
+          "check": "migrated",
+          "checked_tables": 108,
+          "count": 35,
+          "cursor": 10,
+          "existing_data_sha256": "9636c7bd9c4d2fe387794386af42394ad277e92398d919e4d753bffb044d7f6e",
+          "links": 2,
+          "matched": "baseline",
+          "new_rows": {
+            "family_billing_cutoff": 0,
+            "family_legacy_workspaces": 0,
+            "telegram_chat_access": 0,
+            "telegram_mini_launches": 0
+          },
+          "postgres": 170012,
+          "receipts": 3,
+          "records": 5,
+          "revision": "cd6003d9b970654a25a3f8feb44860aa966c4e62",
+          "users": 2
+        },
+        {
+          "check": "candidate-api-035",
+          "foreign_export": 403,
+          "original_pairing": true,
+          "replay": 409,
+          "signed_only": true
+        },
+        {
+          "check": "candidate-worker-replays",
+          "replies": 0,
+          "revision": "cd6003d9b970654a25a3f8feb44860aa966c4e62",
+          "updates": 2
+        },
+        {
+          "check": "after-repeat",
+          "checked_tables": 112,
+          "count": 35,
+          "cursor": 14,
+          "existing_data_sha256": "6dd04739a7012d873a5ec14a31b4969631796ce5c26a8a256e8f0a2b44b759f9",
+          "links": 2,
+          "matched": "before-repeat",
+          "new_rows": {
+            "family_billing_cutoff": 0,
+            "family_legacy_workspaces": 0,
+            "telegram_chat_access": 2,
+            "telegram_mini_launches": 2
+          },
+          "postgres": 170012,
+          "receipts": 14,
+          "records": 8,
+          "revision": "cd6003d9b970654a25a3f8feb44860aa966c4e62",
+          "users": 2
+        },
+        {
+          "check": "old-api-gates",
+          "mini_as_cookie": 401,
+          "mini_bearer": 401,
+          "ordinary_account": 200,
+          "removed_other_link": true,
+          "revision": "7f4c96dddfaab4d925acf1b991496f3c056c41b0"
+        },
+        {
+          "check": "old-api-gates",
+          "mini_as_cookie": 401,
+          "mini_bearer": 401,
+          "ordinary_account": 200,
+          "removed_other_link": false,
+          "revision": "2137ac13690d20ed546531733c263e3a30fe29ee"
+        },
+        {
+          "check": "rollback-kept-035",
+          "checked_tables": 108,
+          "count": 35,
+          "cursor": 18,
+          "existing_data_sha256": "5e66c7d1bae2d57231c5028ea1b91b80e713d5ae2c04b9042a518ff67fc2a22c",
+          "links": 1,
+          "matched": null,
+          "new_rows": {
+            "family_billing_cutoff": 0,
+            "family_legacy_workspaces": 0,
+            "telegram_chat_access": 1,
+            "telegram_mini_launches": 2
+          },
+          "postgres": 170012,
+          "receipts": 17,
+          "records": 12,
+          "revision": "cd6003d9b970654a25a3f8feb44860aa966c4e62",
+          "users": 2
+        },
+        {
+          "check": "candidate-redeployed",
+          "preserved_grant": true,
+          "preserved_rollback_write": true,
+          "revoked_link_stays_revoked": true
+        },
+        {
+          "check": "worker-singleton",
+          "second_start": "rejected"
+        },
+        {
+          "check": "restore-boundary",
+          "confirmed_source_rows": true,
+          "ledger_fixture": "empty synthetic prefix",
+          "post_snapshot_writes_absent": true
+        }
+      ],
+      "container_and_postmaster_unchanged": true
+    },
+    "poller_lock": {
+      "status": "PASS",
+      "log_sha256": "547d57ca65838d20838615f9e35d27ff381d812a327c0a91b9ce3795226dc02c",
+      "result": "PASS read-only polling detection on actual PostgreSQL before, during and after the bigint lock"
+    }
+  },
+  "compose_inspect_metadata": "synthetic fixture, no live host access",
+  "public_telegram_oidc": "BLOCKED; current release does not change its configuration"
+}

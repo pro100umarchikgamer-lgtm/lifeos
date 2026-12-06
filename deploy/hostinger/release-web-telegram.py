@@ -29,8 +29,13 @@ CANDIDATES = {
 }
 HOST = 'srv2139270'
 PROJECT = 'lifeos'
-PROJECT_DIR = Path('/opt/uladim/releases/c0a7f33')
-ENV_FILE = Path('/etc/uladim/production.env')
+APP_PROJECT_DIR = Path('/opt/uladim/releases/c0a7f33')
+DB_PROJECT_DIR = Path('/etc/uladim')
+ENV_FILE = DB_PROJECT_DIR / 'production.env'
+DB_ENV_FILE = DB_PROJECT_DIR / 'database.env'
+RELEASE_LOCK = Path('/run/lock/uladim-release.lock')
+PGDATA_MOUNT = Path('/var/lib/postgresql/data')
+DB_VOLUME = 'lifeos_pgdata'
 CHECKPOINTS = Path('/etc/uladim/checkpoints')
 BACKUP_DIRECTORY = Path('/var/backups/uladim')
 BACKUP_KEY = '/etc/uladim/backup.key'
@@ -41,6 +46,7 @@ COMPOSE_LABEL = 'com.docker.compose.'
 WORKER = 'telegram-worker'
 WORKER_LOCK = 748934552
 SERVICES = ('db', 'api', 'mail', WORKER)
+PROJECT_DIRS = {service: DB_PROJECT_DIR if service == 'db' else APP_PROJECT_DIR for service in SERVICES}
 
 
 class Blocked(RuntimeError):
@@ -88,10 +94,10 @@ def inspect_service(service):
     name = f'{PROJECT}-{service}-1'
     data, = json.loads(docker('inspect', name, label=f'inspect {service}'))
     labels = data['Config']['Labels']
-    need(labels.get(COMPOSE_LABEL + 'project') == PROJECT and
+    need(data['Name'] == '/' + name and labels.get(COMPOSE_LABEL + 'project') == PROJECT and
          labels.get(COMPOSE_LABEL + 'service') == service and
-         labels.get(COMPOSE_LABEL + 'project.working_dir') == str(PROJECT_DIR),
-         f'unexpected Compose project for {service}')
+         labels.get(COMPOSE_LABEL + 'project.working_dir') == str(PROJECT_DIRS[service]),
+         f'unexpected Compose name, project, role or working_dir for {service}')
     return data
 
 
@@ -107,20 +113,38 @@ def observed_revision(service):
     return revision
 
 
+def compose_hash(command, service):
+    fields = docker(*command, 'config', f'--hash={service}', label=f'resolve {service} Compose hash').decode().split()
+    need(len(fields) == 2 and fields[0] == service and re.fullmatch('[0-9a-f]{64}', fields[1]),
+         f'cannot read resolved {service} Compose hash')
+    return fields[1]
+
+
 def compose_config(service, data):
     labels = data['Config']['Labels']
+    working_dir = PROJECT_DIRS[service]
     files = [Path(name) for name in labels.get(COMPOSE_LABEL + 'project.config_files', '').split(',')]
-    need(files and all(path.is_absolute() for path in files), f'{service} Compose files are unavailable')
-    for path in [ENV_FILE, *files]:
+    need(all(path.is_absolute() for path in files) and len(set(files)) == len(files),
+         f'{service} Compose files are unavailable or ambiguous')
+    # Older Compose containers may omit the env-file label. The documented
+    # per-service input is usable only if the resolved hash still matches.
+    labelled_env = labels.get(COMPOSE_LABEL + 'project.environment_file')
+    env_files = ([Path(name) for name in labelled_env.split(',')] if labelled_env else
+                 [DB_ENV_FILE if service == 'db' else ENV_FILE])
+    need(len(set(env_files)) == len(env_files) and
+         all(path.is_absolute() and path.parent in {DB_PROJECT_DIR, working_dir} for path in env_files),
+         f'{service} Compose environment paths are unavailable or unexpected')
+    for path in [*env_files, *files]:
         private_file(path)
-    command = ['compose', '--project-name', PROJECT, '--project-directory', str(PROJECT_DIR),
-               '--env-file', str(ENV_FILE)]
+    command = ['compose', '--project-name', PROJECT, '--project-directory', str(working_dir)]
+    for path in env_files:
+        command.extend(('--env-file', str(path)))
     for path in files:
         command.extend(('-f', str(path)))
     command.extend(('--profile', 'telegram-pilot'))
-    actual = docker(*command, 'config', f'--hash={service}', label=f'resolve {service} Compose hash').decode().split()
-    need(actual == [service, labels.get(COMPOSE_LABEL + 'config-hash')],
-         f'{service} resolved Compose configuration differs from the active container')
+    observed_hash = labels.get(COMPOSE_LABEL + 'config-hash')
+    need(compose_hash(command, service) == observed_hash,
+         f'{service} resolved Compose hash differs from the active container; check its launch files')
     return command
 
 
@@ -132,6 +156,10 @@ def input_digests(command):
 
 
 def verify_inputs(plan):
+    for service, saved in plan['baseline_compose'].items():
+        need(input_digests(saved['command']) == saved['config_sha256'] and
+             compose_hash(saved['command'], service) == saved['service_hash'],
+             f'the pinned {service} Compose configuration changed; keep maintenance active and re-review')
     for group in ('previous', 'next'):
         for data in plan[group].values():
             need(input_digests(data['command']) == data['config_sha256'],
@@ -187,12 +215,52 @@ def schema(db_id):
     return sql(db_id, "SELECT version || ' ' || digest FROM schema_migrations ORDER BY version").splitlines()
 
 
+def database_identity(db):
+    mounts = [mount for mount in db['Mounts'] if mount['Destination'] == str(PGDATA_MOUNT)]
+    need(len(mounts) == 1 and mounts[0]['Type'] == 'volume' and mounts[0]['Name'] == DB_VOLUME and
+         mounts[0]['RW'] is True, 'unexpected PostgreSQL data volume or mount mode')
+    mount = mounts[0]
+    volume, = json.loads(docker('volume', 'inspect', DB_VOLUME, label='inspect the existing PostgreSQL volume'))
+    owner = (volume.get('Labels') or {}).get(COMPOSE_LABEL + 'project', PROJECT)
+    need(volume['Name'] == DB_VOLUME and volume['Driver'] == mount['Driver'] and
+         volume['Mountpoint'] == mount['Source'] and bool(volume.get('CreatedAt')) and owner == PROJECT,
+         'PostgreSQL volume identity differs from its container mount')
+    state = db['State']
+    need(state['Status'] == 'running' and state['Running'] and not state['Paused'] and
+         not state['Restarting'] and bool(state['StartedAt']), 'PostgreSQL container is not steadily running')
+    postgres = json.loads(sql(db['Id'], """SELECT json_build_object(
+        'database', current_database(), 'role', current_user,
+        'transaction_read_only', current_setting('transaction_read_only'),
+        'in_recovery', pg_is_in_recovery(), 'data_directory', current_setting('data_directory'),
+        'postmaster_epoch', extract(epoch FROM pg_postmaster_start_time())::text)"""))
+    data_dir = Path(postgres['data_directory'])
+    need(postgres['database'] == 'lifeos' and postgres['role'] == 'postgres' and
+         postgres['transaction_read_only'] == 'off' and postgres['in_recovery'] is False and
+         data_dir.is_relative_to(PGDATA_MOUNT) and '..' not in data_dir.parts,
+         'PostgreSQL is not the expected writable primary on its existing data volume')
+    return {
+        'container': db['Id'], 'image': db['Image'], 'started_at': state['StartedAt'],
+        'restart_count': db['RestartCount'], 'restart_policy': db['HostConfig']['RestartPolicy'],
+        'service_hash': db['Config']['Labels'][COMPOSE_LABEL + 'config-hash'],
+        'volume': {key: volume[key] for key in ('Name', 'Driver', 'Mountpoint', 'CreatedAt')},
+        'mount': {'destination': mount['Destination'], 'writable': mount['RW']},
+        'postgres': postgres,
+    }
+
+
+def verify_database(expected):
+    need(database_identity(inspect_service('db')) == expected,
+         'PostgreSQL container, volume, configuration, uptime or mode changed')
+
+
 def poller_locked(db_id):
-    # The SELECT connection closes immediately. A successful try-lock proves
-    # that another worker does not hold it, without retaining a new lock.
-    value = sql(db_id, f'SELECT pg_try_advisory_lock({WORKER_LOCK})')
+    # Read the existing bigint advisory lock without acquiring it.
+    value = sql(db_id, f"""SELECT EXISTS (SELECT FROM pg_locks WHERE locktype='advisory'
+        AND database=(SELECT oid FROM pg_database WHERE datname=current_database())
+        AND classid=0::oid AND objid={WORKER_LOCK}::oid AND objsubid=1
+        AND granted AND mode='ExclusiveLock')""")
     need(value in ('t', 'f'), 'cannot determine Telegram polling lock')
-    return value == 'f'
+    return value == 't'
 
 
 def competing_release():
@@ -214,19 +282,50 @@ def check_baseline():
         need(image_label(active[service]['Image']) == (active[service]['Image'], revision),
              f'{service} revision differs from the rehearsed baseline')
     db = active['db']
-    need(any(m['Destination'] == '/var/lib/postgresql/data' and m.get('Name') == 'lifeos_pgdata'
-             for m in db['Mounts']), 'unexpected PostgreSQL volume')
     need(poller_locked(db['Id']), 'the existing Telegram worker polling lock is absent')
     environment = dict(item.split('=', 1) for item in active['api']['Config']['Env'])
     need(not public_telegram(environment), 'current API already advertises Telegram Login; re-review this release')
     return active
 
 
+def baseline_topology(expected):
+    active = check_baseline()
+    db = database_identity(active['db'])
+    need(schema(active['db']['Id']) == expected[:32], 'live schema is not exact 032 with matching digests')
+    pinned = {}
+    for service, row in active.items():
+        command = compose_config(service, row)
+        pinned[service] = {'command': command, 'config_sha256': input_digests(command),
+                           'service_hash': row['Config']['Labels'][COMPOSE_LABEL + 'config-hash']}
+    ensure_same_containers(active)
+    verify_database(db)
+    return active, db, pinned
+
+
 def ensure_same_containers(expected):
     for service, row in expected.items():
         current = inspect_service(service)
-        need((current['Id'], current['Image']) == (row['Id'], row['Image']),
-             f'{service} container changed during preflight')
+        need((current['Id'], current['Image']) == (row['Id'], row['Image']) and
+             current['Config']['Labels'] == row['Config']['Labels'],
+             f'{service} container or Compose labels changed during preflight')
+
+
+def preflight_receipt(expected):
+    competing_release()
+    active, db, pinned = baseline_topology(expected)
+    for service, row in active.items():
+        command = pinned[service]['command']
+        print(json.dumps({
+            'service': service, 'name': row['Name'], 'project': PROJECT,
+            'container_id': row['Id'], 'image_id': row['Image'],
+            'working_dir': str(PROJECT_DIRS[service]),
+            'config_files': [command[i + 1] for i, flag in enumerate(command) if flag == '-f'],
+            'environment_files': [command[i + 1] for i, flag in enumerate(command) if flag == '--env-file'],
+            'compose_config_hash': pinned[service]['service_hash'],
+        }, sort_keys=True))
+    print(json.dumps({'database': db, 'migrations': 32, 'last': expected[31].split()[0],
+                      'verified_api_revision': OLD_API, 'verified_worker_revision': OLD_WORKER}, sort_keys=True))
+    print('PASS read-only mixed Compose preflight, exact 032 and existing database', flush=True)
 
 
 def build(checkpoint, revision, api_image):
@@ -291,12 +390,13 @@ def fresh_backup(checkpoint, active):
     print(f'PASS fresh backup SHA-256 {value}', flush=True)
 
 
-def pin_previous(checkpoint, active, commands, candidate_tag, revision):
+def pin_previous(checkpoint, active, db, baseline, candidate_tag, revision):
     plan = {'revision': revision, 'db': active['db']['Id'], 'mail': active['mail']['Id'],
-            'previous': {}, 'next': {}}
+            'database_identity': db, 'baseline_compose': baseline, 'previous': {}, 'next': {}}
     for service in ('api', WORKER):
         before = 'uladim-work-release:' + service + '-before-' + revision
         old_id = active[service]['Image']
+        command = baseline[service]['command']
         docker('image', 'tag', old_id, before, label=f'pin previous {service}')
         need(image_label(before)[0] == old_id, f'previous {service} image cannot be pinned')
         for variant, tag in (('previous', before), ('next', candidate_tag)):
@@ -305,8 +405,8 @@ def pin_previous(checkpoint, active, commands, candidate_tag, revision):
             if service == 'api' and variant == 'next':
                 services['migrate'] = {'image': tag}
             write_json(path, {'services': services})
-            updated = with_override(commands[service], path)
-            previous_model = model(commands[service])
+            updated = with_override(command, path)
+            previous_model = model(command)
             for name in services:
                 previous_model[name]['image'] = tag
             need(model(updated) == previous_model, f'{service} override changes more than image pins')
@@ -334,6 +434,7 @@ def pin_previous(checkpoint, active, commands, candidate_tag, revision):
 
 
 def up(plan, variant, service):
+    need(service in ('api', WORKER), 'only API and Telegram worker may be recreated')
     pin = plan[variant][service]
     need(image_label(pin['tag'])[0] == pin['id'], f'{variant} {service} image pin changed')
     docker(*pin['command'], 'up', '-d', '--no-deps', '--no-build', '--pull', 'never', '--force-recreate',
@@ -376,7 +477,7 @@ def rollback(plan, expected):
                      '--filter', f'label={COMPOSE_LABEL}service=migrate', '-q', label='check for active migration')
     need(not migrate.strip(), 'a migrate container is still active; keep maintenance in place')
     db_id = plan['db']
-    need(inspect_service('db')['Id'] == db_id, 'rollback database container changed')
+    verify_database(plan['database_identity'])
     database_schema = schema(db_id)
     need(database_schema in (expected[:32], expected), 'schema is outside the rehearsed rollback')
     for service in ('api', WORKER):
@@ -392,6 +493,7 @@ def rollback(plan, expected):
     up(plan, 'previous', WORKER)
     worker_health(db_id)
     resume_mail(plan)
+    verify_database(plan['database_identity'])
     need(schema(db_id) == database_schema, 'database schema changed during image rollback')
     print(f'PASS rollback API {OLD_API} worker {OLD_WORKER}; database unchanged by rollback', flush=True)
 
@@ -400,17 +502,16 @@ def release(revision, checkpoint, expected):
     verify_ci(revision)
     competing_release()
     need(not checkpoint.exists(), 'checkpoint already exists; do not repeat release')
-    active = check_baseline()
+    active, db, baseline = baseline_topology(expected)
     db_id = active['db']['Id']
-    need(schema(db_id) == expected[:32], 'live schema is not exact 032 with matching digests')
-    commands = {service: compose_config(service, active[service]) for service in ('api', WORKER)}
     checkpoint.mkdir(mode=0o700)
     candidate_tag, candidate_id = build(checkpoint, revision, active['api']['Image'])
-    plan = pin_previous(checkpoint, active, commands, candidate_tag, revision)
+    plan = pin_previous(checkpoint, active, db, baseline, candidate_tag, revision)
     need(all(row['id'] == candidate_id for row in plan['next'].values()), 'candidate image pins disagree')
     competing_release()
     verify_inputs(plan)
     ensure_same_containers(active)
+    verify_database(db)
     need(schema(db_id) == expected[:32], 'schema changed during image preparation')
     print('PASS baseline, candidate and rollback image pins', flush=True)
 
@@ -425,10 +526,12 @@ def release(revision, checkpoint, expected):
         competing_release()
         ensure_same_containers(active)
         verify_inputs(plan)
+        verify_database(db)
         need(image_label(candidate_tag)[0] == candidate_id, 'migrator image pin changed')
         need(schema(db_id) == expected[:32], 'live schema changed before migration')
         docker(*plan['next']['api']['command'], 'run', '--rm', '--no-deps', '-T', '--pull', 'never', 'migrate',
                label='run the pinned PostgreSQL migrator', timeout=600)
+        verify_database(db)
         need(schema(db_id) == expected, 'candidate migration inventory is not exact 035')
         new_rows = sql(db_id, 'SELECT (SELECT count(*) FROM family_billing_cutoff) + '
                        '(SELECT count(*) FROM family_legacy_workspaces) + '
@@ -441,6 +544,7 @@ def release(revision, checkpoint, expected):
         up(plan, 'next', WORKER)
         worker_health(db_id)
         resume_mail(plan)
+        verify_database(db)
         need(observed_revision('api') == revision and observed_revision(WORKER) == revision,
              'post-switch image revision mismatch')
     except (Blocked, OSError, ValueError, KeyError, TypeError, KeyboardInterrupt):
@@ -456,23 +560,38 @@ def main():
     parser.add_argument('revision', choices=CANDIDATES)
     parser.add_argument('--window-confirmed', action='store_true',
                         help='Work has closed public writes and confirmed no concurrent release')
-    parser.add_argument('--rollback', action='store_true')
+    operation = parser.add_mutually_exclusive_group()
+    operation.add_argument('--rollback', action='store_true')
+    operation.add_argument('--preflight', action='store_true',
+                           help='verify the active topology and print a secret-free read-only receipt')
     args = parser.parse_args()
     os.umask(0o077)
     try:
         need(os.geteuid() == 0 and socket.gethostname().split('.')[0] == HOST, 'wrong Hostinger node or user')
+        need(not os.environ.get('DOCKER_HOST') and not os.environ.get('DOCKER_CONTEXT') and
+             docker('context', 'show', label='verify local Docker context').strip() == b'default',
+             'Docker must target the local Hostinger engine')
+        checkpoint = CHECKPOINTS / ('web-telegram-' + args.revision)
+        if args.preflight:
+            need(not checkpoint.exists(), 'checkpoint already exists; review it before any release')
+            if RELEASE_LOCK.exists():
+                # Reading an existing file and taking a shared lock creates no files.
+                with RELEASE_LOCK.open('r') as handle:
+                    try:
+                        fcntl.flock(handle, fcntl.LOCK_SH | fcntl.LOCK_NB)
+                    except BlockingIOError:
+                        raise Blocked('another process holds the ULADIM release lock') from None
+                    preflight_receipt(schema_for(args.revision))
+            else:
+                preflight_receipt(schema_for(args.revision))
+            return
         need(args.window_confirmed, 'Work has not confirmed the exclusive maintenance window')
-        lock = Path('/run/lock') / 'uladim-release.lock'
-        with lock.open('a') as handle:
+        with RELEASE_LOCK.open('a') as handle:
             try:
                 fcntl.flock(handle, fcntl.LOCK_EX | fcntl.LOCK_NB)
             except BlockingIOError:
                 raise Blocked('another process holds the ULADIM release lock') from None
-            need(not os.environ.get('DOCKER_HOST') and not os.environ.get('DOCKER_CONTEXT') and
-                 docker('context', 'show', label='verify local Docker context').strip() == b'default',
-                 'Docker must target the local Hostinger engine')
             expected = schema_for(args.revision)
-            checkpoint = CHECKPOINTS / ('web-telegram-' + args.revision)
             if args.rollback:
                 path = checkpoint / 'plan.json'
                 private_file(path)
