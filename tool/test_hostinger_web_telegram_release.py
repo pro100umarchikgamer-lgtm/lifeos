@@ -7,6 +7,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -19,6 +20,8 @@ release = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(release)
 
 PRODUCTION_PROJECT_DIRS = dict(release.PROJECT_DIRS)
+REVIEWED_COMPOSE_PATHS = dict(release.COMPOSE_PATHS)
+REVIEWED_ENV_PATHS = dict(release.ENV_PATHS)
 REVISION = next(iter(release.CANDIDATES))
 SCHEMA = [str(version) for version in range(1, 36)]
 ACTIVE = {service: {'Id': service, 'Image': service + '_image',
@@ -45,10 +48,9 @@ class SwitchTests(unittest.TestCase):
             'competing_release': lambda: self.calls.append('check other release'),
             'check_baseline': lambda: ACTIVE,
             'schema': lambda db: SCHEMA if 'migrate' in self.calls else SCHEMA[:32],
-            'compose_config': lambda service, active: ['compose'],
+            'compose_config': lambda service, active: {'command': ['compose'], 'fingerprints': {}, 'service_hash': 'a' * 64},
             'database_identity': lambda row: DATABASE,
             'verify_database': lambda expected: None,
-            'input_digests': lambda command: {},
             'build': lambda *args: ('candidate-tag', 'candidate'),
             'pin_previous': lambda *args: PLAN,
             'ensure_same_containers': lambda active: None,
@@ -182,35 +184,42 @@ class MixedTopologyTests(unittest.TestCase):
         stack = ExitStack()
         self.addCleanup(stack.close)
         root = Path(stack.enter_context(tempfile.TemporaryDirectory()))
-        db_dir, app_dir = root / 'etc', root / 'release'
-        db_dir.mkdir()
-        app_dir.mkdir()
-        db_env, app_env = db_dir / 'database.env', db_dir / 'production.env'
-        db_env.write_text('DB_TEST_KEY=synthetic_value_keep_private\n')
-        app_env.write_text('APP_TEST_KEY=synthetic_value_keep_private\n')
-        db_compose, app_compose, worker_compose = [
-            folder / file for folder, file in ((db_dir, 'db.yaml'), (app_dir, 'app.yaml'), (app_dir, 'worker.yaml'))
-        ]
-        db_compose.write_text("""services:
-  db:
-    image: synthetic-db:032
-    environment:
-      TEST_SECRET: ${DB_TEST_KEY}
-""")
-        app_compose.write_text("""services:
-  api:
-    image: synthetic-api:032
-    environment:
-      TEST_SECRET: ${APP_TEST_KEY}
-  mail:
-    image: synthetic-mail:032
-""")
-        worker_compose.write_text("""services:
-  telegram-worker:
-    image: synthetic-worker:032
-    profiles: [telegram-pilot]
-""")
-        self.dirs = {service: db_dir if service == 'db' else app_dir for service in release.SERVICES}
+        def fixture_path(path):
+            return root.joinpath(*path.parts[1:])
+
+        self.dirs = {role: fixture_path(directory) for role, directory in PRODUCTION_PROJECT_DIRS.items()}
+        self.env_paths = {role: tuple(map(fixture_path, paths)) for role, paths in REVIEWED_ENV_PATHS.items()}
+        self.config_paths = {role: tuple(map(fixture_path, paths)) for role, paths in REVIEWED_COMPOSE_PATHS.items()}
+        modes = {fixture_path(path): policy[2] for path, policy in release.COMPOSE_OWNERSHIP.items()}
+        for file, mode in modes.items():
+            file.parent.mkdir(parents=True, exist_ok=True)
+            file.write_text('{"services":{}}')
+            file.chmod(mode)
+        db_env, = self.env_paths['db']
+        app_env, self.e3 = self.env_paths['api']
+        db_env.write_text('COMPOSE02_FIXTURE_ORDER=database\n')
+        app_env.write_text('COMPOSE02_FIXTURE_ORDER=first\n')
+        self.e3.write_text('COMPOSE02_FIXTURE_ORDER=second\n')
+        stack.enter_context(patch.dict(os.environ))
+        os.environ.pop('COMPOSE02_FIXTURE_ORDER', None)
+
+        def service_definition(image):
+            return {'image': image, 'environment': {'FIXTURE_ORDER': '${COMPOSE02_FIXTURE_ORDER}'}}
+
+        db_file, = self.config_paths['db']
+        db_file.write_text(json.dumps({'services': {'db': service_definition('synthetic-db:032')}}))
+        # The app and database Compose definitions use separate entry points,
+        # and the worker definition only appears in its ordered overlay chain.
+        self.config_paths['api'][0].write_text(json.dumps({'services': {
+            'api': service_definition('synthetic-api:032'),
+            'mail': service_definition('synthetic-mail:032'),
+        }}))
+        worker_file = fixture_path(release.COMPOSE_FILES[12])
+        worker_definition = service_definition('synthetic-worker:032')
+        worker_definition['profiles'] = ['telegram-pilot']
+        worker_file.write_text(json.dumps({'services': {release.WORKER: worker_definition}}))
+        ownership = {file: (file.stat().st_uid, file.stat().st_gid, mode) for file, mode in modes.items()}
+        self.hashes = {}
         self.rows = deepcopy(ACTIVE)
         self.pg = {
             'database': 'lifeos', 'role': 'postgres', 'transaction_read_only': 'off',
@@ -230,19 +239,19 @@ class MixedTopologyTests(unittest.TestCase):
         self.operations = []
         original_docker = release.docker
         for service, row in self.rows.items():
-            env = db_env if service == 'db' else app_env
-            files = [db_compose] if service == 'db' else [app_compose]
-            if service == release.WORKER:
-                files.append(worker_compose)
-            command = ['compose', '--project-name', release.PROJECT, '--project-directory', str(self.dirs[service]),
-                       '--env-file', str(env)]
+            env_files = self.env_paths[service]
+            files = self.config_paths[service]
+            command = ['compose', '--project-name', release.PROJECT, '--project-directory', str(self.dirs[service])]
+            for env in env_files:
+                command.extend(('--env-file', str(env)))
             for file in files:
                 command.extend(('-f', str(file)))
             command.extend(('--profile', 'telegram-pilot'))
+            self.hashes[service] = release.compose_hash(command, service)
             labels = {
                 'project': release.PROJECT, 'service': service, 'project.working_dir': str(self.dirs[service]),
-                'project.config_files': ','.join(map(str, files)), 'project.environment_file': str(env),
-                'config-hash': release.compose_hash(command, service),
+                'project.config_files': ','.join(map(str, files)), 'project.environment_file': ','.join(map(str, env_files)),
+                'config-hash': self.hashes[service],
             }
             row.update(Name=f'/{release.PROJECT}-{service}-1',
                        State={'Running': True, 'Status': 'running', 'Paused': False,
@@ -272,9 +281,11 @@ class MixedTopologyTests(unittest.TestCase):
             return json.dumps(self.pg)
 
         revisions = {'api_image': release.OLD_API, 'telegram-worker_image': release.OLD_WORKER}
-        patches = {'PROJECT_DIRS': self.dirs, 'DB_PROJECT_DIR': db_dir, 'ENV_FILE': app_env, 'DB_ENV_FILE': db_env,
-                   'docker': docker, 'sql': sql, 'private_file': lambda file: self.assertTrue(file.is_file()),
-                   'image_label': lambda image: (image, revisions.get(image)), 'competing_release': lambda: None}
+        patches = {
+            'PROJECT_DIRS': self.dirs, 'ENV_PATHS': self.env_paths, 'COMPOSE_PATHS': self.config_paths,
+            'COMPOSE_OWNERSHIP': ownership, 'OBSERVED_COMPOSE_HASHES': self.hashes, 'docker': docker, 'sql': sql,
+            'image_label': lambda image: (image, revisions.get(image)), 'competing_release': lambda: None,
+        }
         for name, value in patches.items():
             stack.enter_context(patch.object(release, name, value))
 
@@ -292,7 +303,15 @@ class MixedTopologyTests(unittest.TestCase):
         self.assertEqual(db['volume']['Name'], 'lifeos_pgdata')
         self.assertFalse(db['postgres']['in_recovery'])
         self.assertEqual(len({row['service_hash'] for row in baseline.values()}), 4)
-        self.assertNotEqual(baseline['api']['command'], baseline['telegram-worker']['command'])
+        self.assertEqual({role: len(paths) for role, paths in self.config_paths.items()},
+                         {'db': 1, 'api': 18, 'mail': 12, 'telegram-worker': 18})
+        for role, expected in (('db', 'database'), ('api', 'second'), ('mail', 'second'), (release.WORKER, 'second')):
+            with self.subTest(role=role):
+                command = baseline[role]['command']
+                # Effective input is checked via actual Compose, never a mock of interpolation.
+                self.assertEqual(release.model(command)[role]['environment']['FIXTURE_ORDER'], expected)
+                self.assertEqual([command[i + 1] for i, arg in enumerate(command) if arg == '--env-file'],
+                                 list(map(str, self.env_paths[role])))
         release.verify_inputs({'baseline_compose': baseline, 'previous': {}, 'next': {}})
         with redirect_stdout(io.StringIO()) as stdout:
             release.preflight_receipt(SCHEMA)
@@ -326,19 +345,111 @@ class MixedTopologyTests(unittest.TestCase):
                 release.rollback(plan, SCHEMA)
         self.assertFalse(any(call[0] in ('start', 'stop', 'restart') for call in self.operations))
 
-    def test_unlabelled_database_env_is_accepted_only_on_verified_hash(self):
+    def test_unexpected_env_order_and_path_are_rejected_for_every_role(self):
+        field = release.COMPOSE_LABEL + 'project.environment_file'
+        for role in ('api', 'mail', release.WORKER):
+            e2, e3 = map(str, self.env_paths[role])
+            changes = (
+                (e3, e2), (e2, e2), (e2,), (e2, e3 + '.other'),
+                (e2, e3.replace('/telegram-pilot.env', '//telegram-pilot.env')),
+                (e2, e3.replace('/telegram-pilot.env', '/./telegram-pilot.env')),
+                (e2, '${TELEGRAM_ENV}'),
+            )
+            for entry in changes:
+                with self.subTest(role=role, entry=changes.index(entry)), patch.dict(
+                        self.rows[role]['Config']['Labels'], {field: ','.join(entry)}):
+                    with self.assertRaisesRegex(release.Blocked, f'{role} Compose environment path list differs'):
+                        release.compose_config(role, self.rows[role])
         labels = self.rows['db']['Config']['Labels']
-        with patch.dict(labels, {release.COMPOSE_LABEL + 'project.environment_file': ''}):
-            self.topology()
-            self.dirs['db'].joinpath('database.env').write_text('DB_TEST_KEY=synthetic_changed_value\n')
-            with self.assertRaisesRegex(release.Blocked, 'db resolved Compose hash differs'):
-                self.topology()
+        for substitute in ('', labels[field] + ',' + str(self.e3)):
+            with patch.dict(labels, {field: substitute}):
+                with self.assertRaisesRegex(release.Blocked, 'db Compose environment path list differs'):
+                    release.compose_config('db', self.rows['db'])
 
-    def test_service_configuration_drift_is_rejected(self):
-        labels = self.rows['telegram-worker']['Config']['Labels']
+    def test_unexpected_config_order_duplicate_and_substitution_are_rejected(self):
+        field = release.COMPOSE_LABEL + 'project.config_files'
+        for role in ('api', 'mail', release.WORKER):
+            first, second, *remaining = map(str, self.config_paths[role])
+            for alternate in ((second, first, *remaining), (first, first, *remaining),
+                              (first, second + '.other', *remaining)):
+                with self.subTest(role=role), patch.dict(self.rows[role]['Config']['Labels'],
+                                                       {field: ','.join(alternate)}):
+                    with self.assertRaisesRegex(release.Blocked, f'{role} Compose config path list differs'):
+                        release.compose_config(role, self.rows[role])
+
+    def test_final_file_symlink_is_rejected_before_compose(self):
+        target = self.e3.with_suffix('.real')
+        self.e3.rename(target)
+        self.e3.symlink_to(target)
+        with patch.object(release, 'compose_hash') as parser:
+            with self.assertRaisesRegex(release.Blocked, 'symbolic link'):
+                release.compose_config('api', self.rows['api'])
+            parser.assert_not_called()
+
+    def test_symlink_in_parent_is_rejected_before_compose(self):
+        parent = self.e3.parent
+        target = parent.with_name(parent.name + '-real')
+        parent.rename(target)
+        parent.symlink_to(target, target_is_directory=True)
+        with patch.object(release, 'compose_hash') as parser:
+            with self.assertRaisesRegex(release.Blocked, 'symbolic link'):
+                release.compose_config(release.WORKER, self.rows[release.WORKER])
+            parser.assert_not_called()
+
+    def test_env_paths_cannot_alias_the_same_file(self):
+        self.e3.unlink()
+        self.e3.hardlink_to(self.env_paths['api'][0])
+        with self.assertRaisesRegex(release.Blocked, 'duplicate underlying Compose file'):
+            release.compose_config('api', self.rows['api'])
+
+    def test_changed_file_mode_is_rejected(self):
+        self.e3.chmod(0o644)
+        with self.assertRaisesRegex(release.Blocked, 'reviewed owner and mode'):
+            release.compose_config('mail', self.rows['mail'])
+
+    def test_same_bytes_with_replaced_inode_do_not_match_checkpoint(self):
+        _, _, baseline = self.topology()
+        replacement = self.e3.with_suffix('.new')
+        replacement.write_bytes(self.e3.read_bytes())
+        replacement.chmod(0o600)
+        replacement.replace(self.e3)
+        with self.assertRaisesRegex(release.Blocked, 'pinned api Compose configuration changed'):
+            release.verify_inputs({'baseline_compose': baseline, 'previous': {}, 'next': {}})
+
+    def test_same_bytes_inode_swap_is_rejected_at_rollback_up_boundary(self):
+        _, _, baseline = self.topology()
+        role = 'api'
+        baseline[role].update(tag='api_image', id='api_image')
+        replacement = self.e3.with_suffix('.new')
+        replacement.write_bytes(self.e3.read_bytes())
+        replacement.chmod(0o600)
+        replacement.replace(self.e3)
+        with self.assertRaisesRegex(release.Blocked, 'previous api Compose inputs changed before recreation'):
+            release.up({'previous': baseline}, 'previous', role)
+
+    def test_file_change_during_readonly_compose_hash_is_rejected(self):
+        role = 'api'
+        parse = release.compose_hash
+
+        def mutate(command, service):
+            actual = parse(command, service)
+            self.e3.write_text(self.e3.read_text() + '# modified after parse\n')
+            return actual
+
+        with patch.object(release, 'compose_hash', side_effect=mutate):
+            with self.assertRaisesRegex(release.Blocked, 'inputs changed during hash verification'):
+                release.compose_config(role, self.rows[role])
+
+    def test_live_label_and_separately_recomputed_hash_must_both_match(self):
+        labels = self.rows[release.WORKER]['Config']['Labels']
         with patch.dict(labels, {release.COMPOSE_LABEL + 'config-hash': 'f' * 64}):
-            with self.assertRaisesRegex(release.Blocked, 'telegram-worker resolved Compose hash differs'):
-                self.topology()
+            with self.assertRaisesRegex(release.Blocked, 'active Compose config-hash differs'):
+                release.compose_config(release.WORKER, self.rows[release.WORKER])
+        self.e3.write_text('COMPOSE02_FIXTURE_ORDER=modified\n')
+        for role in ('api', 'mail', release.WORKER):
+            with self.subTest(role=role):
+                with self.assertRaisesRegex(release.Blocked, f'{role} resolved Compose hash differs'):
+                    release.compose_config(role, self.rows[role])
 
     def test_pinned_database_configuration_drift_is_rejected(self):
         _, _, baseline = self.topology()

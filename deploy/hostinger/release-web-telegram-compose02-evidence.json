@@ -1,0 +1,252 @@
+{
+  "candidate": "cd6003d9b970654a25a3f8feb44860aa966c4e62",
+  "base_package": "739d5ab8331129a6e9566178addfa6d1adbd7f5e",
+  "work_receipt": "98a3c15e-1d1a-506f-8f23-6fd2fbcd7830",
+  "work_observation_utc": "2026-12-06T08:51:45.325061Z",
+  "env_order": {
+    "db": [
+      "E1"
+    ],
+    "api": [
+      "E2",
+      "E3"
+    ],
+    "mail": [
+      "E2",
+      "E3"
+    ],
+    "telegram-worker": [
+      "E2",
+      "E3"
+    ]
+  },
+  "ordered_config_file_indices": {
+    "db": [
+      1
+    ],
+    "api": [
+      2,
+      1,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      18
+    ],
+    "mail": [
+      2,
+      1,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      15
+    ],
+    "telegram-worker": [
+      2,
+      1,
+      3,
+      4,
+      5,
+      6,
+      7,
+      8,
+      9,
+      10,
+      11,
+      12,
+      13,
+      14,
+      15,
+      16,
+      17,
+      19
+    ]
+  },
+  "host_label_hashes_unrecomputed": {
+    "db": "b6f223f81bcb48f7d602950b6107ea968f56c49b8ae714f21bf93d809e0cffef",
+    "api": "8bb0933929531415cb216d2fa69314a0e6e2c620d3e215e0bda168c3aebcdacc",
+    "mail": "fca45b87d22fd31a7aff9a7d528af7c60045276c23c804463541dacc37f7779a",
+    "telegram-worker": "bdc423ec40fa2863f97d3f8ad325e66caf18afe447370992ce9f27a3cfe5acb0"
+  },
+  "log_sha256": {
+    "baseline": "ca462b459c11d1273db6d5472ef3bba6b6e165023095b3600002c62ec4d47a15",
+    "compose": "9034a32f87d5ddd3844b469dd9d89d3d47f70c424b7b3a5e560b162bbf3927b0",
+    "postgres": "9bd204713c802bddd51532789181b91dd298c94113c039c6698260b68ec0db4e"
+  },
+  "baseline": {
+    "status": "BLOCKED",
+    "reproduced": [
+      "BASELINE_BLOCKED api Compose environment paths are unavailable or unexpected",
+      "BASELINE_BLOCKED mail Compose environment paths are unavailable or unexpected",
+      "BASELINE_BLOCKED telegram-worker Compose environment paths are unavailable or unexpected"
+    ]
+  },
+  "compose": {
+    "status": "PASS",
+    "version": "2.40.3",
+    "passed": 30,
+    "total": 30,
+    "actual_compose_parser": true,
+    "docker_inspect": "synthetic",
+    "environment": "synthetic"
+  },
+  "postgres": {
+    "status": "PASS",
+    "version": "17.12",
+    "fixture": true,
+    "checks": [
+      {
+        "check": "baseline",
+        "checked_tables": 108,
+        "count": 32,
+        "cursor": 10,
+        "existing_data_sha256": "c186f90b55d222eddf052d30609cb8e5f6452449bffee3353e7672642a899e80",
+        "links": 2,
+        "matched": null,
+        "new_rows": {},
+        "postgres": 170012,
+        "receipts": 3,
+        "records": 5,
+        "revision": "7f4c96dddfaab4d925acf1b991496f3c056c41b0",
+        "users": 2
+      },
+      {
+        "check": "restored-032",
+        "checked_tables": 108,
+        "count": 32,
+        "cursor": 10,
+        "existing_data_sha256": "c186f90b55d222eddf052d30609cb8e5f6452449bffee3353e7672642a899e80",
+        "links": 2,
+        "matched": "baseline",
+        "new_rows": {},
+        "postgres": 170012,
+        "receipts": 3,
+        "records": 5,
+        "revision": "7f4c96dddfaab4d925acf1b991496f3c056c41b0",
+        "users": 2
+      },
+      {
+        "check": "interrupted-migration",
+        "checked_tables": 108,
+        "count": 32,
+        "cursor": 10,
+        "existing_data_sha256": "c186f90b55d222eddf052d30609cb8e5f6452449bffee3353e7672642a899e80",
+        "links": 2,
+        "matched": "baseline",
+        "new_rows": {},
+        "postgres": 170012,
+        "receipts": 3,
+        "records": 5,
+        "revision": "7f4c96dddfaab4d925acf1b991496f3c056c41b0",
+        "users": 2
+      },
+      {
+        "check": "migrated",
+        "checked_tables": 108,
+        "count": 35,
+        "cursor": 10,
+        "existing_data_sha256": "c186f90b55d222eddf052d30609cb8e5f6452449bffee3353e7672642a899e80",
+        "links": 2,
+        "matched": "baseline",
+        "new_rows": {
+          "family_billing_cutoff": 0,
+          "family_legacy_workspaces": 0,
+          "telegram_chat_access": 0,
+          "telegram_mini_launches": 0
+        },
+        "postgres": 170012,
+        "receipts": 3,
+        "records": 5,
+        "revision": "cd6003d9b970654a25a3f8feb44860aa966c4e62",
+        "users": 2
+      },
+      {
+        "check": "after-repeat",
+        "checked_tables": 112,
+        "count": 35,
+        "cursor": 14,
+        "existing_data_sha256": "ded68e89d2eccf44d4e1697389ad95e20f8c83d0081b57a637e2e4b6a5409a19",
+        "links": 2,
+        "matched": "before-repeat",
+        "new_rows": {
+          "family_billing_cutoff": 0,
+          "family_legacy_workspaces": 0,
+          "telegram_chat_access": 2,
+          "telegram_mini_launches": 2
+        },
+        "postgres": 170012,
+        "receipts": 14,
+        "records": 8,
+        "revision": "cd6003d9b970654a25a3f8feb44860aa966c4e62",
+        "users": 2
+      },
+      {
+        "check": "old-api-gates",
+        "mini_as_cookie": 401,
+        "mini_bearer": 401,
+        "ordinary_account": 200,
+        "removed_other_link": true,
+        "revision": "7f4c96dddfaab4d925acf1b991496f3c056c41b0"
+      },
+      {
+        "check": "old-api-gates",
+        "mini_as_cookie": 401,
+        "mini_bearer": 401,
+        "ordinary_account": 200,
+        "removed_other_link": false,
+        "revision": "2137ac13690d20ed546531733c263e3a30fe29ee"
+      },
+      {
+        "check": "rollback-kept-035",
+        "checked_tables": 108,
+        "count": 35,
+        "cursor": 18,
+        "existing_data_sha256": "6c50e0ad3178f202cf7960913920156c0c77aabb76a490d6e3db3b141320e81e",
+        "links": 1,
+        "matched": null,
+        "new_rows": {
+          "family_billing_cutoff": 0,
+          "family_legacy_workspaces": 0,
+          "telegram_chat_access": 1,
+          "telegram_mini_launches": 2
+        },
+        "postgres": 170012,
+        "receipts": 17,
+        "records": 12,
+        "revision": "cd6003d9b970654a25a3f8feb44860aa966c4e62",
+        "users": 2
+      },
+      {
+        "check": "candidate-redeployed",
+        "preserved_grant": true,
+        "preserved_rollback_write": true,
+        "revoked_link_stays_revoked": true
+      },
+      {
+        "check": "restore-boundary",
+        "confirmed_source_rows": true,
+        "ledger_fixture": "empty synthetic prefix",
+        "post_snapshot_writes_absent": true
+      }
+    ],
+    "container_mode_start_unchanged": true
+  },
+  "host_runtime_recomputation": "PENDING Work; no live host access"
+}

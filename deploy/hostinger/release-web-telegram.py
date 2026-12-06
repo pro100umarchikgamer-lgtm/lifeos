@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import re
 import socket
+import stat
 import subprocess
 import tarfile
 import tempfile
@@ -33,6 +34,9 @@ APP_PROJECT_DIR = Path('/opt/uladim/releases/c0a7f33')
 DB_PROJECT_DIR = Path('/etc/uladim')
 ENV_FILE = DB_PROJECT_DIR / 'production.env'
 DB_ENV_FILE = DB_PROJECT_DIR / 'database.env'
+PUBLICATIONS_DIR = DB_PROJECT_DIR / 'platform-publications'
+TELEGRAM_PUBLICATION_DIR = PUBLICATIONS_DIR / 'b90ff5695a90c3dd2373f77b5dbecd724aab406a'
+TELEGRAM_ENV_FILE = TELEGRAM_PUBLICATION_DIR / 'telegram-pilot.env'
 RELEASE_LOCK = Path('/run/lock/uladim-release.lock')
 PGDATA_MOUNT = Path('/var/lib/postgresql/data')
 DB_VOLUME = 'lifeos_pgdata'
@@ -47,6 +51,50 @@ WORKER = 'telegram-worker'
 WORKER_LOCK = 748934552
 SERVICES = ('db', 'api', 'mail', WORKER)
 PROJECT_DIRS = {service: DB_PROJECT_DIR if service == 'db' else APP_PROJECT_DIR for service in SERVICES}
+
+# Exact metadata from Work's read-only Compose receipt. Indices are in the
+# observed -f order; E3 is permitted only behind E2 on these application roles.
+COMPOSE_FILES = (
+    DB_PROJECT_DIR / 'compose.database.yaml',
+    APP_PROJECT_DIR / 'compose.yaml',
+    DB_PROJECT_DIR / 'compose.edge.yaml',
+    DB_PROJECT_DIR / 'backend-image.override.json',
+    PUBLICATIONS_DIR / 'b1532b7827851b9e2347522636089d36ce73ff11/compose.feedback.override.json',
+    PUBLICATIONS_DIR / '89db0a587174f2ff3867186980f91fb88ca824a9/compose.feedback.override.json',
+    PUBLICATIONS_DIR / '5713c056c54155d6ae42bd837cb38c8359cc30e6/compose.control-publishing.json',
+    PUBLICATIONS_DIR / '63c2ace70d861bca2fd6b475b08a5d49006954c0/compose.today.json',
+    PUBLICATIONS_DIR / '8b7d5dd274fd6e57a1c2c718bb2607aa99da6481/compose.focus-tour.json',
+    PUBLICATIONS_DIR / '9ba82dfa7188996185ef01501b855184e1741b97/compose.guest-demo.json',
+    TELEGRAM_PUBLICATION_DIR / 'compose.telegram-disabled.json',
+    TELEGRAM_PUBLICATION_DIR / 'compose.telegram-mini-app-only.json',
+    TELEGRAM_PUBLICATION_DIR / 'compose.telegram-worker.json',
+    PUBLICATIONS_DIR / '185a430250611780af3a26207f8766f5f7a071c2/compose.telegram-login-preview.json',
+    PUBLICATIONS_DIR / '3b37ab89bbcc3d7b533d82122cecbe6bfc85e3a0/compose.telegram-calendar.json',
+    PUBLICATIONS_DIR / '6700bf865abc88b385d36f424a4c064288ba84bb/compose.telegram-import.json',
+    PUBLICATIONS_DIR / 'ccfcdc52ed3c3d2dde4e870084878059678f7104/compose.telegram-import.json',
+    PUBLICATIONS_DIR / (OLD_API + '/compose.telegram-api.json'),
+    PUBLICATIONS_DIR / (OLD_WORKER + '/compose.telegram-worker.json'),
+)
+COMPOSE_FILE_ORDER = {
+    'db': (1,),
+    'api': (2, 1, *range(3, 19)),
+    'mail': (2, 1, *range(3, 12), 15),
+    WORKER: (2, 1, *range(3, 18), 19),
+}
+COMPOSE_PATHS = {
+    role: tuple(COMPOSE_FILES[number - 1] for number in order)
+    for role, order in COMPOSE_FILE_ORDER.items()
+}
+ENV_PATHS = {role: (DB_ENV_FILE,) if role == 'db' else (ENV_FILE, TELEGRAM_ENV_FILE) for role in SERVICES}
+COMPOSE_OWNERSHIP = {path: (0, 0, 0o600) for path in (*COMPOSE_FILES, DB_ENV_FILE, ENV_FILE, TELEGRAM_ENV_FILE)}
+COMPOSE_OWNERSHIP[APP_PROJECT_DIR / 'compose.yaml'] = (0, 987, 0o644)
+OBSERVED_COMPOSE_HASHES = {
+    'db': 'b6f223f81bcb48f7d602950b6107ea968f56c49b8ae714f21bf93d809e0cffef',
+    'api': '8bb0933929531415cb216d2fa69314a0e6e2c620d3e215e0bda168c3aebcdacc',
+    'mail': 'fca45b87d22fd31a7aff9a7d528af7c60045276c23c804463541dacc37f7779a',
+    WORKER: 'bdc423ec40fa2863f97d3f8ad325e66caf18afe447370992ce9f27a3cfe5acb0',
+}
+
 
 
 class Blocked(RuntimeError):
@@ -120,49 +168,88 @@ def compose_hash(command, service):
     return fields[1]
 
 
+def file_identity(info):
+    return {
+        'device': info.st_dev, 'inode': info.st_ino, 'uid': info.st_uid, 'gid': info.st_gid,
+        'mode': stat.S_IMODE(info.st_mode), 'size': info.st_size,
+        'mtime_ns': info.st_mtime_ns, 'ctime_ns': info.st_ctime_ns,
+    }
+
+
+def compose_file_fingerprint(path):
+    policy = COMPOSE_OWNERSHIP.get(path)
+    if policy is None:
+        checkpoint = path.parent
+        names = {f'{role}-{variant}.json' for role in ('api', WORKER) for variant in ('previous', 'next')}
+        need(checkpoint.parent == CHECKPOINTS and
+             checkpoint.name in {'web-telegram-' + revision for revision in CANDIDATES} and path.name in names,
+             'unexpected Compose input outside the reviewed paths and generated overrides')
+        policy = (0, 0, 0o600)
+    need(path.is_absolute() and '..' not in path.parts, 'Compose input is not a canonical absolute path')
+    directory_flags = os.O_RDONLY | os.O_DIRECTORY | os.O_NOFOLLOW | os.O_CLOEXEC
+    directory = os.open('/', directory_flags)
+    try:
+        for component in path.parts[1:-1]:
+            child = os.open(component, directory_flags, dir_fd=directory)
+            os.close(directory)
+            directory = child
+        fd = os.open(path.name, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | os.O_CLOEXEC, dir_fd=directory)
+    except OSError:
+        raise Blocked('Compose input is missing or has a symbolic link or invalid path component') from None
+    finally:
+        os.close(directory)
+    with os.fdopen(fd, 'rb') as stream:
+        info = os.fstat(stream.fileno())
+        need(stat.S_ISREG(info.st_mode) and (info.st_uid, info.st_gid, stat.S_IMODE(info.st_mode)) == policy,
+             'Compose input is not a regular file with the reviewed owner and mode')
+        observed = file_identity(info)
+        checksum = hashlib.file_digest(stream, 'sha256').hexdigest()
+        need(observed == file_identity(os.fstat(stream.fileno())), 'Compose input changed during its read')
+    return {**observed, 'sha256': checksum}
+
+
+def input_fingerprints(command):
+    paths = [Path(command[index + 1]) for index, option in enumerate(command) if option in ('--env-file', '-f')]
+    need(len(paths) == len(set(paths)), 'duplicate Compose input')
+    fingerprints = {str(path): compose_file_fingerprint(path) for path in paths}
+    identities = {(data['device'], data['inode']) for data in fingerprints.values()}
+    need(len(identities) == len(paths), 'duplicate underlying Compose file')
+    return fingerprints
+
+
 def compose_config(service, data):
     labels = data['Config']['Labels']
-    working_dir = PROJECT_DIRS[service]
-    files = [Path(name) for name in labels.get(COMPOSE_LABEL + 'project.config_files', '').split(',')]
-    need(all(path.is_absolute() for path in files) and len(set(files)) == len(files),
-         f'{service} Compose files are unavailable or ambiguous')
-    # Older Compose containers may omit the env-file label. The documented
-    # per-service input is usable only if the resolved hash still matches.
-    labelled_env = labels.get(COMPOSE_LABEL + 'project.environment_file')
-    env_files = ([Path(name) for name in labelled_env.split(',')] if labelled_env else
-                 [DB_ENV_FILE if service == 'db' else ENV_FILE])
-    need(len(set(env_files)) == len(env_files) and
-         all(path.is_absolute() and path.parent in {DB_PROJECT_DIR, working_dir} for path in env_files),
-         f'{service} Compose environment paths are unavailable or unexpected')
-    for path in [*env_files, *files]:
-        private_file(path)
-    command = ['compose', '--project-name', PROJECT, '--project-directory', str(working_dir)]
+    env_files, files = ENV_PATHS[service], COMPOSE_PATHS[service]
+    # Compare raw strings before pathlib can normalize repeated separators or dots.
+    need(labels.get(COMPOSE_LABEL + 'project.environment_file') == ','.join(map(str, env_files)),
+         f'{service} Compose environment path list differs from the reviewed order')
+    need(labels.get(COMPOSE_LABEL + 'project.config_files') == ','.join(map(str, files)),
+         f'{service} Compose config path list differs from the reviewed order')
+    observed_hash = labels.get(COMPOSE_LABEL + 'config-hash')
+    need(observed_hash == OBSERVED_COMPOSE_HASHES[service],
+         f'{service} active Compose config-hash differs from the reviewed receipt')
+    command = ['compose', '--project-name', PROJECT, '--project-directory', str(PROJECT_DIRS[service])]
     for path in env_files:
         command.extend(('--env-file', str(path)))
     for path in files:
         command.extend(('-f', str(path)))
     command.extend(('--profile', 'telegram-pilot'))
-    observed_hash = labels.get(COMPOSE_LABEL + 'config-hash')
+    fingerprints = input_fingerprints(command)
     need(compose_hash(command, service) == observed_hash,
          f'{service} resolved Compose hash differs from the active container; check its launch files')
-    return command
-
-
-def input_digests(command):
-    paths = [Path(command[index + 1]) for index, option in enumerate(command) if option in ('--env-file', '-f')]
-    for path in paths:
-        private_file(path)
-    return {str(path): digest(path) for path in paths}
+    need(input_fingerprints(command) == fingerprints, f'{service} Compose inputs changed during hash verification')
+    return {'command': command, 'fingerprints': fingerprints, 'service_hash': observed_hash}
 
 
 def verify_inputs(plan):
     for service, saved in plan['baseline_compose'].items():
-        need(input_digests(saved['command']) == saved['config_sha256'] and
-             compose_hash(saved['command'], service) == saved['service_hash'],
+        command, fingerprints = saved['command'], saved['fingerprints']
+        need(input_fingerprints(command) == fingerprints and
+             compose_hash(command, service) == saved['service_hash'] and input_fingerprints(command) == fingerprints,
              f'the pinned {service} Compose configuration changed; keep maintenance active and re-review')
     for group in ('previous', 'next'):
         for data in plan[group].values():
-            need(input_digests(data['command']) == data['config_sha256'],
+            need(input_fingerprints(data['command']) == data['fingerprints'],
                  'a pinned Compose input changed; keep maintenance active and re-review')
 
 
@@ -292,11 +379,7 @@ def baseline_topology(expected):
     active = check_baseline()
     db = database_identity(active['db'])
     need(schema(active['db']['Id']) == expected[:32], 'live schema is not exact 032 with matching digests')
-    pinned = {}
-    for service, row in active.items():
-        command = compose_config(service, row)
-        pinned[service] = {'command': command, 'config_sha256': input_digests(command),
-                           'service_hash': row['Config']['Labels'][COMPOSE_LABEL + 'config-hash']}
+    pinned = {service: compose_config(service, row) for service, row in active.items()}
     ensure_same_containers(active)
     verify_database(db)
     return active, db, pinned
@@ -411,7 +494,7 @@ def pin_previous(checkpoint, active, db, baseline, candidate_tag, revision):
                 previous_model[name]['image'] = tag
             need(model(updated) == previous_model, f'{service} override changes more than image pins')
             plan[variant][service] = {'command': updated, 'tag': tag, 'id': image_label(tag)[0],
-                                      'config_sha256': input_digests(updated)}
+                                      'fingerprints': input_fingerprints(updated)}
     next_api = model(plan['next']['api']['command'])
     next_worker = model(plan['next'][WORKER]['command'])
     need(not public_telegram(next_api['api'].get('environment', {})),
@@ -437,6 +520,8 @@ def up(plan, variant, service):
     need(service in ('api', WORKER), 'only API and Telegram worker may be recreated')
     pin = plan[variant][service]
     need(image_label(pin['tag'])[0] == pin['id'], f'{variant} {service} image pin changed')
+    need(input_fingerprints(pin['command']) == pin['fingerprints'],
+         f'{variant} {service} Compose inputs changed before recreation')
     docker(*pin['command'], 'up', '-d', '--no-deps', '--no-build', '--pull', 'never', '--force-recreate',
            '--wait', '--wait-timeout', '90', service, label=f'start {variant} {service}', timeout=120)
     row = inspect_service(service)
